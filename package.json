@@ -33,18 +33,18 @@
     "set-rp-id": "NODE_USE_ENV_PROXY=1 node worker/set-rp-id.mjs"
   },
   "devDependencies": {
-    "@axe-core/playwright": "4.14.0",
+    "@axe-core/playwright": "4.14.1",
     "@eslint/js": "10.0.1",
     "@phosphor-icons/core": "^2.1.1",
     "@playwright/test": "1.65.1",
     "@stryker-mutator/core": "10.1.1",
-    "@types/node": "26.6.6",
+    "@types/node": "26.6.11",
     "es-module-lexer": "3.0.5",
     "esbuild": "0.28.2",
-    "eslint": "10.15.0",
-    "globals": "17.14.0",
+    "eslint": "10.16.0",
+    "globals": "17.15.0",
     "js-tiktoken": "1.0.21",
-    "knip": "6.48.0",
+    "knip": "6.49.0",
     "parse5": "8.1.1",
     "prettier": "3.10.1",
     "typescript": "7.0.2"
