@@ -286,6 +286,7 @@ function nameMlbFeed(url) {
   return searchParams.has("gameType") ? "seasonGames" : "schedule";
 }
 
+// MLB has yet to list 2027's games, so 2026 stays current into the new year.
 function createQuietMlbStore(time = "2026-10-30T12:00:00Z") {
   const fixture = JSON.parse(
     readFileSync(new URL("./fixtures/2026-09-24-evening.json", import.meta.url), "utf8"),
@@ -301,11 +302,9 @@ function createQuietMlbStore(time = "2026-10-30T12:00:00Z") {
   const fetchImpl = async (url) => {
     const name = nameMlbFeed(url);
     reads.set(name, (reads.get(name) ?? 0) + 1);
-    if (
-      downFeeds.has(name) ||
-      (downFeeds.has("upcoming") && new URL(url).pathname.includes("/seasons/2027"))
-    )
-      return new Response("", { status: 503 });
+    if (downFeeds.has(name)) return new Response("", { status: 503 });
+    if (name === "seasonGames" && new URL(url).searchParams.get("season") === "2027")
+      return Response.json({ dates: [] });
     return Response.json(fixture.responses[name]);
   };
   const { ctx, stored } = createDurableObjectContext();
@@ -325,8 +324,7 @@ function createQuietMlbStore(time = "2026-10-30T12:00:00Z") {
 
 for (const time of ["2026-10-30T12:00:00Z", "2027-01-10T12:00:00Z"]) {
   test(`a quiet MLB day keeps its regular request budget at ${time}`, async () => {
-    const { clock, reads, downFeeds, stored, restartStore } = createQuietMlbStore(time);
-    downFeeds.add("upcoming");
+    const { clock, reads, stored, restartStore } = createQuietMlbStore(time);
     const dayMs = 24 * 60 * 60_000;
     const firstAt = clock.now;
     assert.equal(await restartStore().updateSeasonWhenDue(clock.now), firstAt + dayMs);

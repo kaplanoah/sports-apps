@@ -172,6 +172,7 @@
     "tests/rollback.test.js",
     "tests/season-days.test.js",
     "tests/season-doc-follower.test.js",
+    "tests/season-reader.test.js",
     "tests/season-series.test.js",
     "tests/season-store.test.js",
     "tests/seasons.test.js",
