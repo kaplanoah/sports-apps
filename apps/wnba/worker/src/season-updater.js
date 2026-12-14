@@ -24,7 +24,7 @@ export const nameSeasonKey = (year) => `seasons/${year}`;
 // or once its standings have games played, should the schedule not answer. Until then the last
 // one's stays current, its bracket and all.
 const isSeasonReleased = (snapshot) =>
-  !!snapshot.openingDay || snapshot.standings.some((row) => row.wins + row.losses > 0);
+  snapshot.listsSeason || snapshot.standings.some((row) => row.wins + row.losses > 0);
 
 export async function loadCurrentSnapshot(loadSnapshot, now) {
   const { year } = readEasternDay(now);
@@ -165,12 +165,12 @@ async function saveSchedule(docs, snapshot) {
 
 // The league's schedule holds one season at a time, so once it lists the next season's games, the
 // season before has no games in it and keeps the ones it saved.
-/** @param {{ missing: string[], standIn?: string | null, hasNoScoreboardGame?: boolean, openingDay: string | null }} snapshot */
+/** @param {{ missing: string[], standIn?: string | null, hasNoScoreboardGame?: boolean, listsSeason: boolean }} snapshot */
 function readGameFeeds(snapshot) {
   const missing = new Set(snapshot.missing);
   const isStandIn = missing.has("scoreboard") && !!snapshot.standIn;
   const hasScores = !missing.has("scoreboard") || isStandIn || !!snapshot.hasNoScoreboardGame;
-  const hasSchedule = !missing.has("schedule") && !!snapshot.openingDay;
+  const hasSchedule = !missing.has("schedule") && snapshot.listsSeason;
   return { missing, isStandIn, hasGames: hasScores && hasSchedule };
 }
 
