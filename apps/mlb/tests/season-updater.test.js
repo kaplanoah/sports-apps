@@ -100,7 +100,6 @@ test("an update saves the whole season in its record, and a reading, and tells o
     teams: SNAPSHOT.teams,
     series: SNAPSHOT.series,
     projected: SNAPSHOT.projected,
-    springStart: SNAPSHOT.springStart,
     standings: SNAPSHOT.standings,
     slate: SNAPSHOT.slate,
     log: [],
@@ -154,7 +153,7 @@ test("a read without the standings or the day's games leaves them in the record 
   const saved = read("seasons/2026");
 
   const later = "2026-09-25T00:45:13.489Z";
-  harness.snapshot = { ...SNAPSHOT, asOf: later, standings: null, slate: null, springStart: null };
+  harness.snapshot = { ...SNAPSHOT, asOf: later, standings: null, slate: null };
   await fireNextAlarm(store, context, clock);
 
   assert.deepEqual(read("seasons/2026"), saved);
@@ -276,24 +275,6 @@ test("with no games to follow, the next update is a day out", async () => {
   assert.equal(context.stored.get("poll:schedule").dueAt, NOW + OFF_DAY_CHECK_MS);
 });
 
-test("before April, the new season is followed once spring training has started", async () => {
-  const february = Date.parse("2027-02-10T17:00:00Z");
-  const requested = [];
-  const loadSnapshot = (springStart) => async (season) => {
-    requested.push(season);
-    return { season, springStart };
-  };
-
-  const before = await loadCurrentSnapshot(loadSnapshot("2027-02-20"), february);
-  assert.equal(before.season, 2026);
-  assert.deepEqual(requested, [2027, 2026]);
-
-  requested.length = 0;
-  const after = await loadCurrentSnapshot(loadSnapshot("2027-02-05"), february);
-  assert.equal(after.season, 2027);
-  assert.deepEqual(requested, [2027]);
-});
-
 const SEASON_GAMES = JSON.parse(
   readFileSync(`${import.meta.dirname}/fixtures/2026-10-09-season.json`, "utf8"),
 );
@@ -301,6 +282,68 @@ const SEASON_NOW = Date.parse(SEASON_GAMES.now);
 const WHOLE_SEASON = MLBSnapshot.buildSnapshot(SEASON_GAMES.responses, {
   season: 2026,
   now: SEASON_NOW,
+});
+
+const FINAL_2025 = JSON.parse(
+  readFileSync(`${import.meta.dirname}/fixtures/2025-final.json`, "utf8"),
+);
+// A season with its champion crowned, whatever year it's named.
+const buildFinishedSeason = (season) => ({
+  ...MLBSnapshot.buildSnapshot(FINAL_2025.responses, {
+    season: 2025,
+    now: Date.parse(FINAL_2025.now),
+  }),
+  season,
+  listsSeason: true,
+});
+
+function createSeasonLoader(snapshots) {
+  const requested = [];
+  const loadSnapshot = async (season) => {
+    requested.push(season);
+    return snapshots[season];
+  };
+  return { requested, loadSnapshot };
+}
+
+test("a next season's schedule out in the summer waits for the World Series before it", async () => {
+  const { requested, loadSnapshot } = createSeasonLoader({
+    2026: WHOLE_SEASON,
+    2027: { season: 2027, listsSeason: true },
+  });
+  const current = await loadCurrentSnapshot(loadSnapshot, NOW);
+  assert.equal(current.season, 2026);
+  assert.deepEqual(requested, [2026]);
+});
+
+test("once the World Series is won, the next season is current as soon as its schedule is out", async () => {
+  const november = Date.parse("2026-11-10T17:00:00Z");
+  const { requested, loadSnapshot } = createSeasonLoader({
+    2026: buildFinishedSeason(2026),
+    2027: { season: 2027, listsSeason: true },
+  });
+  const current = await loadCurrentSnapshot(loadSnapshot, november);
+  assert.equal(current.season, 2027);
+  assert.deepEqual(requested, [2026, 2027]);
+});
+
+test("a season over stays current while the next one's schedule isn't out", async () => {
+  const november = Date.parse("2026-11-10T17:00:00Z");
+  const { loadSnapshot } = createSeasonLoader({
+    2026: buildFinishedSeason(2026),
+    2027: { season: 2027, listsSeason: false },
+  });
+  assert.equal((await loadCurrentSnapshot(loadSnapshot, november)).season, 2026);
+});
+
+test("in the new year, a season whose schedule isn't out leaves the one before current", async () => {
+  const january = Date.parse("2027-01-10T17:00:00Z");
+  const { requested, loadSnapshot } = createSeasonLoader({
+    2026: buildFinishedSeason(2026),
+    2027: { season: 2027, listsSeason: false },
+  });
+  assert.equal((await loadCurrentSnapshot(loadSnapshot, january)).season, 2026);
+  assert.deepEqual(requested, [2027, 2026]);
 });
 
 // On an off day the store's own jobs come due before its next update.

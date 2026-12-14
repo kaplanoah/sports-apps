@@ -194,6 +194,13 @@ function listChasers(chasers) {
   return chasers.slice(0, Math.max(MIN_CHASERS, aliveCount));
 }
 
+/**
+ * Whether any club in these standings has played a game.
+ * @param {{ divisions?: Record<string, { w: number, l: number }[]> }} standings
+ */
+export const hasPlayedGames = (standings) =>
+  Object.values(standings.divisions ?? {}).some((rows) => rows.some((row) => row.w + row.l > 0));
+
 // The leader's edge on the club behind it, which MLB gives only as that club's games back.
 export function describeDivisionLead(leader, divisions) {
   const rows = Object.values(divisions).find((division) => division.includes(leader)) || [];

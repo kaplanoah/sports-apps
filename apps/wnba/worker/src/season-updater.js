@@ -215,16 +215,27 @@ export const readUpdates = (docs, year) => docs.read(nameSeasonKey(year));
 
 export const readSchedule = (docs, year) => docs.read(nameScheduleKey(year));
 
-// A feed with nothing to send is idle, like the scoreboard before a game is due, which the league
-// may not send at all, so the page doesn't warn of it. Nor does it warn of the scoreboard while ESPN
-// covers it, before ESPN's scores stand in for a game it has started.
+const SEASON_FEEDS = ["bracket", "standings"];
+
+// A feed with nothing to send is idle, which the league may not send at all: the scoreboard before
+// a game is due, and the bracket and standings before the season's first game.
+/**
+ * @param {{ hasScoreDue: boolean, isBeforeSeason?: boolean }} snapshot
+ * @param {string} feed
+ */
+const isIdleFeed = (snapshot, feed) =>
+  feed === "scoreboard"
+    ? !snapshot.hasScoreDue
+    : SEASON_FEEDS.includes(feed) && !!snapshot.isBeforeSeason;
+
+// The page doesn't warn of an idle feed, nor of the scoreboard while ESPN covers it, before ESPN's
+// scores stand in for a game it has started.
 export function describeSnapshotStatus(snapshot) {
   const missing = snapshot.missing || [];
-  const isIdle = (feed) => feed === "scoreboard" && !snapshot.hasScoreDue;
   return {
     error: missing.length ? "wnba_feeds_missing" : "",
     detail: missing.join(", "),
-    idle: missing.filter(isIdle).join(", "),
+    idle: missing.filter((feed) => isIdleFeed(snapshot, feed)).join(", "),
     standIn: snapshot.standIn || snapshot.scoreboardCover || "",
     reasons: describeFailures(snapshot.failures ?? {}),
   };
@@ -235,12 +246,12 @@ export const STATUS_FIELDS = { idle: "", standIn: "", reasons: "" };
 // An idle feed's failure, like the scoreboard's in the offseason, is no reason to look.
 /**
  * Why each feed that failed while a snapshot was read did, but for an idle one.
- * @param {{ failures?: Record<string, string>, hasScoreDue: boolean }} snapshot
+ * @param {{ failures?: Record<string, string>, hasScoreDue: boolean, isBeforeSeason?: boolean }} snapshot
  * @returns {Record<string, string>}
  */
-export const listFeedFailures = ({ failures = {}, hasScoreDue }) =>
+export const listFeedFailures = (snapshot) =>
   Object.fromEntries(
-    Object.entries(failures).filter(([feed]) => feed !== "scoreboard" || hasScoreDue),
+    Object.entries(snapshot.failures ?? {}).filter(([feed]) => !isIdleFeed(snapshot, feed)),
   );
 
 // A playoff final reads as the Updates box says it, and any other final as its result.

@@ -5,6 +5,7 @@ import { buildSnapshot, readPlayoffGameId } from "../worker/src/adapters/wnba.js
 import { listUpcomingMeetings } from "../worker/src/adapters/preview.js";
 import {
   describeSnapshotStatus,
+  listFeedFailures,
   listNotifications,
   loadCurrentSnapshot,
   readSchedule,
@@ -389,6 +390,29 @@ test("a season keeps its games once the league's schedule lists only the next se
   const season = await readUpdates(docs, 2026);
   assert.deepEqual(season.games, savedSeason.games);
   assert.deepEqual(season.nearestGames, savedSeason.nearestGames);
+});
+
+test("before a season's first game, its missing bracket and standings are idle, which the stats site doesn't answer for yet", () => {
+  const { bracket, standings, ...withoutSeasonFeeds } = RESPONSES;
+  const failures = { bracket: "HTTP 500", standings: "HTTP 500" };
+  const readSeason = (schedule, season) => ({
+    ...buildSnapshot({ ...withoutSeasonFeeds, schedule }, { season, now: NOW }),
+    failures,
+  });
+
+  const nextSeason = readSeason(moveScheduleToNextSeason(GAMES.preview.schedule), 2027);
+  assert.equal(nextSeason.isBeforeSeason, true);
+  assert.equal(describeSnapshotStatus(nextSeason).idle, "bracket, standings");
+  assert.deepEqual(listFeedFailures(nextSeason), {});
+
+  const thisSeason = readSeason(GAMES.preview.schedule, 2026);
+  assert.equal(thisSeason.isBeforeSeason, false);
+  assert.match(describeSnapshotStatus(thisSeason).detail, /bracket, standings/);
+  assert.doesNotMatch(describeSnapshotStatus(thisSeason).idle, /bracket|standings/);
+  assert.deepEqual(listFeedFailures(thisSeason), failures);
+
+  const unlisted = readSeason(moveScheduleToNextSeason(GAMES.preview.schedule), 2026);
+  assert.equal(unlisted.isBeforeSeason, false);
 });
 
 /**

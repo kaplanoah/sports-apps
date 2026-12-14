@@ -12,6 +12,12 @@ import { ROUNDS } from "./snapshot.js";
 /** @typedef {import("#shared/html.js").Markup | string} Cell */
 /** @typedef {{ group: string, heads: [string, string], renderCells: (row: StandingsRow) => [Cell, Cell] }} FormColumns */
 
+/**
+ * Whether any team in these standings has played a game.
+ * @param {StandingsRow[]} standings
+ */
+export const hasPlayedGames = (standings) => standings.some((row) => row.wins + row.losses > 0);
+
 /** @type {StandingsView[]} */
 const STANDINGS_VIEWS = ["League", "East", "West"];
 

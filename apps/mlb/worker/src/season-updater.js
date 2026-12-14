@@ -7,7 +7,7 @@ import {
 import { isSameJson } from "#shared/compare.js";
 import { readEasternDay } from "#shared/days.js";
 import * as Readings from "./readings.js";
-import { guessSeasonYear, hasSpringStarted } from "../../page/js/session.js";
+import { buildBracket } from "../../page/js/bracket.js";
 import { sortInScheduleOrder } from "../../page/js/schedule-order.js";
 import * as MLBSnapshot from "./adapters/mlb.js";
 
@@ -15,28 +15,24 @@ import * as MLBSnapshot from "./adapters/mlb.js";
 // `docs` reads and writes the store's documents: read(key), list(collection), write(key, doc),
 // and remove(key).
 
-// Before April the new season starts on the day MLB says spring training does.
+/** @param {any} snapshot */
+const isSeasonOver = (snapshot) => !!buildBracket(snapshot).ws?.winner;
+
+// A season is current once MLB releases its schedule and the season before has its champion, so
+// a schedule out in the summer waits for the World Series. Until then the last one's stays
+// current, its bracket and all.
 export async function loadCurrentSnapshot(loadSnapshot, now) {
-  const guess = guessSeasonYear(now);
   const { year } = readEasternDay(now);
-  if (year !== guess) {
-    const upcoming = await loadSnapshot(year);
-    if (hasSpringStarted(upcoming.springStart, now)) return upcoming;
-  }
-  return loadSnapshot(guess);
+  const thisYear = await loadSnapshot(year);
+  if (!thisYear.listsSeason) return loadSnapshot(year - 1);
+  if (!isSeasonOver(thisYear)) return thisYear;
+  const nextYear = await loadSnapshot(year + 1);
+  return nextYear.listsSeason ? nextYear : thisYear;
 }
 
 const nameSeasonKey = (year) => `seasons/${year}`;
 
-const SAVED_FIELDS = [
-  "version",
-  "teams",
-  "series",
-  "projected",
-  "springStart",
-  "standings",
-  "slate",
-];
+const SAVED_FIELDS = ["version", "teams", "series", "projected", "standings", "slate"];
 
 // A field is saved only when the feed it comes from answered, so a partial read leaves it as the
 // last full one had it.
@@ -47,7 +43,6 @@ function listAnsweredFields(snapshot) {
     teams: hasField,
     series: hasField,
     projected: hasField,
-    springStart: !!snapshot.springStart,
     standings: !!snapshot.standings,
     slate: !!snapshot.slate,
   };

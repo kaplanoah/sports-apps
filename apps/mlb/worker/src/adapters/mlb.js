@@ -143,9 +143,13 @@ export async function fetchSnapshot(getJson, season, now = Date.now()) {
 // its clubs' records, and which series each game belongs to, from them.
 export const hasKnownField = (snapshot) => !!snapshot.standings;
 
-const readSpringStart = (seasonDates) => seasonDates?.seasons?.[0]?.springStartDate || null;
 const readRegularSeasonEnd = (seasonDates) =>
   seasonDates?.seasons?.[0]?.regularSeasonEndDate || null;
+
+// MLB lists a season's games once it releases its schedule, in the summer before.
+/** @param {any} seasonGames */
+const listsSeasonGames = (seasonGames) =>
+  listScheduleGames(seasonGames).some((game) => game.gameType === "R");
 
 // Which playoff series a game is in comes from the standings (findSeriesId), so once the playoffs
 // list a club, a read without the standings leaves out what the series decide, each club's last
@@ -234,7 +238,7 @@ export function buildSnapshot(rawResponses, { season, now = Date.now() }) {
     season,
     asOf: new Date(now).toISOString(),
     projected: !official,
-    springStart: readSpringStart(responses.season),
+    listsSeason: listsSeasonGames(responses.seasonGames),
     teams,
     series,
     log,
@@ -294,7 +298,6 @@ export function validateFeedResponse(name, answer) {
   if (name === "standings") validateSportsData(BaseballStandings, buildStandings(answer, [], null));
   if (name === "season")
     validateSportsData(BaseballSeasonDates, {
-      springStart: readSpringStart(answer),
       regularSeasonEnd: readRegularSeasonEnd(answer),
     });
   if (name === "pitchers") {

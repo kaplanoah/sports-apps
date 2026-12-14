@@ -128,7 +128,7 @@ const SEASON_GAME_FIELDS = [
   "stateAbbrev",
   "timeZone",
 ].join(",");
-const SEASON_FIELDS = ["seasons", "springStartDate", "regularSeasonEndDate"].join(",");
+const SEASON_FIELDS = ["seasons", "regularSeasonEndDate"].join(",");
 const PITCHER_FIELDS = ["people", "id", "useName", "useLastName", "pitchHand", "code"].join(",");
 const STANDINGS_FIELDS = [
   "records",
@@ -199,7 +199,7 @@ const FIELD_RULES = {
     requireField("clinchIndicator", isText, (record) => record.divisionChamp === true),
   ],
   date: [requireField("date", isDay), requireField("games", Array.isArray)],
-  season: [requireField("springStartDate", isDay), requireField("regularSeasonEndDate", isDay)],
+  season: [requireField("regularSeasonEndDate", isDay)],
   game: [
     requireField("gamePk", isNumber),
     requireField("gameType", isText),
@@ -385,7 +385,8 @@ export function listMlbRequests(season, now, regularSeasonEnd = null) {
       `&hydrate=linescore,probablePitcher,person,venue(location,timezone)` +
       `&fields=${SEASON_GAME_FIELDS}`,
   };
-  if (season === today.year) {
+  // Next year's season can be current before the new year, once its schedule is out.
+  if (season >= today.year) {
     // Four days ahead reaches every club's next regular season game.
     requests.schedule =
       `/api/v1/schedule?sportId=1&startDate=${firstDay}` +

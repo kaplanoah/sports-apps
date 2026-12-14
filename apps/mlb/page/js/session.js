@@ -4,15 +4,13 @@ import { isEarlierSeason } from "#shared/title-year.js";
 const FRESH_FINAL_MS = 10 * 60 * 1000;
 const APRIL = 4;
 
-// A season starts on the day spring training does, which is always before April, so the
-// first guess is only in doubt from January through March.
+// A season becomes current once its schedule is out and the World Series before it is over,
+// which is never before late October, and always before April, so the guess is only in doubt
+// from late October through March.
 export function guessSeasonYear(now = Date.now()) {
   const { date, year } = readEasternDay(now);
   return Number(date.slice(5, 7)) >= APRIL ? year : year - 1;
 }
-
-export const hasSpringStarted = (springStart, now = Date.now()) =>
-  !!springStart && readEasternDay(now).date >= springStart;
 
 export const session = {
   db: null,

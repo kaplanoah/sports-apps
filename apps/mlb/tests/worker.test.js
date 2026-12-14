@@ -104,14 +104,10 @@ test("a malformed live answer leaves the schedule's coherent game state and name
 test("recorded season dates and starters reject malformed fields before slow-feed caching", () => {
   const season = structuredClone(RESPONSES.season);
   assert.equal(MLBSnapshot.validateFeedResponse("season", season), season);
-  season.seasons[0].springStartDate = "invalid";
+  season.seasons[0].regularSeasonEndDate = "invalid";
   assert.throws(
     () => MLBSnapshot.validateFeedResponse("season", season),
-    /Invalid sports data at springStart/,
-  );
-  assert.throws(
-    () => MLBSnapshot.buildSnapshot({ ...RESPONSES, season }, { season: 2026, now: NOW }),
-    /Invalid sports data at springStart/,
+    /Invalid sports data at regularSeasonEnd/,
   );
   const pitchers = structuredClone(PLAYOFFS.responses.pitchers);
   assert.equal(MLBSnapshot.validateFeedResponse("pitchers", pitchers), pitchers);

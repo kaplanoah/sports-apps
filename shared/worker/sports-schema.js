@@ -140,7 +140,7 @@ const BaseballDay = z.looseObject({ games: z.array(BaseballGame) });
 export const BaseballStandings = z.looseObject({
   divisions: z.record(z.string(), z.array(z.looseObject({ id: Identifier, w: Count, l: Count }))),
 });
-export const BaseballSeasonDates = z.object({ springStart: Start, regularSeasonEnd: Start });
+export const BaseballSeasonDates = z.object({ regularSeasonEnd: Start });
 export const StartingPitchers = z.array(
   z.looseObject({
     id: z.union([Count, Identifier]),
@@ -177,7 +177,7 @@ export const GameListing = z.object({
 
 export const BaseballSnapshot = z.looseObject({
   ...Season,
-  springStart: Start,
+  listsSeason: z.boolean(),
   teams: z.record(z.string(), z.looseObject({ league: Identifier, seed: Count })),
   series: z.record(
     z.string(),

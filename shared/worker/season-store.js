@@ -586,12 +586,14 @@ export function createSeasonStore(league) {
       if (alarmAt === null || dueAt < alarmAt) await this.ctx.storage.setAlarm(dueAt);
     }
 
+    // A season once current stays current, since a league tells its next one from its feeds, and
+    // one that fails for an update would hand pages the season before.
     /** @param {{ verify?: boolean }} [options] */
-    loadCurrentSnapshot({ verify = false } = {}) {
-      return league.loadCurrentSnapshot(
-        (season) => this.loadSnapshot(season, { verify }),
-        this.now(),
-      );
+    async loadCurrentSnapshot({ verify = false } = {}) {
+      const load = (/** @type {number} */ season) => this.loadSnapshot(season, { verify });
+      const snapshot = await league.loadCurrentSnapshot(load, this.now());
+      const kept = (await this.docs.read(CURRENT_SEASON_KEY))?.season ?? snapshot.season;
+      return kept > snapshot.season ? load(kept) : snapshot;
     }
 
     // A schedule saved before it had a due time reads as due, as does one an earlier release saved,

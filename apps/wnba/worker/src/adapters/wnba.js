@@ -238,7 +238,8 @@ function readStandingsRows(response) {
     .sort((first, second) => first.place - second.place);
 }
 
-// The schedule and the scoreboard hold the last season's games until the league starts the next.
+// The schedule holds the last season's games until the league releases the next one's, and the
+// scoreboard holds them until the next one starts.
 const listSeasonGames = (games, season) =>
   games.filter((game) => readGameSeason(game.gameId) === season);
 
@@ -686,6 +687,7 @@ export function buildSnapshot(responses, { season, now = Date.now() }) {
     isIfNeeded: isStillIfNeeded(game, seriesById),
   }));
   const games = seasonGames.filter(isPlayoffGame);
+  const listsSeason = listsSeasonGames(responses.schedule, season);
   return validateSportsData(BasketballSnapshot, {
     version: SNAPSHOT_VERSION,
     season,
@@ -705,7 +707,9 @@ export function buildSnapshot(responses, { season, now = Date.now() }) {
     // Without the schedule, which says when each game starts, a score may be due.
     hasScoreDue:
       !responses.schedule || seasonGames.some((game) => isScoreDue(game, seriesById, now)),
-    listsSeason: listsSeasonGames(responses.schedule, season),
+    // The stats site has no bracket or standings for a season before its first game.
+    isBeforeSeason: listsSeason && seasonGames.every((game) => game.state === "pre"),
+    listsSeason,
     listsNextSeason: listsSeasonGames(responses.schedule, season + 1),
   });
 }

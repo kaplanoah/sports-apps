@@ -1055,9 +1055,16 @@ test("the bracket walk seats seeds and advances winners, 1 against the 4/5 winne
   assert.equal(findFeederSeries("WS", 1), "NL_CS");
 });
 
-test("a snapshot carries the day spring training starts", () => {
-  assert.equal(buildSnapshot(EVENING).springStart, "2026-02-20");
-  assert.equal(buildSnapshot(SEASON_2025).springStart, "2025-02-20");
+test("a snapshot says whether MLB lists its season's regular season games", () => {
+  const seasonGames = readFixture("2026-10-09-season");
+  assert.equal(buildSnapshot(seasonGames).listsSeason, true);
+  const unreleased = structuredClone(seasonGames);
+  unreleased.responses.seasonGames = { dates: [] };
+  assert.equal(buildSnapshot(unreleased).listsSeason, false);
+  const spring = structuredClone(seasonGames);
+  for (const day of spring.responses.seasonGames.dates)
+    day.games = day.games.filter((game) => game.gameType !== "R");
+  assert.equal(buildSnapshot(spring).listsSeason, false);
 });
 
 test("a division tied at the top still has a magic number: a tie at the end doesn't clinch", () => {
