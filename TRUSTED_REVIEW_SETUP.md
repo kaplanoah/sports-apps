@@ -134,7 +134,7 @@ Synthetic records use an example repository identity and cannot authorize a real
 
 ## Verified official Codex configuration
 
-The official [action README](https://github.com/openai/codex-action/blob/c05cfd74ad95c626cdf05c6685e62becc3bf7813/README.md), [action inputs](https://github.com/openai/codex-action/blob/c05cfd74ad95c626cdf05c6685e62becc3bf7813/action.yml), and [security guidance](https://github.com/openai/codex-action/blob/c05cfd74ad95c626cdf05c6685e62becc3bf7813/docs/security.md) define the pinned action's behavior. The CLI and API proxy are pinned to `0.164.0`. Permission profiles require CLI `0.138.0` or later. The pinned CLI's official model catalog includes `gpt-6.1-sol`; this path uses that model with high reasoning effort.
+The official [action README](https://github.com/openai/codex-action/blob/7c536bb5d85a1862fb9196883f1e73ac7f857114/README.md), [action inputs](https://github.com/openai/codex-action/blob/7c536bb5d85a1862fb9196883f1e73ac7f857114/action.yml), and [security guidance](https://github.com/openai/codex-action/blob/7c536bb5d85a1862fb9196883f1e73ac7f857114/docs/security.md) define the pinned action's behavior. The CLI and API proxy are pinned to `0.164.0`. Permission profiles require CLI `0.138.0` or later. The pinned CLI's official model catalog includes `gpt-6.1-sol`; this path uses that model with high reasoning effort.
 
 `trusted-codex-review.yml` uses disposable GitHub-hosted Linux runners, `openai-api-key`, `prompt-file`, `output-schema-file`, `output-file`, `permission-profile: ":read-only"` and `safety-strategy: drop-sudo`. The official action invokes native `codex exec`. Native search, shell and history remain available within its sandbox.
 
