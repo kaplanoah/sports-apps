@@ -139,8 +139,8 @@ test("a WNBA association revoked while a canonical write waits cannot publish it
   assert.deepEqual(await store.docs.read(SEASON_KEY), previous);
 });
 
-// These guards originate on the adapter snapshot. The real league selector and store writer
-// must carry them into internal reminder facts; no test calls reminders.saveGames directly.
+// Guards start on the adapter's snapshot, so they reach the reminder facts only through the
+// league's own selector and the store's writer.
 function addSourceGuards(snapshot, identityGuards) {
   const guardedGames = (games) =>
     games.map((game) => (game.id === GAME_ID ? { ...game, identityGuards } : game));
@@ -230,12 +230,12 @@ for (const vendor of ["wnba", "espn"]) {
     await store.verifyReminderGames();
     const updateDevice = store.push.updateDevice;
     let disputedAtClaim = 0;
-    store.push.updateDevice = async (...args) => {
-      if (args[3] && !disputedAtClaim) {
+    store.push.updateDevice = async (key, change, deviceId, claimGuard) => {
+      if (claimGuard && !disputedAtClaim) {
         disputedAtClaim += 1;
         await lookup.save([{ ...association, disputed: true }]);
       }
-      return updateDevice(...args);
+      return updateDevice(key, change, deviceId, claimGuard);
     };
     await store.reminders.checkDue();
     assert.equal(disputedAtClaim, 1);
