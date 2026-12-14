@@ -201,6 +201,14 @@ function listChasers(chasers) {
 export const hasPlayedGames = (standings) =>
   Object.values(standings?.divisions ?? {}).some((rows) => rows.some((row) => row.w + row.l > 0));
 
+/**
+ * Whether the season shown has started, null while the page holds no record of it to tell by.
+ * @param {{ isStandIn?: boolean } | null} season
+ * @param {Parameters<typeof hasPlayedGames>[0]} standings
+ */
+export const hasSeasonStarted = (season, standings) =>
+  season && !season.isStandIn ? hasPlayedGames(standings) : null;
+
 // The leader's edge on the club behind it, which MLB gives only as that club's games back.
 export function describeDivisionLead(leader, divisions) {
   const rows = Object.values(divisions).find((division) => division.includes(leader)) || [];

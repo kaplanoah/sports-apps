@@ -73,7 +73,7 @@ const keepKnownClubs = (teams) =>
   Object.fromEntries(Object.entries(teams || {}).filter(([id]) => TEAMS[id]));
 
 /**
- * A season's record as the page reads it, or an empty season for a year with no record.
+ * A season's record as the page reads it, or an empty stand-in for a year with no record read.
  * @param {any} record
  * @param {number} year
  */
@@ -85,6 +85,7 @@ function normalizeSeason(record, year) {
     teams: keepKnownClubs(season.teams),
     series: season.series ?? {},
     log: Array.isArray(season.log) ? season.log : [],
+    ...(!record && { isStandIn: true }),
   };
 }
 
