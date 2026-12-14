@@ -493,7 +493,7 @@ test("native execution has pinned official tooling, isolated credentials and no 
   const routing = readRepoFile(".github/workflows/review.yml");
   assert.match(routing, /integration: \$\{\{ steps.plan.outputs.integration \}\}/);
   assert.match(routing, /needs.review-plan.outputs.integration == 'true'/);
-  assert.match(workflow, /openai\/codex-action@c05cfd74ad95c626cdf05c6685e62becc3bf7813/);
+  assert.match(workflow, /openai\/codex-action@7c536bb5d85a1862fb9196883f1e73ac7f857114/);
   assert.match(workflow, /codex-version: 0.164.0/);
   assert.match(workflow, /permission-profile: ":read-only"/);
   assert.match(workflow, /safety-strategy: drop-sudo/);
