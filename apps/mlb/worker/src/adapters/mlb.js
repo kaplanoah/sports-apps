@@ -209,10 +209,27 @@ function isConfirmedReminderGame(game, seriesIds, series) {
   );
 }
 
+/**
+ * The days around today without those of the year before the season's. MLB lists those days by
+ * date, not by season, and plays every game of a season in its year, so next year's season,
+ * current once the World Series is over, leaves out the last one's last games.
+ * @param {any} schedule
+ * @param {number} season
+ */
+function leaveOutEarlierYears(schedule, season) {
+  if (!schedule) return schedule;
+  const firstDay = `${season}-01-01`;
+  const isEarlier = (/** @type {any} */ day) => typeof day.date === "string" && day.date < firstDay;
+  return { ...schedule, dates: (schedule.dates ?? []).filter((day) => !isEarlier(day)) };
+}
+
 export function buildSnapshot(rawResponses, { season, now = Date.now() }) {
   const responses = {
     ...rawResponses,
-    schedule: applyLiveGames(rawResponses.schedule, rawResponses.liveGames),
+    schedule: applyLiveGames(
+      leaveOutEarlierYears(rawResponses.schedule, season),
+      rawResponses.liveGames,
+    ),
   };
   const games = responses.schedule ? listScheduledGames(responses.schedule) : [];
   const postseasonGames = listPostseasonGames(responses);

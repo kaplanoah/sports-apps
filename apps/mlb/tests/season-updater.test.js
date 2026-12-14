@@ -287,15 +287,13 @@ const WHOLE_SEASON = MLBSnapshot.buildSnapshot(SEASON_GAMES.responses, {
 const FINAL_2025 = JSON.parse(
   readFileSync(`${import.meta.dirname}/fixtures/2025-final.json`, "utf8"),
 );
-// A season with its champion crowned, whatever year it's named.
-const buildFinishedSeason = (season) => ({
-  ...MLBSnapshot.buildSnapshot(FINAL_2025.responses, {
-    season: 2025,
-    now: Date.parse(FINAL_2025.now),
-  }),
-  season,
-  listsSeason: true,
+// The World Series ended just after midnight on November 2, 2025, Eastern.
+const FINISHED_2025 = MLBSnapshot.buildSnapshot(FINAL_2025.responses, {
+  season: 2025,
+  now: Date.parse(FINAL_2025.now),
 });
+// A season with its champion crowned, whatever year it's named.
+const buildFinishedSeason = (season) => ({ ...FINISHED_2025, season, listsSeason: true });
 
 function createSeasonLoader(snapshots) {
   const requested = [];
@@ -325,6 +323,18 @@ test("once the World Series is won, the next season is current as soon as its sc
   const current = await loadCurrentSnapshot(loadSnapshot, november);
   assert.equal(current.season, 2027);
   assert.deepEqual(requested, [2026, 2027]);
+});
+
+test("a season stays current through the day after its World Series ends", async () => {
+  const { loadSnapshot } = createSeasonLoader({
+    2025: { ...FINISHED_2025, listsSeason: true },
+    2026: { season: 2026, listsSeason: true },
+  });
+  const readCurrentSeason = async (at) =>
+    (await loadCurrentSnapshot(loadSnapshot, Date.parse(at))).season;
+  assert.equal(await readCurrentSeason("2025-11-02T04:30:00Z"), 2025, "the night it ends");
+  assert.equal(await readCurrentSeason("2025-11-04T04:59:00Z"), 2025, "the day after");
+  assert.equal(await readCurrentSeason("2025-11-04T05:00:00Z"), 2026, "the next day");
 });
 
 test("a season over stays current while the next one's schedule isn't out", async () => {

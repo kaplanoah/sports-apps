@@ -176,7 +176,7 @@ export const PITCHER_SIDES = Object.fromEntries(
   }),
 );
 
-// The recordings leave out MLB's whole schedule, which lists each of their seasons' games.
+// Not every recording holds MLB's whole schedule, so each counts as one that lists its season's games.
 export const buildFixtureSnapshot = (fixture) => ({
   ...MLBSnapshot.buildSnapshot(fixture.responses, {
     season: fixture.season,

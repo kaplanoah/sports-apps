@@ -5,9 +5,8 @@ import {
   nameScheduleKey,
 } from "../../page/js/snapshot.js";
 import { isSameJson } from "#shared/compare.js";
-import { readEasternDay } from "#shared/days.js";
+import { addDays, readEasternDay } from "#shared/days.js";
 import * as Readings from "./readings.js";
-import { buildBracket } from "../../page/js/bracket.js";
 import { sortInScheduleOrder } from "../../page/js/schedule-order.js";
 import * as MLBSnapshot from "./adapters/mlb.js";
 
@@ -15,17 +14,27 @@ import * as MLBSnapshot from "./adapters/mlb.js";
 // `docs` reads and writes the store's documents: read(key), list(collection), write(key, doc),
 // and remove(key).
 
-/** @param {any} snapshot */
-const isSeasonOver = (snapshot) => !!buildBracket(snapshot).ws?.winner;
+// A season is over once the day after its World Series ended has passed, so the update that sees
+// the clincher saves and sends it, the clincher's highlights are read over the hours after, and
+// fans find the champion the morning after.
+/** @param {any} snapshot @param {number} now */
+function isSeasonOver(snapshot, now) {
+  const clinch = snapshot.log.find(
+    (/** @type {any} */ entry) => entry.kind === "clinch" && entry.series === "WS",
+  );
+  if (!clinch) return false;
+  const lastDay = addDays(readEasternDay(Date.parse(clinch.at)).date, 1);
+  return readEasternDay(now).date > lastDay;
+}
 
-// A season is current once MLB releases its schedule and the season before has its champion, so
-// a schedule out in the summer waits for the World Series. Until then the last one's stays
+// A season is current once MLB releases its schedule and the season before is over, so a
+// schedule out in the summer waits for the World Series. Until then the last one's stays
 // current, its bracket and all.
 export async function loadCurrentSnapshot(loadSnapshot, now) {
   const { year } = readEasternDay(now);
   const thisYear = await loadSnapshot(year);
   if (!thisYear.listsSeason) return loadSnapshot(year - 1);
-  if (!isSeasonOver(thisYear)) return thisYear;
+  if (!isSeasonOver(thisYear, now)) return thisYear;
   const nextYear = await loadSnapshot(year + 1);
   return nextYear.listsSeason ? nextYear : thisYear;
 }

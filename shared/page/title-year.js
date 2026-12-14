@@ -14,12 +14,13 @@ export const isEarlierSeason = (shownYear, currentYear) =>
   currentYear !== null && shownYear !== currentYear;
 
 /**
- * The year the title shows, or null while the shown season is being played.
- * @param {{ shownYear: number, currentYear: number | null, hasSeasonStarted: boolean, isSeasonOver: boolean }} season
+ * The year the title shows, or null while the shown season is being played. A season yet to load,
+ * whose start is null, counts as started, so the title's year doesn't flash in.
+ * @param {{ shownYear: number, currentYear: number | null, hasSeasonStarted: boolean | null, isSeasonOver: boolean }} season
  * @returns {number | null}
  */
 export function chooseTitleYear({ shownYear, currentYear, hasSeasonStarted, isSeasonOver }) {
-  const isBeingPlayed = hasSeasonStarted && !isSeasonOver;
+  const isBeingPlayed = hasSeasonStarted !== false && !isSeasonOver;
   return isEarlierSeason(shownYear, currentYear) || !isBeingPlayed ? shownYear : null;
 }
 

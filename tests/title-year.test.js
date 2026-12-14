@@ -27,3 +27,9 @@ test("before the store says which season is current, only a season not being pla
   assert.equal(chooseTitleYear({ shownYear: 2026, currentYear: null, ...OVER }), 2026);
   assert.equal(chooseTitleYear({ shownYear: 2027, currentYear: null, ...UNSTARTED }), 2027);
 });
+
+test("a season yet to load counts as started, so its year doesn't flash in", () => {
+  const LOADING = { hasSeasonStarted: null, isSeasonOver: false };
+  assert.equal(chooseTitleYear({ shownYear: 2027, currentYear: 2027, ...LOADING }), null);
+  assert.equal(chooseTitleYear({ shownYear: 2025, currentYear: 2027, ...LOADING }), 2025);
+});

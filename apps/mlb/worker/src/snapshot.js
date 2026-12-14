@@ -1,5 +1,5 @@
 import * as MLBSnapshot from "./adapters/mlb.js";
-import { guessSeasonYear } from "../../page/js/session.js";
+import { readEasternDay } from "#shared/days.js";
 import { fetchMlbJson, LIVE_FEED_CACHE_SECONDS } from "./mlb.js";
 import { createFeedKeeper } from "../../../../shared/worker/feed-keeper.js";
 import { createFeedReadStatus } from "../../../../shared/worker/feed-failures.js";
@@ -106,7 +106,9 @@ export function createSnapshotLoader({
   /** @param {number} season @param {{ verify?: boolean }} [options] */
   const loadSnapshot = (season, { verify = false } = {}) => {
     if (verify) return fetchSnapshot(season, now(), true);
-    return season < guessSeasonYear(now()) ? loadPastSnapshot(season) : loadCurrentSnapshot(season);
+    return season < readEasternDay(now()).year
+      ? loadPastSnapshot(season)
+      : loadCurrentSnapshot(season);
   };
 
   return { loadSnapshot };

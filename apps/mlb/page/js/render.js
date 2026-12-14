@@ -14,8 +14,7 @@ import { refreshTeamSheet } from "#shared/team-sheet.js";
 import { renderUpdates } from "./updates.js";
 
 const isSeasonOver = () => !!session.state && !!buildBracket(session.state).ws?.winner;
-// Standings yet to load count as a season started, so the title's year doesn't flash in.
-const hasSeasonStarted = () => !session.standings || hasPlayedGames(session.standings);
+const hasSeasonStarted = () => (session.state ? hasPlayedGames(session.standings) : null);
 
 function renderTitleYear() {
   const shownYear = session.activeYear;

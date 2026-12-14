@@ -4,7 +4,7 @@ import { buildBracket } from "./bracket.js";
 import { namePlayerIndexKey, readPlayerIndex } from "#shared/page-search.js";
 import { createSeasonDocFollower } from "#shared/season-doc-follower.js";
 import { SNAPSHOT_VERSION, nameScheduleCollection } from "./snapshot.js";
-import { composeState, guessSeasonYear, session } from "./session.js";
+import { composeState, session } from "./session.js";
 import { TEAMS } from "./teams.js";
 
 // The Worker keeps each season's record in the store as it plays out, says which season is
@@ -131,7 +131,6 @@ export function startSeasonData({ showChange, showStamp, showCurrentYear, showUn
     store: session.db,
     readPick: () => session.activeYear,
     version: SNAPSHOT_VERSION,
-    guessYear: guessSeasonYear,
     showUnreadable,
     // The games the page last showed stay until the store answers with the same season's, so the
     // list doesn't drop to the slate's few days in between.

@@ -97,8 +97,7 @@ function drawNews() {
 function renderTitleYear() {
   const { year: shownYear, currentYear } = session;
   const isSeasonOver = isPlayoffsOver(session.season?.series ?? []);
-  // A season yet to load counts as started, so the title's year doesn't flash in.
-  const hasSeasonStarted = !session.season || hasPlayedGames(session.season.standings ?? []);
+  const hasSeasonStarted = session.season ? hasPlayedGames(session.season.standings ?? []) : null;
   showTitleYear(
     chooseTitleYear({ shownYear, currentYear, hasSeasonStarted, isSeasonOver }),
     LEAGUE_WORDS,

@@ -732,6 +732,23 @@ test("what to fetch: a past season skips the schedule", () => {
   );
 });
 
+test("what to fetch: next year's season, current once the World Series is over, reads the days around today", () => {
+  assert.match(
+    MLBSnapshot.listMlbRequests(2027, Date.parse("2026-11-10T17:00:00Z")).schedule,
+    /startDate=2026-11-06&endDate=2026-11-14/,
+  );
+});
+
+test("next year's season leaves out the season before's games from the days around today", () => {
+  const { schedule } = DIVISION_SERIES.responses;
+  const now = Date.parse(DIVISION_SERIES.now);
+  const thisYear = MLBSnapshot.buildSnapshot({ schedule }, { season: 2026, now });
+  const nextYear = MLBSnapshot.buildSnapshot({ schedule }, { season: 2027, now });
+  assert.ok(thisYear.slate.today.games.length > 0);
+  assert.deepEqual(nextYear.slate.today.games, []);
+  assert.equal(nextYear.slate.lastFinal, null);
+});
+
 test("what to fetch: the postseason and the season's whole schedule ask for each game's inning, so a final says in which it ended", () => {
   const requests = MLBSnapshot.listMlbRequests(2026, Date.parse("2026-10-10T16:00:00Z"));
   for (const request of [requests.postseason, requests.seasonGames]) {

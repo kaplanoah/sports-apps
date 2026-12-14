@@ -1,4 +1,5 @@
 import { isSameJson } from "./compare.js";
+import { readEasternDay } from "./days.js";
 import { isEarlierSeason } from "./title-year.js";
 
 // Reads a league's season from the store, which says which season is current, so a page never goes
@@ -34,8 +35,6 @@ export const isReadableSeason = (season, version) =>
  *   known. This can keep a restored past season before the first record loads
  * @property {any} store the page's store, from `createWorkerStore`
  * @property {number} version the version of the season's record the page reads
- * @property {(now: number) => number} guessYear the season the clock suggests, for a store that
- *   hasn't yet said which is current
  * @property {(year: number, season: any) => void} keepSeason takes each answer for the shown
  *   season's record, null when it has none
  * @property {() => void} showChange redraws for an answer that comes after the season has loaded
@@ -52,7 +51,6 @@ export function createSeasonReader({
   store,
   readPick = () => null,
   version,
-  guessYear,
   keepSeason,
   showChange,
   showStatus,
@@ -140,11 +138,12 @@ export function createSeasonReader({
     return snapshot.exists ? snapshot.data() : null;
   }
 
-  // A store that hasn't said which season is current has the clock's guess once it has a record
-  // for it, which is then already read, and otherwise the season before.
+  // A store that hasn't said which season is current has the calendar's, since a league's season
+  // is current from its first day at the latest, once it has a record for it, which is then already
+  // read, and otherwise the season before.
   /** @returns {Promise<{ year: number, record?: any }>} */
   async function readUnsaidSeason() {
-    const year = guessYear(Date.now());
+    const { year } = readEasternDay(Date.now());
     const record = await readDoc(nameSeasonPath(year));
     return record ? { year, record } : { year: year - 1 };
   }
