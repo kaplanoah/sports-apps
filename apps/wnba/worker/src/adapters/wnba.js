@@ -712,6 +712,7 @@ export function buildSnapshot(responses, { season, now = Date.now() }) {
     hasScoreDue:
       !responses.schedule || seasonGames.some((game) => isScoreDue(game, seriesById, now)),
     openingDay: readOpeningDay(responses.schedule, season),
+    listsNextSeason: readOpeningDay(responses.schedule, season + 1) !== null,
   });
 }
 

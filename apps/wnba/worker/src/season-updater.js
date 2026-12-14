@@ -20,17 +20,17 @@ const RECENT_MS = 12 * 60 * 60 * 1000;
 
 /** @param {number} year */
 export const nameSeasonKey = (year) => `seasons/${year}`;
-// The new year's season starts on the day of its first game, preseason included, as MLB's starts
-// with spring training, or once its standings have games played. Until then the last one's stays
-// current, its bracket and all, though the schedule already lists the new one's games.
-const hasSeasonStarted = (snapshot, now) =>
-  (!!snapshot.openingDay && readEasternDay(now).date >= snapshot.openingDay) ||
-  snapshot.standings.some((row) => row.wins + row.losses > 0);
+// A season is current once the league releases its schedule, which can come before the new year,
+// or once its standings have games played, should the schedule not answer. Until then the last
+// one's stays current, its bracket and all.
+const isSeasonReleased = (snapshot) =>
+  !!snapshot.openingDay || snapshot.standings.some((row) => row.wins + row.losses > 0);
 
 export async function loadCurrentSnapshot(loadSnapshot, now) {
   const { year } = readEasternDay(now);
-  const upcoming = await loadSnapshot(year);
-  return hasSeasonStarted(upcoming, now) ? upcoming : loadSnapshot(year - 1);
+  const thisYear = await loadSnapshot(year);
+  if (thisYear.listsNextSeason) return loadSnapshot(year + 1);
+  return isSeasonReleased(thisYear) ? thisYear : loadSnapshot(year - 1);
 }
 
 const STATE_ORDER = { pre: 0, live: 1, final: 2 };

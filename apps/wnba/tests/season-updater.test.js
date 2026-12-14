@@ -611,23 +611,32 @@ test("a season opens on its first preseason game's day, from the league's whole 
   assert.equal(unlisted.openingDay, null);
 });
 
-test("the new year's season is followed from its opening day, or once its standings have games played, and the last one's until then, though the schedule lists the new one's games", async () => {
+test("a season reads whether the schedule already lists the next one's games", () => {
+  assert.equal(WHOLE_SEASON.listsNextSeason, false);
+  const nextSeason = buildSnapshot(RESPONSES, { season: 2025, now: NOW });
+  assert.equal(nextSeason.listsNextSeason, true);
+});
+
+test("a season is followed once the league releases its schedule, even before the new year, or once its standings have games played, and the last one's until then", async () => {
   const unplayed = SNAPSHOT.standings.map((row) => ({ ...row, wins: 0, losses: 0 }));
+  const unreleased = { ...WHOLE_SEASON, season: 2027, openingDay: null, standings: unplayed };
   const seasons = {
-    2026: SNAPSHOT,
-    2027: { ...WHOLE_SEASON, season: 2027, openingDay: "2027-04-24", standings: unplayed },
+    2026: { ...SNAPSHOT, listsNextSeason: false },
+    2027: unreleased,
   };
   const loadSnapshot = async (season) => seasons[season];
   const followAt = async (/** @type {string} */ time) =>
     (await loadCurrentSnapshot(loadSnapshot, Date.parse(time))).season;
 
-  // Half past midnight on New Year's Day, Eastern.
+  // Mid-December, Eastern, and half past midnight on New Year's Day, before the release.
+  assert.equal(await followAt("2026-12-14T17:00:00Z"), 2026);
   assert.equal(await followAt("2027-01-01T05:30:00Z"), 2026);
-  // The evening before the opening day, Eastern.
-  assert.equal(await followAt("2027-04-24T03:00:00Z"), 2026);
-  // Its first minutes, Eastern.
-  assert.equal(await followAt("2027-04-24T04:30:00Z"), 2027);
 
-  seasons[2027] = { ...seasons[2027], openingDay: null, standings: SNAPSHOT.standings };
+  seasons[2026] = { ...seasons[2026], listsNextSeason: true };
+  seasons[2027] = { ...unreleased, openingDay: "2027-04-24" };
+  assert.equal(await followAt("2026-12-14T17:00:00Z"), 2027);
+  assert.equal(await followAt("2027-01-01T05:30:00Z"), 2027);
+
+  seasons[2027] = { ...unreleased, standings: SNAPSHOT.standings };
   assert.equal(await followAt("2027-01-01T05:30:00Z"), 2027);
 });
