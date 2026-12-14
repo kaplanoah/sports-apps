@@ -266,6 +266,7 @@ Pages link these before their own stylesheet, and theme them with the tokens the
 - `identity-backfill.js`: versioned coverage checks, nested checkpoints, candidate-group indexes and persisted optional-work pacing
 - `sports-schema.js`: shared sports contracts and detail records, validated only in Workers with Zod configured without runtime compilation
 - `store-reads.js`: reading the documents a store-owned detail service keeps for a sheet
+- `detail-merge.js`: saving a game's read details onto the latest, a part a newer write changed keeping the latest
 - `detail-reads.js`: sharing store-owned detail reads and retaining usable answers across restarts
 - `request-budget.js`: bounding historical requests after live work and reminders
 - `story-lead.js`: a story's first lines as plain text
@@ -277,7 +278,7 @@ Pages link these before their own stylesheet, and theme them with the tokens the
 - `news-claude.js`: asking Claude to judge a batch of stories
 - `news-photos.js`: framing the photos the news cards show
 - `image-size.js`: a photo's size from the start of its file
-- `claude.js`: asking Claude for an answer shaped by a JSON schema
+- `claude.js`: asking Claude, through the claude service, for an answer shaped by a JSON schema
 - `hash-text.js`: the SHA-256 of any text, in full or as a short fixed-length name
 - `seasons.js`: the season a request names
 - `notifications.js`: capping a night's notifications

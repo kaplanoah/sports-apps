@@ -1,3 +1,5 @@
+import { countClaudeCalls } from "./claude.js";
+import { mergeReadDetails } from "./detail-merge.js";
 import { DETAIL_ANSWER_PREFIX } from "./detail-reads.js";
 import { nameStoredFeedKey } from "./feed-keeper.js";
 import { createIdentityDocuments } from "./identity-documents.js";
@@ -42,6 +44,7 @@ import { describeError, respondError, respondJson, respondMethodNotAllowed } fro
  *   requests counts these too
  * @property {{ get: (key: string) => Promise<any>, put: (key: string, value: any) => Promise<void>, delete: (key: string) => Promise<boolean>, list: (prefix: string) => Promise<Map<string, any>> }} storage
  * @property {Record<string, any>} env
+ * @property {import("./claude.js").Claude} [claude] the claude service, each call counted as a request
  * @property {() => number} [remainingRequests] how many history requests this run may still make
  * @property {typeof fetch} fetchImpl
  * @property {() => number} now
@@ -102,6 +105,8 @@ import { describeError, respondError, respondJson, respondMethodNotAllowed } fro
  * @property {(change: { before: Updates, after: Updates, snapshot: Snapshot, now: number }) => object[]} listNotifications
  * @property {(snapshot: Snapshot) => ReturnType<typeof import("../page/reminder-games.js").listTimedReminderGames>} [listReminderGames]
  * @property {string} [detailsCollection] where the details of the games pages have open are kept
+ * @property {string[]} [detailFields] the fields of those details that a read settles on its own;
+ *   without them a game's details are one whole
  * @property {(options: { fetchImpl: typeof fetch }) => (id: string, snapshot: Snapshot, stored: any, readDoc: SeasonDocuments["read"]) => Promise<object | null>} [createLoadDetails]
  *   reads a game's details, or answers null while it needs none
  * @property {(context: DetailContext) => (url: URL) => Promise<Response | null>} [createReadDetail]
@@ -280,6 +285,9 @@ export function createSeasonStore(league) {
         this.requestCount += 1;
         return fetchImpl(input, init);
       };
+      this.claude = countClaudeCalls(env.CLAUDE, () => {
+        this.requestCount += 1;
+      });
       this.historyRun = null;
       this.historyGeneration = null;
       this.alarmGeneration = 0;
@@ -328,6 +336,7 @@ export function createSeasonStore(league) {
         createLoadSnapshot: this.createLoadSnapshot,
         identityLookup: this.identities?.lookup ?? null,
         env,
+        claude: this.claude,
         fetchImpl: this.fetchImpl,
         now,
       });
@@ -633,6 +642,7 @@ export function createSeasonStore(league) {
                 createLoadSnapshot: this.createLoadSnapshot,
                 identityLookup: this.identities?.lookup ?? null,
                 env: this.env,
+                claude: countClaudeCalls(this.claude, budget.spend),
                 fetchImpl: budget.fetchImpl,
                 remainingRequests: budget.remaining,
                 now: this.now,
@@ -693,6 +703,7 @@ export function createSeasonStore(league) {
           createLoadSnapshot: this.createLoadSnapshot,
           identityLookup: this.identities?.lookup ?? null,
           env: this.env,
+          claude: this.claude,
           fetchImpl: this.fetchImpl,
           now: this.now,
         });
@@ -841,7 +852,10 @@ export function createSeasonStore(league) {
       try {
         const stored = await this.docs.read(key);
         const details = await this.loadDetails(id, snapshot, stored, this.docs.read);
-        if (details && !isSameJson(stored, details)) await this.putDoc(key, details);
+        if (details)
+          await this.updateDoc(key, (latest) =>
+            mergeReadDetails(stored, details, latest, league.detailFields),
+          );
       } catch (error) {
         console.error(`Reading ${key} failed: ${describeError(error)}`);
       }

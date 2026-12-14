@@ -8,6 +8,7 @@ import { extname, join, posix, relative } from "node:path";
 import { fileURLToPath } from "node:url";
 import { parse } from "parse5";
 import { buildSync } from "esbuild";
+import { listSpecifiers } from "./import-specifiers.mjs";
 import { html, joinWithSeparator } from "../shared/page/html.js";
 import { nameReleaseFolder } from "../shared/worker/app-worker.js";
 
@@ -56,7 +57,7 @@ function readFolder(pageRoot) {
 /** @typedef {{ startOffset: number, endOffset: number, text: string }} PageEdit */
 
 /** @param {string} page */
-function listPageElements(page) {
+export function listPageElements(page) {
   /** @type {PageElement[]} */
   const elements = [];
   /** @param {import("parse5").DefaultTreeAdapterTypes.Node} node */
@@ -70,7 +71,7 @@ function listPageElements(page) {
 }
 
 /** @param {PageElement} element @param {string} name */
-const readAttribute = (element, name) =>
+export const readAttribute = (element, name) =>
   element.attrs.find((attribute) => attribute.name === name)?.value;
 
 /** @param {PageElement} element @param {string} type */
@@ -78,13 +79,24 @@ const isScriptType = (element, type) =>
   element.tagName === "script" && readAttribute(element, "type")?.trim().toLowerCase() === type;
 
 /** @param {string} page @param {PageEdit[]} edits */
-function applyPageEdits(page, edits) {
+export function applyPageEdits(page, edits) {
   return edits
     .toSorted((left, right) => right.startOffset - left.startOffset)
     .reduce(
       (text, edit) => text.slice(0, edit.startOffset) + edit.text + text.slice(edit.endOffset),
       page,
     );
+}
+
+/**
+ * Where the closing html tag starts. Parse5 records no location for an html element the page left
+ * its start tag out of, nor an end tag for a document that never closes, so those end with their
+ * source, where a browser still reads what is added as part of the page.
+ * @param {string} page
+ */
+export function findPageEnd(page) {
+  const document = listPageElements(page).find((element) => element.tagName === "html");
+  return document?.sourceCodeLocation?.endTag?.startOffset ?? page.length;
 }
 
 /** @param {string} page @param {PageElement} element */
@@ -119,9 +131,6 @@ function addScriptHashes(files) {
   );
 }
 
-const MODULE_IMPORT =
-  /^(?:import\s[^;]*?\sfrom|export\s*(?:\*|\{)[^;]*?\sfrom|import)\s*"([^"]+)"/gm;
-
 /**
  * The page path a module's import names, through the page's import map.
  * @param {string} specifier
@@ -143,7 +152,7 @@ function resolveImport(specifier, importer, imports) {
 export function listModules(files, entry, imports) {
   const modules = [entry];
   for (const module of modules) {
-    for (const [, specifier] of (files[module]?.text ?? "").matchAll(MODULE_IMPORT)) {
+    for (const specifier of listSpecifiers(files[module]?.text ?? "", module)) {
       const path = resolveImport(specifier, module, imports);
       if (path && files[path] && !modules.includes(path)) modules.push(path);
     }
