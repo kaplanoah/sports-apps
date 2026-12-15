@@ -655,6 +655,8 @@ export function createIdentityDocuments(storage, policy, now = Date.now) {
   }
 
   return {
+    addDocumentFacts: (/** @type {string} */ key, /** @type {any} */ document) =>
+      expandDocument(key, document).document,
     prepareDocumentWrite,
     prepareDetailWrite,
     publishDocument,

@@ -9,6 +9,7 @@ import {
 import { listSourceOrder, mergeDocument, mergeSourceParts } from "../shared/worker/source-merge.js";
 import { createDurableObjectContext } from "./durable-object-context.js";
 import { createDocs } from "./job-context.js";
+import { createSeasonStore } from "../shared/worker/season-store.js";
 import { SeasonStore as MlbSeasonStore } from "../apps/mlb/worker/src/store.js";
 import { SeasonStore as WnbaSeasonStore } from "../apps/wnba/worker/src/store.js";
 
@@ -73,7 +74,7 @@ test("each part takes the highest-ranked fresh answer, which outranks the saved 
   ]);
   assert.deepEqual(merged.parts, { standings: STANDINGS, [GAME]: LIVE });
   assert.deepEqual(merged.sources, { standings: "wnba", [GAME]: "espn" });
-  assert.deepEqual(merged.identityGuards, [GUARD]);
+  assert.deepEqual(merged.guards, { [GAME]: [GUARD] });
 });
 
 test("a backup's answer counts for a part only with its identity guards, and a source off the list never", async () => {
@@ -111,7 +112,7 @@ test("a settled part changes only by a source ranked at least as high as the one
   };
   const kept = await merge({ [GAME]: FINAL }, [espnCorrection], fromLeague);
   assert.deepEqual(kept.parts, { [GAME]: FINAL });
-  assert.deepEqual(kept.identityGuards, []);
+  assert.deepEqual(kept.guards, {});
   const unknown = await merge({ [GAME]: FINAL }, [espnCorrection]);
   assert.deepEqual(unknown.parts, { [GAME]: FINAL });
   const leagueCorrection = await merge(
@@ -152,7 +153,7 @@ test("a lower source agreeing with a part leaves the part's origin to the higher
     [{ ...espn, parts: { [GAME]: LIVE } }],
     liveFromLeague,
   );
-  assert.deepEqual(agreeing, { parts: { [GAME]: LIVE }, sources: {}, identityGuards: [] });
+  assert.deepEqual(agreeing, { parts: { [GAME]: LIVE }, sources: {}, guards: {} });
   const fromEspn = await recordOrigins({ [GAME]: LIVE }, { [GAME]: "espn" });
   assert.deepEqual(
     (await merge({ [GAME]: LIVE }, [{ ...espn, parts: { [GAME]: LIVE } }], fromEspn)).sources,
@@ -162,22 +163,63 @@ test("a lower source agreeing with a part leaves the part's origin to the higher
   );
 });
 
-test("the guards of every part a backup gave are kept once each", async () => {
+test("each part keeps the guards its source vouched with, a confirmation's too", async () => {
   const merged = await merge({}, [
     {
       source: "espn",
       parts: { [GAME]: LIVE, "games/1022600102": PREVIEW, standings: ESPN_STANDINGS },
       guards: {
         [GAME]: [GUARD, OTHER_GUARD],
-        "games/1022600102": [{ ...OTHER_GUARD }],
+        "games/1022600102": [OTHER_GUARD],
         standings: [],
       },
     },
   ]);
-  assert.deepEqual(merged.identityGuards, [GUARD, OTHER_GUARD]);
+  assert.deepEqual(merged.guards, {
+    [GAME]: [GUARD, OTHER_GUARD],
+    "games/1022600102": [OTHER_GUARD],
+  });
+  const fromEspn = await recordOrigins({ [GAME]: LIVE }, { [GAME]: "espn" });
+  const confirmed = await merge(
+    { [GAME]: LIVE },
+    [{ source: "espn", parts: { [GAME]: LIVE }, guards: { [GAME]: [GUARD] } }],
+    fromEspn,
+  );
+  assert.deepEqual(confirmed.guards, { [GAME]: [GUARD] });
 });
 
-test("a complete answer takes away the parts it leaves out, but not a settled part from above it", async () => {
+test("a refused answer for one part leaves that part to the next source, and the others as they are", async () => {
+  const saved = { standings: STANDINGS, [GAME]: PREVIEW };
+  /** @type {any[]} */
+  const answers = [
+    { source: "wnba", parts: { standings: STANDINGS } },
+    {
+      source: "espn",
+      parts: { [GAME]: FINAL, "games/1022600102": PREVIEW },
+      guards: { [GAME]: [GUARD], "games/1022600102": [OTHER_GUARD] },
+    },
+    { source: "balldontlie", parts: { [GAME]: LIVE }, guards: { [GAME]: [] } },
+  ];
+  const merged = await mergeSourceParts({
+    saved,
+    provenance: null,
+    answers,
+    rules: RULES,
+    refused: [{ name: GAME, source: "espn" }],
+  });
+  assert.deepEqual(merged.parts, {
+    standings: STANDINGS,
+    [GAME]: LIVE,
+    "games/1022600102": PREVIEW,
+  });
+  assert.deepEqual(merged.sources, {
+    standings: "wnba",
+    [GAME]: "balldontlie",
+    "games/1022600102": "espn",
+  });
+});
+
+test("only the league's complete answer takes away the parts it leaves out, and not a settled part from above it", async () => {
   const saved = { standings: STANDINGS, [GAME]: FINAL, "games/1022600102": PREVIEW };
   const fromLeague = await recordOrigins(saved, { [GAME]: "wnba" });
   const espn = {
@@ -187,19 +229,53 @@ test("a complete answer takes away the parts it leaves out, but not a settled pa
     isComplete: true,
   };
   const fromEspn = await merge(saved, [espn], fromLeague);
-  assert.deepEqual(fromEspn.parts, { standings: ESPN_STANDINGS, [GAME]: FINAL });
-  assert.deepEqual(fromEspn.sources, { standings: "espn", "games/1022600102": null });
+  assert.deepEqual(fromEspn.parts, { ...saved, standings: ESPN_STANDINGS });
+  assert.deepEqual(fromEspn.sources, { standings: "espn" });
   const league = await merge(saved, [{ source: "wnba", parts: {}, isComplete: true }], fromLeague);
   assert.deepEqual(league.parts, {});
   assert.deepEqual(league.sources, { standings: null, [GAME]: null, "games/1022600102": null });
-  const partial = await merge(saved, [{ ...espn, isComplete: false }], fromLeague);
+  const fromBackup = await recordOrigins(saved, { [GAME]: "espn" });
+  const overBackup = await merge(
+    saved,
+    [{ source: "wnba", parts: { standings: STANDINGS }, isComplete: true }],
+    fromBackup,
+  );
+  assert.deepEqual(overBackup.parts, { standings: STANDINGS });
+  const partial = await merge(
+    saved,
+    [{ source: "wnba", parts: { standings: STANDINGS } }],
+    fromLeague,
+  );
   assert.deepEqual(Object.keys(partial.parts), ["games/1022600102", GAME, "standings"].sort());
+});
+
+test("a fresh value compares with the saved part as the store would save it, and keeps what the store prepares from", async () => {
+  const saved = { [GAME]: { ...LIVE, season: 2026 } };
+  const fromLeague = await recordOrigins(saved, { [GAME]: "wnba" });
+  const espnIdentity = { id: "4433", facts: { name: "A. Player" } };
+  const prepare = (/** @type {any} */ document) =>
+    Object.fromEntries(
+      Object.entries(document).map(([name, part]) => {
+        const { espnIdentity: _identity, ...rest } = /** @type {any} */ (part);
+        return [name, { ...rest, season: 2026 }];
+      }),
+    );
+  const answer = {
+    source: "espn",
+    parts: { [GAME]: { ...LIVE, espnIdentity } },
+    guards: { [GAME]: [GUARD] },
+  };
+  const merged = await mergeDocument(describeMerge([answer]), saved, fromLeague, { prepare });
+  assert.deepEqual(merged.sources, {});
+  assert.deepEqual(merged.document, { [GAME]: { ...LIVE, espnIdentity } });
+  const unprepared = await mergeDocument(describeMerge([answer]), saved, fromLeague);
+  assert.deepEqual(unprepared.sources, { [GAME]: "espn" });
 });
 
 test("with no source answering, every saved part stays, and nothing saved stays nothing", async () => {
   const saved = { standings: STANDINGS, [GAME]: LIVE };
   const merged = await merge(saved, []);
-  assert.deepEqual(merged, { parts: saved, sources: {}, identityGuards: [] });
+  assert.deepEqual(merged, { parts: saved, sources: {}, guards: {} });
   /** @type {import("../shared/worker/source-merge.js").DocumentMerge} */
   const documentMerge = { at: LATER, answers: [], rules: RULES, readParts, writeParts };
   assert.equal((await mergeDocument(documentMerge, null, null)).document, null);
@@ -278,6 +354,23 @@ const watchPuts = (transaction, onPut) => ({
   },
 });
 
+/** @param {any} store */
+async function registerEspnGame(store) {
+  await store.identities.lookup.save([
+    {
+      type: "game",
+      vendor: "espn",
+      vendorId: GUARD.vendorId,
+      internalId: "1022600101",
+      evidence: { method: "teams-day" },
+      facts: { season: 2026 },
+    },
+  ]);
+  const guard = await store.identities.lookup.readEligible("game", "espn", GUARD.vendorId);
+  assert.ok(guard);
+  return guard;
+}
+
 const ESPN_STANDINGS_ANSWER = {
   source: "espn",
   parts: { standings: ESPN_STANDINGS },
@@ -327,31 +420,107 @@ for (const [league, Store, native] of STORES) {
     assert.equal(stored.has(nameProvenanceKey(KEY)), false);
   });
 
-  test(`${league}: a merge whose identity guards no longer hold saves nothing`, async () => {
+  test(`${league}: a part whose identity guards no longer hold is left out, and the rest saves`, async () => {
     const { store, stored } = createStore(Store);
     stored.set(KEY, { standings: STANDINGS });
     const stale = { ...GUARD, league: native, internalId: "1", associationToken: "stale" };
-    const answer = { source: "espn", parts: { [GAME]: LIVE }, guards: { [GAME]: [stale] } };
-    assert.equal(await store.docs.merge(KEY, describeLeagueMerge([answer])), false);
+    const answers = [
+      leagueAnswer({ standings: ESPN_STANDINGS }),
+      { source: "espn", parts: { [GAME]: LIVE }, guards: { [GAME]: [stale] } },
+    ];
+    assert.equal(await store.docs.merge(KEY, describeLeagueMerge(answers)), true);
+    assert.deepEqual(stored.get(KEY), { standings: ESPN_STANDINGS });
+    const provenance = stored.get(nameProvenanceKey(KEY));
+    assert.deepEqual(Object.keys(provenance.parts), ["standings"]);
+    assert.equal(
+      await store.docs.merge(KEY, describeLeagueMerge([answers[1]])),
+      true,
+      "a merge left with only the saved parts still saves them",
+    );
+    assert.deepEqual(stored.get(KEY), { standings: ESPN_STANDINGS });
+  });
+
+  test(`${league}: a guard revoked after the merge prepares refuses its part inside the commit`, async () => {
+    const { store, stored } = createStore(Store);
+    stored.set(KEY, { standings: STANDINGS });
+    const guard = await registerEspnGame(store);
+    const validate = store.identities.lookup.validateGuards;
+    let checks = 0;
+    store.identities.lookup.validateGuards = async (
+      /** @type {any} */ reader,
+      /** @type {any[]} */ guards,
+    ) => {
+      checks += 1;
+      return checks === 1 && validate(reader, guards);
+    };
+    const answers = [
+      leagueAnswer({ standings: ESPN_STANDINGS }),
+      { source: "espn", parts: { [GAME]: LIVE }, guards: { [GAME]: [guard] } },
+    ];
+    assert.equal(await store.docs.merge(KEY, describeLeagueMerge(answers)), true);
+    assert.equal(checks, 2);
+    assert.deepEqual(stored.get(KEY), { standings: ESPN_STANDINGS });
+  });
+
+  test(`${league}: a backup agreeing with a part as the store saves it leaves the part's origin`, async () => {
+    const { store, stored } = createStore(Store);
+    const raw = { id: "1022600101", state: "live", start: LATER };
+    const saved = { [GAME]: store.identities.addDocumentFacts(KEY, { [GAME]: raw })[GAME] };
+    assert.notDeepEqual(saved[GAME], raw);
+    stored.set(KEY, saved);
+    stored.set(nameProvenanceKey(KEY), await recordOrigins(saved, { [GAME]: native }));
+    const guard = await registerEspnGame(store);
+    const answer = {
+      source: "espn",
+      parts: { [GAME]: { ...raw, espnIdentity: { id: "4433", facts: {} } } },
+      guards: { [GAME]: [guard] },
+    };
+    assert.equal(await store.docs.merge(KEY, describeLeagueMerge([answer])), true);
+    assert.deepEqual(stored.get(KEY), saved);
+    const origin = await readPartOrigin(stored.get(nameProvenanceKey(KEY)), GAME, saved[GAME]);
+    assert.equal(origin?.source, native);
+  });
+
+  test(`${league}: a merge's origins are checked before it commits`, async () => {
+    const { store, stored } = createStore(Store);
+    stored.set(KEY, { standings: STANDINGS });
+    await assert.rejects(
+      store.docs.merge(KEY, describeLeagueMerge([ESPN_STANDINGS_ANSWER], "not a time")),
+    );
     assert.deepEqual(stored.get(KEY), { standings: STANDINGS });
+    assert.equal(stored.has(nameProvenanceKey(KEY)), false);
+  });
+
+  test(`${league}: a removal waits for a queued merge, then takes the document and its origins together`, async () => {
+    const { store, stored, ctx } = createStore(Store);
+    stored.set(KEY, { standings: STANDINGS });
+    let release = () => {};
+    const held = new Promise((resolve) => (release = () => resolve(undefined)));
+    /** @type {() => void} */
+    let reachedCommit = () => {};
+    const committing = new Promise((resolve) => (reachedCommit = () => resolve(undefined)));
+    const transact = ctx.storage.transaction;
+    ctx.storage.transaction = (callback) =>
+      transact(async (transaction) => {
+        const result = await callback(transaction);
+        reachedCommit();
+        await held;
+        return result;
+      });
+    const merging = store.docs.merge(KEY, describeLeagueMerge([ESPN_STANDINGS_ANSWER]));
+    await committing;
+    const removing = store.docs.remove(KEY);
+    release();
+    assert.equal(await merging, true);
+    await removing;
+    assert.equal(stored.has(KEY), false);
     assert.equal(stored.has(nameProvenanceKey(KEY)), false);
   });
 
   test(`${league}: a merge whose identity guards hold saves the backup's part`, async () => {
     const { store, stored } = createStore(Store);
     stored.set(KEY, { standings: STANDINGS });
-    await store.identities.lookup.save([
-      {
-        type: "game",
-        vendor: "espn",
-        vendorId: GUARD.vendorId,
-        internalId: "1022600101",
-        evidence: { method: "teams-day" },
-        facts: { season: 2026 },
-      },
-    ]);
-    const guard = await store.identities.lookup.readEligible("game", "espn", GUARD.vendorId);
-    assert.ok(guard);
+    const guard = await registerEspnGame(store);
     const answer = { source: "espn", parts: { [GAME]: LIVE }, guards: { [GAME]: [guard] } };
     assert.equal(await store.docs.merge(KEY, describeLeagueMerge([answer])), true);
     assert.deepEqual(stored.get(KEY), { standings: STANDINGS, [GAME]: LIVE });
@@ -382,6 +551,7 @@ for (const [league, Store, native] of STORES) {
       await store.docs.merge(KEY, describeLeagueMerge([leagueAnswer({ standings: [] })])),
       false,
     );
+    assert.equal(writes, 3);
     assert.deepEqual(stored.get(KEY).standings, STANDINGS);
   });
 
@@ -429,3 +599,47 @@ for (const [league, Store, native] of STORES) {
     assert.equal(stored.has(nameProvenanceKey(KEY)), false);
   });
 }
+
+test("a store without identities merges as one with them, refusing every guarded part", async () => {
+  const Store = createSeasonStore({
+    createLoadSnapshot: () => async () => ({ season: 2026 }),
+    loadCurrentSnapshot: async () => ({ season: 2026 }),
+    readUpdates: async () => null,
+    saveSnapshot: async () => {},
+    describeSnapshotStatus: () => ({}),
+    choosePollDelay: () => 60_000,
+    listNotifications: () => [],
+  });
+  const { store, stored } = createStore(Store);
+  stored.set(KEY, { standings: STANDINGS });
+  const answers = [
+    ESPN_STANDINGS_ANSWER,
+    { source: "espn", parts: { [GAME]: LIVE }, guards: { [GAME]: [GUARD] } },
+  ];
+  assert.equal(await store.docs.merge(KEY, describeMerge(answers)), true);
+  assert.deepEqual(stored.get(KEY), { standings: ESPN_STANDINGS });
+  assert.deepEqual(
+    await readPartOrigin(stored.get(nameProvenanceKey(KEY)), "standings", ESPN_STANDINGS),
+    { source: "espn", at: LATER },
+  );
+});
+
+test("the jobs' stand-in merges as the store does, step by step", async () => {
+  const { store, stored } = createStore(WnbaSeasonStore);
+  const document = { standings: STANDINGS };
+  stored.set(KEY, document);
+  const docs = createDocs({ [KEY]: document });
+  const steps = [
+    describeMerge([ESPN_STANDINGS_ANSWER], EARLIER),
+    describeMerge([ESPN_STANDINGS_ANSWER], LATER),
+    describeMerge([{ source: "wnba", parts: { standings: STANDINGS } }], LATER),
+    describeMerge([{ source: "wnba", parts: {}, isComplete: true }], LATER),
+  ];
+  for (const step of steps) {
+    for (const merger of [store.docs, docs]) assert.equal(await merger.merge(KEY, step), true);
+    assert.deepEqual(docs.stored.get(KEY), stored.get(KEY));
+    assert.deepEqual(docs.provenances.get(KEY), stored.get(nameProvenanceKey(KEY)));
+  }
+  for (const merger of [store.docs, docs])
+    await assert.rejects(merger.merge(KEY, describeMerge([ESPN_STANDINGS_ANSWER], "not a time")));
+});

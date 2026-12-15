@@ -3,6 +3,7 @@
 import { isSameJson } from "../shared/page/compare.js";
 import { describePartOrigins, recordPartOrigins } from "../shared/worker/part-provenance.js";
 import { mergeDocument } from "../shared/worker/source-merge.js";
+import { PartOriginChanges, validateSportsData } from "../shared/worker/sports-schema.js";
 
 /**
  * A job's own storage, starting with `initial`.
@@ -44,6 +45,15 @@ export function createDocs(initial = {}) {
     writes.push(key);
     stored.set(key, structuredClone(doc));
   };
+  /**
+   * @param {string} key
+   * @param {any} changes
+   */
+  const saveOrigins = (key, changes) => {
+    const provenance = recordPartOrigins(provenances.get(key) ?? null, changes);
+    if (Object.keys(provenance.parts).length) provenances.set(key, provenance);
+    else provenances.delete(key);
+  };
   let updating = Promise.resolve();
   return {
     stored,
@@ -75,13 +85,12 @@ export function createDocs(initial = {}) {
       const saved = structuredClone(stored.get(key)) ?? null;
       const merged = await mergeDocument(merge, saved, provenances.get(key) ?? null);
       if (!merged.document) return false;
-      const changes = await describePartOrigins(
-        merge.readParts(merged.document),
-        merged.sources,
-        merge.at,
+      const changes = validateSportsData(
+        PartOriginChanges,
+        await describePartOrigins(merge.readParts(merged.document), merged.sources, merge.at),
       );
       if (!isSameJson(saved, merged.document)) save(key, merged.document);
-      provenances.set(key, recordPartOrigins(provenances.get(key) ?? null, changes));
+      saveOrigins(key, changes);
       return true;
     },
     update: (/** @type {string} */ key, /** @type {(doc: any) => any} */ change) => {

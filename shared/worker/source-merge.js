@@ -14,13 +14,18 @@ import { readPartOrigin } from "./part-provenance.js";
 /**
  * One source's fresh answer for a document's parts. A source other than the league vouches for a
  * part only with the identity guards that tie it to the document's ids, an empty list for a part
- * that names nothing a vendor numbers, like a team's standing. A complete answer lists every part
- * the document has, so a part it leaves out is gone.
+ * that names nothing a vendor numbers, like a team's standing. The league's complete answer lists
+ * every part the document has, so a part it leaves out is gone; a backup's never takes one away.
  * @typedef {object} SourceAnswer
  * @property {string} source
  * @property {Record<string, unknown>} parts
  * @property {Record<string, IdentityGuard[]>} [guards]
  * @property {boolean} [isComplete]
+ */
+
+/**
+ * A source's answer for a part that the store found its guards no longer hold for.
+ * @typedef {{ name: string, source: string }} RefusedPart
  */
 
 /**
@@ -37,7 +42,7 @@ import { readPartOrigin } from "./part-provenance.js";
  * @property {Record<string, unknown>} parts
  * @property {Record<string, string | null>} sources the source of each part a fresh answer set
  *   or confirmed, unless one ranked higher gave it, and null for each part one took away
- * @property {IdentityGuard[]} identityGuards
+ * @property {Record<string, IdentityGuard[]>} guards the guards each part's source vouched with
  */
 
 /**
@@ -52,13 +57,24 @@ import { readPartOrigin } from "./part-provenance.js";
  *   or a new one for null, holding these parts in place of its own
  */
 
-/** @typedef {{ rank: number, source: string, value: unknown, guards: IdentityGuard[] }} Candidate */
+/**
+ * @typedef {object} Candidate
+ * @property {number} rank
+ * @property {string} source
+ * @property {unknown} value
+ * @property {unknown} comparable the value as the store would save it
+ * @property {IdentityGuard[]} guards
+ */
+
+/**
+ * @typedef {SourceAnswer & { comparable?: Record<string, unknown> }} RankedAnswer
+ */
 
 /** @param {string} native the league's own source */
 export const listSourceOrder = (native) => [native, "espn", "balldontlie"];
 
 /**
- * @param {SourceAnswer[]} answers
+ * @param {RankedAnswer[]} answers
  * @param {string[]} order
  */
 const sortByRank = (answers, order) =>
@@ -112,45 +128,59 @@ const isGoingBack = (value, saved, name, rules) =>
   saved !== undefined && rules.readProgress(name, value) < rules.readProgress(name, saved);
 
 /**
+ * @param {RefusedPart[]} refused
+ * @param {string} name
+ * @param {string} source
+ */
+const isRefused = (refused, name, source) =>
+  refused.some((part) => part.name === name && part.source === source);
+
+/**
  * The best fresh word on a part that may change it: the highest-ranked answer that has it, or,
- * from a complete answer, that it is gone.
- * @param {SourceAnswer[]} answers in rank order
+ * from the league's complete answer, that it is gone.
+ * @param {RankedAnswer[]} answers in rank order
  * @param {string} name
  * @param {unknown} saved
  * @param {number} neededRank
  * @param {MergeRules} rules
+ * @param {RefusedPart[]} refused
  * @returns {Candidate | null}
  */
-function findBestCandidate(answers, name, saved, neededRank, rules) {
+function findBestCandidate(answers, name, saved, neededRank, rules, refused) {
   const [native] = rules.order;
   for (const answer of answers) {
     const rank = rules.order.indexOf(answer.source);
     const value = answer.parts[name];
     if (rank > neededRank) break;
     if (value === undefined) {
-      if (answer.isComplete) return { rank, source: answer.source, value, guards: [] };
+      if (answer.isComplete && answer.source === native)
+        return { rank, source: answer.source, value, comparable: value, guards: [] };
       continue;
     }
-    if (!isVouchedFor(answer, name, native) || isGoingBack(value, saved, name, rules)) continue;
-    return { rank, source: answer.source, value, guards: answer.guards?.[name] ?? [] };
+    if (
+      !isVouchedFor(answer, name, native) ||
+      isRefused(refused, name, answer.source) ||
+      isGoingBack(value, saved, name, rules)
+    )
+      continue;
+    const comparable = answer.comparable ? answer.comparable[name] : value;
+    return { rank, source: answer.source, value, comparable, guards: answer.guards?.[name] ?? [] };
   }
   return null;
 }
 
-/** @param {IdentityGuard[]} guards */
-const listDistinctGuards = (guards) =>
-  guards.filter((guard, index) => guards.findIndex((other) => isSameJson(other, guard)) === index);
-
 /**
- * Each part of a document from the saved parts and the sources' fresh answers.
+ * Each part of a document from the saved parts and the sources' fresh answers. A part keeps the
+ * fresh value even where it saves as the saved one, so the store prepares what the source said.
  * @param {object} merge
  * @param {Record<string, unknown>} merge.saved the document's parts as saved
  * @param {DocumentProvenance | null} merge.provenance
- * @param {SourceAnswer[]} merge.answers
+ * @param {RankedAnswer[]} merge.answers
  * @param {MergeRules} merge.rules
+ * @param {RefusedPart[]} [merge.refused]
  * @returns {Promise<MergedParts>}
  */
-export async function mergeSourceParts({ saved, provenance, answers, rules }) {
+export async function mergeSourceParts({ saved, provenance, answers, rules, refused = [] }) {
   const ranked = sortByRank(answers, rules.order);
   const names = new Set([
     ...Object.keys(saved),
@@ -160,26 +190,43 @@ export async function mergeSourceParts({ saved, provenance, answers, rules }) {
   const parts = {};
   /** @type {Record<string, string | null>} */
   const sources = {};
-  /** @type {IdentityGuard[]} */
-  const guards = [];
+  /** @type {Record<string, IdentityGuard[]>} */
+  const guards = {};
   for (const name of [...names].sort()) {
     const originRank = await readOriginRank(provenance, name, saved[name], rules);
     const neededRank = readNeededRank(saved[name], name, originRank, rules);
-    const best = findBestCandidate(ranked, name, saved[name], neededRank, rules);
-    if (!best || isSameJson(best.value, saved[name])) {
-      if (saved[name] === undefined) continue;
-      parts[name] = saved[name];
-      if (best && best.rank <= originRank) sources[name] = best.source;
-    } else if (best.value === undefined) {
-      sources[name] = null;
-    } else {
-      parts[name] = best.value;
-      sources[name] = best.source;
-      guards.push(...best.guards);
+    const best = findBestCandidate(ranked, name, saved[name], neededRank, rules, refused);
+    if (!best) {
+      if (saved[name] !== undefined) parts[name] = saved[name];
+      continue;
     }
+    const isUnchanged = isSameJson(best.comparable, saved[name]);
+    if (best.value === undefined) {
+      if (!isUnchanged) sources[name] = null;
+      continue;
+    }
+    parts[name] = best.value;
+    if (isUnchanged && best.rank > originRank) continue;
+    sources[name] = best.source;
+    if (best.guards.length) guards[name] = best.guards;
   }
-  return { parts, sources, identityGuards: listDistinctGuards(guards) };
+  return { parts, sources, guards };
 }
+
+/**
+ * The parts of each answer as the store would save them, for comparing with the saved parts.
+ * @param {DocumentMerge} merge
+ * @param {any} saved
+ * @param {(document: any) => any} prepare
+ * @returns {RankedAnswer[]}
+ */
+const readComparableAnswers = (merge, saved, prepare) =>
+  merge.answers.map((answer) => ({
+    ...answer,
+    comparable: merge.readParts(
+      prepare(merge.writeParts(saved, { ...merge.readParts(saved), ...answer.parts })),
+    ),
+  }));
 
 /**
  * The document a merge saves, with the source of each part a fresh answer set, and no document
@@ -187,18 +234,28 @@ export async function mergeSourceParts({ saved, provenance, answers, rules }) {
  * @param {DocumentMerge} merge
  * @param {any} saved the document as saved, or null
  * @param {DocumentProvenance | null} provenance
+ * @param {object} [options]
+ * @param {RefusedPart[]} [options.refused]
+ * @param {((document: any) => any) | null} [options.prepare] a document as the store would save
+ *   it, without storage, when the store adds to what it saves
  */
-export async function mergeDocument(merge, saved, provenance) {
+export async function mergeDocument(
+  merge,
+  saved,
+  provenance,
+  { refused = [], prepare = null } = {},
+) {
   const merged = await mergeSourceParts({
     saved: merge.readParts(saved),
     provenance,
-    answers: merge.answers,
+    answers: prepare ? readComparableAnswers(merge, saved, prepare) : merge.answers,
     rules: merge.rules,
+    refused,
   });
   const isEmpty = saved === null && !Object.keys(merged.parts).length;
   return {
     document: isEmpty ? null : merge.writeParts(saved, merged.parts),
     sources: merged.sources,
-    identityGuards: merged.identityGuards,
+    guards: merged.guards,
   };
 }
