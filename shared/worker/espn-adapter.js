@@ -124,10 +124,14 @@ export function listReportedPlayers(report, { findTeam, isShown }) {
 const BACKUP_STATES = { pre: "pre", in: "live", post: "final" };
 
 /**
- * A game's state as ESPN's status names it.
+ * A game's state as ESPN's status names it. ESPN marks a postponed or canceled game "post" without
+ * completing it, and that game has yet to be played.
  * @param {any} status ESPN's status of a game
  */
-const readEspnGameState = (status) => BACKUP_STATES[status?.type?.state] ?? "pre";
+function readEspnGameState(status) {
+  if (status?.type?.state === "post" && status.type.completed === false) return "pre";
+  return BACKUP_STATES[status?.type?.state] ?? "pre";
+}
 
 // ESPN's scoreboard gives each score as text, and a stand-in game takes one only as a number.
 /** @param {unknown} score */
@@ -321,7 +325,10 @@ export function trimNetworkAnswer(answer) {
         status: trimEspnStatus(competition.status),
         venue: competition.venue && {
           fullName: competition.venue.fullName,
-          address: competition.venue.address,
+          address: competition.venue.address && {
+            city: competition.venue.address.city,
+            state: competition.venue.address.state,
+          },
         },
         series: competition.series && {
           competitors: (competition.series.competitors ?? []).map(({ id, wins }) => ({ id, wins })),
@@ -342,7 +349,11 @@ const trimEspnStatus = (status) =>
   status && {
     period: status.period,
     displayClock: status.displayClock,
-    type: { state: status.type?.state, shortDetail: status.type?.shortDetail },
+    type: {
+      state: status.type?.state,
+      completed: status.type?.completed,
+      shortDetail: status.type?.shortDetail,
+    },
   };
 
 /** @param {string} sport */
@@ -690,59 +701,56 @@ export function describeEspnBoxScore(summary, id, index, findTeam) {
 }
 
 // ESPN's standings give each number as text too, with "-" for a leader's games back.
-/** @param {Map<string, string>} stats @param {string} name */
-function readStandingsNumber(stats, name) {
-  const text = stats.get(name);
-  if (text === undefined) return null;
+/** @param {unknown} text */
+function readStandingsNumber(text) {
+  if (typeof text !== "string" || text.trim() === "") return null;
   if (text === "-") return 0;
   const value = Number(text);
   return Number.isFinite(value) ? value : null;
 }
 
-/** @param {Map<string, string>} stats @param {string} name */
-const readStandingsText = (stats, name) => stats.get(name)?.trim() || null;
+// ESPN writes "-" where a team has nothing, like a clinch it hasn't made.
+/** @param {unknown} text */
+function readStandingsText(text) {
+  const value = typeof text === "string" ? text.trim() : "";
+  return value && value !== "-" ? value : null;
+}
 
 // ESPN writes a streak as "W5", and the league as "W 5".
-/** @param {string | null} streak */
-const spaceStreak = (streak) => streak?.replace(/^([WL])(\d+)$/, "$1 $2") ?? null;
+/** @param {unknown} text */
+const readStreak = (text) => readStandingsText(text)?.replace(/^([WL])(\d+)$/, "$1 $2") ?? null;
+
+/** @type {[field: string, stat: string, read: (text: unknown) => unknown][]} */
+const STANDINGS_FIELDS = [
+  ["seed", "playoffSeed", readStandingsNumber],
+  ["wins", "wins", readStandingsNumber],
+  ["losses", "losses", readStandingsNumber],
+  ["gamesBack", "gamesBehind", readStandingsNumber],
+  ["clincher", "clincher", readStandingsText],
+  ["streak", "streak", readStreak],
+  ["lastTen", "Last Ten Games", readStandingsText],
+  ["pointsFor", "avgPointsFor", readStandingsNumber],
+  ["pointsAgainst", "avgPointsAgainst", readStandingsNumber],
+  ["pointDifferential", "pointDifferential", readStandingsNumber],
+  ["home", "Home", readStandingsText],
+  ["road", "Road", readStandingsText],
+];
+
+const STANDINGS_STATS = new Set(STANDINGS_FIELDS.map(([, stat]) => stat));
 
 /** @param {any} entry @param {string | null} group @param {(id: string) => string | null} findTeam */
 function readStandingsEntry(entry, group, findTeam) {
   const stats = new Map(
-    (entry.stats ?? []).map((/** @type {any} */ stat) => [stat.name, String(stat.displayValue)]),
+    (entry.stats ?? []).map((/** @type {any} */ stat) => [stat.name, stat.displayValue]),
   );
   return validateSportsData(EspnStandingsRow, {
     team: findTeam(String(entry.team?.id)),
     group,
-    seed: readStandingsNumber(stats, "playoffSeed"),
-    wins: readStandingsNumber(stats, "wins"),
-    losses: readStandingsNumber(stats, "losses"),
-    gamesBack: readStandingsNumber(stats, "gamesBehind"),
-    clincher: readStandingsText(stats, "clincher"),
-    streak: spaceStreak(readStandingsText(stats, "streak")),
-    lastTen: readStandingsText(stats, "Last Ten Games"),
-    pointsFor: readStandingsNumber(stats, "avgPointsFor"),
-    pointsAgainst: readStandingsNumber(stats, "avgPointsAgainst"),
-    pointDifferential: readStandingsNumber(stats, "pointDifferential"),
-    home: readStandingsText(stats, "Home"),
-    road: readStandingsText(stats, "Road"),
+    ...Object.fromEntries(
+      STANDINGS_FIELDS.map(([field, stat, read]) => [field, read(stats.get(stat))]),
+    ),
   });
 }
-
-const STANDINGS_STATS = new Set([
-  "playoffSeed",
-  "wins",
-  "losses",
-  "gamesBehind",
-  "clincher",
-  "streak",
-  "Last Ten Games",
-  "avgPointsFor",
-  "avgPointsAgainst",
-  "pointDifferential",
-  "Home",
-  "Road",
-]);
 
 /** @param {any} entry */
 const trimStandingsEntry = (entry) => ({

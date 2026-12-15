@@ -290,8 +290,12 @@ function readScheduledGame(game) {
   };
 }
 
-const sortByStart = (games) =>
-  games.sort((first, second) => Date.parse(first.start) - Date.parse(second.start));
+// Games that start together keep one order wherever the season lists them.
+/** @param {any} first @param {any} second */
+export const compareStarts = (first, second) =>
+  Date.parse(first.start) - Date.parse(second.start) || first.id.localeCompare(second.id);
+
+const sortByStart = (games) => games.sort(compareStarts);
 
 const listScheduleGames = (schedule, season) =>
   listSeasonGames(

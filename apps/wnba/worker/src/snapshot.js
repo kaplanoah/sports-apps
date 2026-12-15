@@ -56,8 +56,25 @@ const NETWORKS_EDITION = 2;
 
 const formatEspnMonth = (ms) => WNBASnapshot.formatEspnDay(ms).slice(0, 6);
 
-// The league's feeds, then ESPN's standings, backup scores, and channel listings.
-const FAILURE_ORDER = [...Object.keys(FEED_DATA), "espnStandings", "backup", "networks"];
+// The league's feeds, then ESPN's standings, backup scores, channel listings, and copy of the
+// season.
+const FAILURE_ORDER = [
+  ...Object.keys(FEED_DATA),
+  "espnStandings",
+  "backup",
+  "networks",
+  "espnSeason",
+];
+
+/**
+ * Notes why a read failed under its feed's name, leaving it with no answer.
+ * @param {ReturnType<typeof createFeedReadStatus>} status
+ * @param {string} name
+ */
+const noteFailedRead = (status, name) => (/** @type {unknown} */ error) => {
+  status.noteFailure(name)(describeError(error));
+  return null;
+};
 
 /** @param {Record<string, string>} failures */
 const hasLeagueFailure = (failures) => Object.keys(FEED_DATA).some((name) => name in failures);
@@ -274,10 +291,7 @@ export function createSnapshotLoader({
     const status = createFeedReadStatus();
     const { failures, noteFailure: noteReason, noteNextRead: onNextRead } = status;
     /** @param {string} name */
-    const noteFailure = (name) => (/** @type {unknown} */ error) => {
-      noteReason(name)(describeError(error));
-      return null;
-    };
+    const noteFailure = (name) => noteFailedRead(status, name);
     const scoreboard = await fetchFeed(
       "scoreboard",
       WNBASnapshot.REQUESTS.scoreboard,
@@ -336,23 +350,45 @@ export function createSnapshotLoader({
     const saved = hasLeagueFailure(failures) ? await readSavedSeason(season) : null;
     // The networks are read only for a confirmed schedule, which may wait on ESPN's answer.
     const networks = await readNetworks(schedule, season, verify, failures, saved?.record);
-    const espnStandings =
-      "standings" in failures
-        ? await readEspnStandingsTables(season, {
-            onFailure: noteReason("espnStandings"),
-            onNextRead,
-          }).catch(noteFailure("espnStandings"))
-        : null;
     return {
       responses: { scoreboard, schedule, bracket, standings, backup, networks },
-      espnReads: saved && {
-        months: networks,
-        days: backup?.answers ?? [],
-        standings: espnStandings,
-        ...saved,
-      },
-      ...status.readStatus(),
+      saved,
+      status,
     };
+  }
+
+  // ESPN's copy of the saved season, for its merge. A season none of whose games has started has
+  // no standings anywhere, so ESPN's aren't asked for, and a copy that can't be read leaves the
+  // league's answers to save on their own.
+  /**
+   * @param {number} season
+   * @param {any} responses
+   * @param {{ record: any, schedule: any }} saved
+   * @param {{ isBeforeSeason?: boolean }} snapshot
+   * @param {ReturnType<typeof createFeedReadStatus>} status
+   */
+  async function readEspnCopy(season, responses, saved, snapshot, status) {
+    const espnStandings =
+      "standings" in status.failures && !snapshot.isBeforeSeason
+        ? await readEspnStandingsTables(season, {
+            onFailure: status.noteFailure("espnStandings"),
+            onNextRead: status.noteNextRead,
+          }).catch(noteFailedRead(status, "espnStandings"))
+        : null;
+    const reads = {
+      months: responses.networks ?? [],
+      days: responses.backup?.answers ?? [],
+      standings: espnStandings,
+      ...saved,
+    };
+    try {
+      const espn = await readEspnSeason(reads, identityLookup);
+      if (espn.rejected)
+        console.error(`ESPN's season answers had ${espn.rejected} rows the store couldn't read`);
+      return espn;
+    } catch (error) {
+      return noteFailedRead(status, "espnSeason")(error);
+    }
   }
 
   /**
@@ -361,11 +397,10 @@ export function createSnapshotLoader({
    * @param {boolean} [verify]
    */
   async function fetchSnapshot(season, requestedAt, verify = false) {
-    const { responses, espnReads, failures, nextReadAt } = await fetchResponses(season, verify);
+    const { responses, saved, status } = await fetchResponses(season, verify);
     const snapshot = WNBASnapshot.buildSnapshot(responses, { season, now: requestedAt });
-    const espn = espnReads && (await readEspnSeason(espnReads, identityLookup));
-    if (espn?.rejected)
-      console.error(`ESPN's season answers had ${espn.rejected} rows the store couldn't read`);
+    const espn = saved && (await readEspnCopy(season, responses, saved, snapshot, status));
+    const { failures, nextReadAt } = status.readStatus();
     const coverageGap = describeCoverageGap(responses, snapshot);
     const ended = await addGameEnds(snapshot);
     const networkIdentities = readIdentityGames(responses.networks ?? [], findTeamCodeByEspnId);

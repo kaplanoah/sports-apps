@@ -29,6 +29,14 @@ export const STATE_ORDER = { pre: 0, live: 1, final: 2 };
 /** @param {string} id */
 export const nameGamePart = (id) => `games/${id}`;
 
+// What the store adds to a game as it saves it isn't any source's, and association guards belong
+// to internal reminder facts, never page-facing game documents.
+/** @param {any} game */
+export function readGamePart(game) {
+  const { finalAt: _finalAt, identityGuards: _guards, ...part } = game;
+  return part;
+}
+
 /**
  * @typedef {object} EspnSeasonReads
  * @property {any[]} months ESPN's scoreboards of the season's months, as the store keeps them
@@ -65,13 +73,13 @@ function listEspnGames(months, days) {
 }
 
 // The record's copy of a game is fuller than the schedule's, which lists a game under way as it
-// was before it started. Neither keeps what the store adds as it saves.
+// was before it started.
 /** @param {any} record @param {any} schedule */
 function listSavedGames(record, schedule) {
   const byId = new Map((schedule?.games ?? []).map((game) => [game.id, game]));
   for (const game of [...(record?.nearestGames ?? []), ...(record?.games ?? [])])
     byId.set(game.id, game);
-  return [...byId.values()].map(({ finalAt: _finalAt, identityGuards: _guards, ...game }) => game);
+  return [...byId.values()].map(readGamePart);
 }
 
 /** @param {any} side */
@@ -167,16 +175,20 @@ export const countGamesPlayed = (standings) =>
 // counts only when its league and conference tables each list every team once, the saved ones too.
 /**
  * @param {any[]} leagueRows
- * @param {Map<string, any>} byTeam
+ * @param {any[]} conferenceRows
  * @param {any[] | undefined} savedStandings
  */
-function isWholeTable(leagueRows, byTeam, savedStandings) {
+function isWholeTable(leagueRows, conferenceRows, savedStandings) {
   const teams = new Set(leagueRows.map((row) => row.team));
+  const conferenceTeams = new Set(
+    conferenceRows.filter((row) => CONFERENCES[row.group]).map((row) => row.team),
+  );
   return (
     leagueRows.length > 0 &&
     teams.size === leagueRows.length &&
-    teams.size === byTeam.size &&
-    leagueRows.every((row) => CONFERENCES[byTeam.get(row.team)?.group] && row.seed !== null) &&
+    conferenceRows.length === leagueRows.length &&
+    conferenceTeams.size === teams.size &&
+    leagueRows.every((row) => conferenceTeams.has(row.team) && row.seed !== null) &&
     (savedStandings ?? []).every((row) => teams.has(row.team))
   );
 }
@@ -192,8 +204,9 @@ function readStandings(answers, savedStandings) {
   const league = readEspnStandings(answers.league, findTeamCodeByEspnId);
   const conferences = readEspnStandings(answers.conferences, findTeamCodeByEspnId);
   const rejected = league.rejected + conferences.rejected;
+  if (!isWholeTable(league.rows, conferences.rows, savedStandings))
+    return { standings: null, rejected };
   const byTeam = new Map(conferences.rows.map((row) => [row.team, row]));
-  if (!isWholeTable(league.rows, byTeam, savedStandings)) return { standings: null, rejected };
   const standings = league.rows
     .map((row) => readStandingsRow(row, byTeam.get(row.team)))
     .sort((first, second) => first.place - second.place);
@@ -202,7 +215,8 @@ function readStandings(answers, savedStandings) {
 }
 
 // A team's nearest game the record doesn't hold yet comes from the league's answer, which ESPN's
-// can't vouch for, so ESPN changes which games are nearest only among those the record holds.
+// can't vouch for, so ESPN changes the record's games, and which are nearest, only among those
+// the record holds.
 /** @param {any} record @param {string} id */
 const isRecordGame = (record, id) =>
   [...(record?.games ?? []), ...(record?.nearestGames ?? [])].some((game) => game.id === id);
@@ -243,9 +257,10 @@ export async function readEspnSeason(reads, lookup) {
     const parts = describeSeasonParts(listed, savedSeries?.length ? savedSeries : null);
     validateSportsData(BasketballGames, parts.seasonGames);
     validateSportsData(BasketballSeries, parts.series);
-    Object.assign(recordParts, listGuardedParts([...parts.games, ...parts.nearestGames], guarded), {
-      series: parts.series,
-    });
+    const recordGames = [...parts.games, ...parts.nearestGames].filter((game) =>
+      isRecordGame(reads.record, game.id),
+    );
+    Object.assign(recordParts, listGuardedParts(recordGames, guarded), { series: parts.series });
     Object.assign(scheduleParts, listGuardedParts(parts.schedule, guarded));
     for (const [id, { guard }] of guarded) guards[nameGamePart(id)] = [guard];
     guards.series = [];

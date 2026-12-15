@@ -128,11 +128,15 @@ test("a regular-season game on the scoreboard is a team's game now, with its clo
   );
 });
 
+// Games that start together go by id, so every list of the season orders them alike.
+const isListedAfter = (earlier, later) =>
+  earlier.start < later.start || (earlier.start === later.start && earlier.id < later.id);
+
 test("the schedule lists every game of the season in order, with only a final's score and status, and a game under way as before it started", () => {
   const { schedule } = buildWithWholeSeason(addToScoreboard(SEATTLE_AT_CHICAGO));
   assert.ok(schedule.length > 300);
   assert.ok(
-    schedule.every((game, index) => index === 0 || game.start >= schedule[index - 1].start),
+    schedule.every((game, index) => index === 0 || isListedAfter(schedule[index - 1], game)),
   );
   assert.ok(schedule.every((game) => !/^101/.test(game.id)));
   const seattle = schedule.find((game) => game.id === "1022600325");

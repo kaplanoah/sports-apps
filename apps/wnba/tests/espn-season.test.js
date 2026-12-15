@@ -84,11 +84,12 @@ const readNextDayAnswers = (time) =>
 /**
  * The WNBA's store over the afternoon's league feeds, read through its own snapshot loader and
  * identity ledger, with the league refusing while `refusing.league` is set, as Akamai does, and
- * ESPN answering from `espn` by URL, or refusing too while `refusing.espn` is set.
+ * ESPN answering from `espn` by URL, or refusing too while `refusing.espn` is set, and the identity
+ * ledger failing every read while `refusing.identity` is set.
  */
 function createStore() {
   const clock = { now: Date.parse(AFTERNOON.now) };
-  const refusing = { league: false, espn: false };
+  const refusing = { league: false, espn: false, identity: false };
   const answers = { espn: readAfternoonAnswers() };
   /** @param {RequestInfo | URL} input */
   const fetchImpl = async (input) => {
@@ -112,7 +113,10 @@ function createStore() {
       /** @type {"game" | "player"} */ type,
       /** @type {string} */ vendor,
       /** @type {string} */ id,
-    ) => store.identities.lookup.readEligible(type, vendor, id),
+    ) => {
+      if (refusing.identity) throw new Error("The identity ledger failed");
+      return store.identities.lookup.readEligible(type, vendor, id);
+    },
   };
   store = new SeasonStore(
     ctx,
@@ -159,6 +163,14 @@ const readResult = (/** @type {any} */ game) => ({
   state: game.state,
   away: { team: game.away.team, score: game.away.score },
   home: { team: game.home.team, score: game.home.score },
+});
+
+/** Where a fan reads a game stands. */
+const readProgress = (/** @type {any} */ game) => ({
+  ...readResult(game),
+  status: game.status,
+  period: game.period,
+  clock: game.clock,
 });
 
 /** @param {any} series */
@@ -217,6 +229,48 @@ for (const outage of LEAGUE_OUTAGES)
     );
   });
 
+/**
+ * ESPN's answers with each game starting at `start` postponed, which ESPN marks over but not
+ * completed.
+ * @param {Map<string, any>} answers
+ * @param {string} start
+ */
+function postponeEspnGames(answers, start) {
+  const postponed = structuredClone(answers);
+  for (const answer of postponed.values())
+    for (const event of answer.events ?? []) {
+      const [competition] = event.competitions;
+      if (Date.parse(competition.date) !== Date.parse(start)) continue;
+      unplayEspnEvent(event);
+      for (const holder of [competition, event])
+        holder.status.type = { state: "post", completed: false, shortDetail: "Postponed" };
+    }
+  return postponed;
+}
+
+for (const outage of LEAGUE_OUTAGES)
+  test(`with ${outage.name}, a game ESPN postponed stays as saved, never a final`, async () => {
+    const { store, clock, refusing, answers } = createStore();
+    await store.updateSeason();
+    const before = await readSeason(store);
+    const { start } = findGame(before.record.games, TONIGHT_ID);
+
+    refusing.league = true;
+    answers.espn = postponeEspnGames(readNextDayAnswers(outage.time), start);
+    clock.now = outage.time;
+    await store.updateSeason();
+
+    const { record, schedule } = await readSeason(store);
+    for (const [now, then] of [
+      [record, before.record],
+      [schedule, before.schedule],
+    ])
+      assert.deepEqual(
+        readProgress(findGame(now.games, TONIGHT_ID)),
+        readProgress(findGame(then.games, TONIGHT_ID)),
+      );
+  });
+
 test("the store reads ESPN's copy of the saved season only while a league feed fails", async () => {
   const { store, clock, refusing, answers, savedReads } = createStore();
   await store.updateSeason();
@@ -229,6 +283,20 @@ test("the store reads ESPN's copy of the saved season only while a league feed f
   clock.now += 10 * 60 * 1000;
   await store.updateSeason();
   assert.deepEqual(savedReads.sort(), [`schedules/${SEASON}`, `seasons/${SEASON}`]);
+});
+
+test("a copy of the season from ESPN that can't be read leaves the league's answers to save on their own", async () => {
+  const { store, clock, refusing, answers } = createStore();
+  await store.updateSeason();
+
+  refusing.league = true;
+  refusing.identity = true;
+  clock.now = MORNING;
+  answers.espn = readNextDayAnswers(MORNING);
+  await store.updateSeason();
+
+  assert.notEqual((await store.docs.read("live/status")).error, "upstream_error");
+  assert.ok("espnSeason" in (await store.docs.read("live/feeds")).failing);
 });
 
 test("with the league and ESPN both refusing, the saved season stays as it was", async () => {
@@ -365,7 +433,7 @@ test("ESPN's standings stand in for the league's only once ESPN counts more game
   assert.deepEqual(standing.guards.standings, []);
 });
 
-test("ESPN changes which games are each team's nearest only among the games the record holds", async () => {
+test("ESPN changes the record's games, and which are each team's nearest, only among the games the record holds", async () => {
   const { reads, lookup } = await readMorningSeason();
   const moved = await readEspnSeason(reads, lookup);
   assert.ok(moved.recordParts.nearest.includes(TONIGHT_ID));
@@ -385,6 +453,8 @@ test("ESPN changes which games are each team's nearest only among the games the 
   );
   assert.ok(unheld.games.some((game) => game.id === TONIGHT_ID));
   assert.equal(unheld.recordParts.nearest, undefined);
+  assert.equal(unheld.recordParts[nameGamePart(TONIGHT_ID)], undefined);
+  assert.ok(unheld.scheduleParts[nameGamePart(TONIGHT_ID)]);
 });
 
 test("ESPN's standings stand in only while its tables list every team once", async () => {
@@ -408,4 +478,17 @@ test("ESPN's standings stand in only while its tables list every team once", asy
   assert.equal((await readWith(entries)).length, entries.length);
   assert.equal(await readWith(entries.slice(1)), undefined);
   assert.equal(await readWith([...entries.slice(1), entries[1]]), undefined);
+
+  const [east, west] = ESPN_SEASON.standings.conferences.children;
+  const conferences = {
+    children: [
+      east,
+      { ...west, standings: { entries: [...west.standings.entries, east.standings.entries[0]] } },
+    ],
+  };
+  const listedTwice = await readEspnSeason(
+    { ...reads, record, standings: { ...reads.standings, conferences } },
+    null,
+  );
+  assert.equal(listedTwice.recordParts.standings, undefined);
 });

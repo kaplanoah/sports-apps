@@ -9,7 +9,13 @@ import {
 } from "../../../../shared/worker/notifications.js";
 import { ESPN_VENDOR } from "../../../../shared/worker/espn-adapter.js";
 import { listSourceOrder } from "../../../../shared/worker/source-merge.js";
-import { countGamesPlayed, nameGamePart, STATE_ORDER } from "./adapters/espn-season.js";
+import {
+  countGamesPlayed,
+  nameGamePart,
+  readGamePart,
+  STATE_ORDER,
+} from "./adapters/espn-season.js";
+import { compareStarts } from "./adapters/wnba.js";
 import { nameMeetingsKey } from "./adapters/preview.js";
 import { describeFailures } from "./snapshot.js";
 import { nameSeasonKey } from "./store-docs.js";
@@ -86,24 +92,12 @@ const addFinalTime = (savedById, asOf) => (/** @type {any} */ game) =>
     return finalAt ? { finalAt } : {};
   });
 
-// What the store adds to a game as it saves it isn't any source's, and association guards belong
-// to internal reminder facts, never page-facing game documents.
-/** @param {any} game */
-function readGamePart(game) {
-  const { finalAt: _finalAt, identityGuards: _guards, ...part } = game;
-  return part;
-}
-
 /** @param {any[]} games */
 const listGameParts = (games) =>
   Object.fromEntries(games.map((game) => [nameGamePart(game.id), readGamePart(game)]));
 
 /** @param {string} name */
 const isGamePart = (name) => name.startsWith(nameGamePart(""));
-
-/** @param {any} first @param {any} second */
-const compareStarts = (first, second) =>
-  Date.parse(first.start) - Date.parse(second.start) || first.id.localeCompare(second.id);
 
 /** @param {Record<string, any>} parts */
 const listPartGames = (parts) =>

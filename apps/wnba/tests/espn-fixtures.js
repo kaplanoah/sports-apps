@@ -19,8 +19,8 @@ const SCHEDULED = {
 export function unplayEspnEvent(event) {
   const [competition] = event.competitions;
   for (const competitor of competition.competitors) competitor.score = "0";
-  competition.status = SCHEDULED;
-  event.status = SCHEDULED;
+  competition.status = structuredClone(SCHEDULED);
+  event.status = structuredClone(SCHEDULED);
 }
 
 /**

@@ -16,6 +16,7 @@ import {
   readEspnSeasonGames,
   readEspnStandings,
   trimEspnStandings,
+  trimNetworkAnswer,
 } from "../shared/worker/espn-adapter.js";
 
 const REPORT = {
@@ -246,6 +247,38 @@ test("a season game ESPN's scoreboard can't say is counted and left out, and the
   assert.ok(!records.some((game) => game.id === PLAYOFF_ID));
 });
 
+test("a game ESPN postponed or canceled, which it marks over but not completed, reads as yet to be played", () => {
+  const month = structuredClone(SEASON.months["202610"]);
+  const [competition] = findEvent(month, PLAYOFF_ID).competitions;
+  competition.status.type = { state: "post", completed: false, shortDetail: "Postponed" };
+  for (const answer of [month, trimNetworkAnswer(month)]) {
+    const game = readEspnSeasonGames([answer], findTeamCodeByEspnId).records.find(
+      (record) => record.id === PLAYOFF_ID,
+    );
+    const backup = readBackupGames({ answers: [answer] }, findTeamCodeByEspnId).find(
+      (record) => record.start === competition.date,
+    );
+    for (const read of [game, backup])
+      assert.deepEqual([read?.state, read?.status, read?.period], ["pre", "Postponed", null]);
+  }
+  competition.status.type.completed = true;
+  const [completed] = readBackupGames({ answers: [month] }, findTeamCodeByEspnId).filter(
+    (record) => record.start === competition.date,
+  );
+  assert.equal(completed?.state, "final");
+});
+
+test("a month kept for its games keeps only the city and state of each arena's address", () => {
+  const month = structuredClone(SEASON.months["202610"]);
+  const { venue } = findEvent(month, PLAYOFF_ID).competitions[0];
+  venue.address = { ...venue.address, zipCode: "private-payload", country: "USA" };
+  const trimmed = trimNetworkAnswer(month);
+  assert.deepEqual(findEvent(trimmed, PLAYOFF_ID).competitions[0].venue.address, {
+    city: "Las Vegas",
+    state: "NV",
+  });
+});
+
 test("ESPN's scores standing in for the league's carry each playoff team's series wins", () => {
   const games = readBackupGames({ answers: [SEASON.months["202610"]] }, findTeamCodeByEspnId);
   const game = games.find((record) => record.start === "2026-10-02T01:00Z");
@@ -294,6 +327,25 @@ test("a standings row for a team the league doesn't know is counted and left out
   assert.equal(rejected, 1);
   assert.equal(rows.length, 14);
   assert.ok(!rows.some((row) => row.team === "MIN"));
+});
+
+test('a standings stat ESPN leaves blank, writes as "-", or gives no text for reads as none', () => {
+  const answer = structuredClone(SEASON.standings.league);
+  const [entry] = answer.standings.entries;
+  const setStat = (/** @type {string} */ name, /** @type {unknown} */ displayValue) => {
+    entry.stats.find((/** @type {any} */ stat) => stat.name === name).displayValue = displayValue;
+  };
+  setStat("clincher", "-");
+  setStat("streak", " ");
+  setStat("Home", undefined);
+  setStat("avgPointsFor", null);
+  const team = findTeamCodeByEspnId(String(entry.team.id));
+  const row = readEspnStandings(answer, findTeamCodeByEspnId).rows.find(
+    (read) => read.team === team,
+  );
+  assert.ok(row);
+  assert.deepEqual([row.clincher, row.streak, row.home, row.pointsFor], [null, null, null, null]);
+  assert.equal(row.gamesBack, 0);
 });
 
 test("trimmed standings keep only what the reader reads, and read the same", () => {

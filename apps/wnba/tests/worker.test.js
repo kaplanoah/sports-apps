@@ -21,6 +21,7 @@ import { describeSnapshotStatus, listFeedFailures } from "../worker/src/season-u
 import { NETWORKS_MS, createSnapshotLoader, describeFailures } from "../worker/src/snapshot.js";
 import { trimNetworkAnswer } from "../../../shared/worker/espn-adapter.js";
 import { ESPN, readAfternoonEspn, SEP_30 } from "./espn-fixtures.js";
+import { moveScheduleToNextSeason } from "./next-season-fixtures.js";
 import {
   createMemoryStorage,
   FAILED_FEED_WAIT_MS,
@@ -695,6 +696,26 @@ test("the store's status says why each feed that didn't answer failed", async ()
   );
 });
 
+test("ESPN's standings are asked for while the league's fail, but not before any game of the season has started", async () => {
+  /** @param {number} season @param {any} schedule */
+  const countEspnStandingsReads = async (season, schedule) => {
+    const league = createLeague({ refuse: { standings: "error" }, answers: { schedule } });
+    const loader = createSnapshotLoader({ fetchImpl: league.fetchImpl, now: () => NOW });
+    await loader.loadSnapshot(season);
+    const requests = [
+      ESPN_STANDINGS_REQUEST(season),
+      ESPN_STANDINGS_REQUEST(season, { isLeagueWide: true }),
+    ];
+    return league.reads.filter((read) => requests.includes(read.url)).length;
+  };
+
+  assert.notEqual(await countEspnStandingsReads(2026, RESPONSES.schedule), 0);
+  assert.equal(
+    await countEspnStandingsReads(2027, moveScheduleToNextSeason(GAMES.preview.schedule)),
+    0,
+  );
+});
+
 test("the store's status gives no reasons while every feed answers", async () => {
   const league = createLeague();
   const loader = createSnapshotLoader({ fetchImpl: league.fetchImpl, now: () => NOW });
@@ -783,6 +804,23 @@ test("without the league's schedule, ESPN's scoreboard is read for this month al
   await loader.loadSnapshot(2026);
 
   assert.deepEqual(listNetworksReads(league), [NETWORKS_REQUEST("202609")]);
+});
+
+test("while a league feed fails, ESPN's scoreboard is read too for each month with a game the saved record holds", async () => {
+  const league = createLeague({ refuse: { schedule: "error" } });
+  const record = { games: [{ id: "1042600101", start: "2026-07-15T23:00:00Z" }], nearestGames: [] };
+  const loader = createSnapshotLoader({
+    fetchImpl: league.fetchImpl,
+    now: () => NOW,
+    readDoc: async (key) => (key === "seasons/2026" ? record : null),
+  });
+
+  await loader.loadSnapshot(2026);
+
+  assert.deepEqual(listNetworksReads(league), [
+    NETWORKS_REQUEST("202607"),
+    NETWORKS_REQUEST("202609"),
+  ]);
 });
 
 test("a month that's over is read once more, and then keeps that answer", async () => {
