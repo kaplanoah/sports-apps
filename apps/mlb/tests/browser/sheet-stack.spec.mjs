@@ -158,7 +158,6 @@ test("on a phone, sheets have square corners and no shadow, nothing dims the pag
   const dialog = page.locator("#sheetDialog");
 
   await expect(dialog).toHaveCSS("border-top-left-radius", "0px");
-  await expect(dialog).toHaveCSS("background-color", "rgba(0, 0, 0, 0)");
   expect(
     await dialog.evaluate((element) => getComputedStyle(element, "::backdrop").backgroundColor),
   ).toBe("rgba(0, 0, 0, 0)");

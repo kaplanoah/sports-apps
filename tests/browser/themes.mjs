@@ -2,6 +2,7 @@ import { checkEachView } from "./view-walk.mjs";
 import { listChipsOffLook, listShownChipLooks } from "./chip-looks.mjs";
 import { listLowContrastTextInEachTheme } from "./contrast.mjs";
 import { SETTINGS } from "./settings.mjs";
+import { findStatusBarProblem, showStatusBar } from "./status-bar.mjs";
 import { THEMES, listThemeLayoutChanges, showTheme } from "./theme-layout.mjs";
 
 // How every view of every app's page looks in each of its themes, which change only colors.
@@ -101,6 +102,21 @@ export function testThemes(test, expect, app) {
       expect([...looks].sort()).toEqual(app.chipLooks[group]);
     });
   }
+
+  test(`on a phone, every view covers the top in an opaque box as wide as the screen, in the color under the status bar, in ${light} and ${dark}, so iOS fills a Home Screen app's status bar rather than blur what's under it`, async ({
+    page,
+  }) => {
+    test.slow();
+    await page.setViewportSize(SCREENS["a phone"]);
+    await app.openWithEverything(page);
+    await showStatusBar(page);
+    await checkEachView(page, Object.values(app.viewGroups).flat(), async (view) => {
+      for (const theme of THEMES) {
+        await showTheme(page, theme);
+        expect(await findStatusBarProblem(page), `${view.name} in ${theme}`).toBeNull();
+      }
+    });
+  });
 
   test("the views show every tab and sheet the page has, and settings", async ({ page }) => {
     test.slow();
