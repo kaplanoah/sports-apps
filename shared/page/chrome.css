@@ -6,7 +6,8 @@
  * and settings box that ask a phone's browser to add the page to the Home Screen, with the title
  * and button the access code's page takes from gate.css, which apps link too, the note a slow load
  * shows, the header's line while the page catches up and the sweep through its lines once it has,
- * the fill under a Home Screen app's status bar, the spokes a pull to refresh shows, and the words only a voice reads. Diagnostics, at the very end of settings, are diagnostics.css's. Apps link it
+ * the fill under a Home Screen app's status bar, the spokes a pull to refresh shows, and the words
+ * only a voice reads. Diagnostics, at the very end of settings, are diagnostics.css's. Apps link it
  * before their own styles.css, which lays out the rest of the page and may refine these rules.
  *
  * An app's :root defines these tokens:
