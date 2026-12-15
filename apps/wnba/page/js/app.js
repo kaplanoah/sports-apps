@@ -66,9 +66,9 @@ import {
 } from "./season-data.js";
 import { isPastSeason, session } from "./session.js";
 import { SNAPSHOT_VERSION } from "./snapshot.js";
-import { isFieldSet, isPlayoffsOver } from "./series.js";
+import { hasPlayedGames, isFieldSet, isPlayoffsOver } from "./series.js";
 import { describeStampProblem, renderStampLines } from "./stamp.js";
-import { drawStandings, hasPlayedGames, showStandingsList } from "./standings-view.js";
+import { drawStandings, showStandingsList } from "./standings-view.js";
 import { listSearchPages } from "./search-pages.js";
 import { createSearchTerms, readSearchGame } from "./search-terms.js";
 import { renderTeamSheet } from "./team-view.js";

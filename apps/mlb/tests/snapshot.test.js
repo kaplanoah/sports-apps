@@ -732,21 +732,22 @@ test("what to fetch: a past season skips the schedule", () => {
   );
 });
 
-test("what to fetch: next year's season, current once the World Series is over, reads the days around today", () => {
-  assert.match(
-    MLBSnapshot.listMlbRequests(2027, Date.parse("2026-11-10T17:00:00Z")).schedule,
-    /startDate=2026-11-06&endDate=2026-11-14/,
+test("next year's season, current once the World Series is over, reads no days around today, and its slate has none of the last season's games", async () => {
+  const now = Date.parse("2026-11-10T17:00:00Z");
+  const requests = MLBSnapshot.listMlbRequests(2027, now);
+  assert.equal(requests.schedule, null);
+  const asked = [];
+  const snapshot = await MLBSnapshot.fetchSnapshot(
+    async (path, name) => {
+      asked.push(name);
+      return name === "schedule" ? DIVISION_SERIES.responses.schedule : { dates: [] };
+    },
+    2027,
+    now,
   );
-});
-
-test("next year's season leaves out the season before's games from the days around today", () => {
-  const { schedule } = DIVISION_SERIES.responses;
-  const now = Date.parse(DIVISION_SERIES.now);
-  const thisYear = MLBSnapshot.buildSnapshot({ schedule }, { season: 2026, now });
-  const nextYear = MLBSnapshot.buildSnapshot({ schedule }, { season: 2027, now });
-  assert.ok(thisYear.slate.today.games.length > 0);
-  assert.deepEqual(nextYear.slate.today.games, []);
-  assert.equal(nextYear.slate.lastFinal, null);
+  assert.ok(!asked.includes("schedule"));
+  assert.deepEqual(snapshot.slate.today.games, []);
+  assert.equal(snapshot.slate.lastFinal, null);
 });
 
 test("what to fetch: the postseason and the season's whole schedule ask for each game's inning, so a final says in which it ended", () => {

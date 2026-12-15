@@ -42,6 +42,7 @@ import {
   listMlbRequests,
   listPitcherRequest,
   nameLiveGameRequest,
+  placeSeason,
 } from "./feed-requests.js";
 import { buildSchedule } from "./feed-schedule.js";
 import {
@@ -101,6 +102,19 @@ async function readLiveGames(getJson, schedule) {
   );
 }
 
+// A past season has no days around today. Next year's season, current before the new year once
+// its schedule is out and the World Series is over, has them, but none of its games yet.
+/**
+ * @param {(path: string, name: string) => Promise<any>} getJson
+ * @param {string | null} request
+ * @param {number} season
+ * @param {number} now
+ */
+function readDaysAroundToday(getJson, request, season, now) {
+  if (request) return getJson(request, "schedule");
+  return placeSeason(season, now) === "next year" ? { dates: [] } : null;
+}
+
 // The season's dates come first because they decide how far back the schedule reaches, and the
 // games come before the standings, since a game that just ended is what makes them worth reading
 // again. The starters come last, since which games the slate lists depends on the standings,
@@ -115,7 +129,7 @@ export async function fetchResponses(getJson, season, now = Date.now()) {
   const requests = listMlbRequests(season, now, readRegularSeasonEnd(seasonDates));
   const [postseason, schedule] = await Promise.all([
     getJson(requests.postseason, "postseason"),
-    requests.schedule ? getJson(requests.schedule, "schedule") : null,
+    readDaysAroundToday(getJson, requests.schedule, season, now),
   ]);
   const [liveGames, standings, seasonGames] = await Promise.all([
     readLiveGames(getJson, schedule),
@@ -209,27 +223,10 @@ function isConfirmedReminderGame(game, seriesIds, series) {
   );
 }
 
-/**
- * The days around today without those of the year before the season's. MLB lists those days by
- * date, not by season, and plays every game of a season in its year, so next year's season,
- * current once the World Series is over, leaves out the last one's last games.
- * @param {any} schedule
- * @param {number} season
- */
-function leaveOutEarlierYears(schedule, season) {
-  if (!schedule) return schedule;
-  const firstDay = `${season}-01-01`;
-  const isEarlier = (/** @type {any} */ day) => typeof day.date === "string" && day.date < firstDay;
-  return { ...schedule, dates: (schedule.dates ?? []).filter((day) => !isEarlier(day)) };
-}
-
 export function buildSnapshot(rawResponses, { season, now = Date.now() }) {
   const responses = {
     ...rawResponses,
-    schedule: applyLiveGames(
-      leaveOutEarlierYears(rawResponses.schedule, season),
-      rawResponses.liveGames,
-    ),
+    schedule: applyLiveGames(rawResponses.schedule, rawResponses.liveGames),
   };
   const games = responses.schedule ? listScheduledGames(responses.schedule) : [];
   const postseasonGames = listPostseasonGames(responses);
@@ -304,6 +301,7 @@ export {
   listMlbRequests,
   listPitcherRequest,
   nameLiveGameRequest,
+  placeSeason,
 } from "./feed-requests.js";
 export { listClubs, readClubId, readMlbTeamId } from "../../../page/js/mlb-ids.js";
 

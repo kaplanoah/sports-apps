@@ -339,7 +339,6 @@ test("a stored field short a league says there's no field instead of breaking th
 const buildEmptySeasonSnapshot = (season) => ({
   ...buildFixtureSnapshot(EVENING_FIXTURE),
   season,
-  listsSeason: true,
   projected: true,
   teams: {},
   series: {},
@@ -376,6 +375,8 @@ test("the page shows the season the store says is current", async ({ page }) => 
 
   await expect(page.locator("#seasonPicker")).toHaveValue("2027");
   await expect(page.getByRole("heading", { name: "No playoff field yet" })).toBeVisible();
+  // Its title names it until its first game.
+  await expect(page.locator("#titleYear")).toHaveText("2027");
 });
 
 test("a page left open turns over when the store moves on to a new season", async ({ page }) => {
@@ -387,11 +388,14 @@ test("a page left open turns over when the store moves on to a new season", asyn
   await expect.poll(() => app.countOpenSockets()).toBe(1);
   await expect(page.locator("#seasonPicker")).toHaveValue("2026");
 
-  // What the Worker's update saves once the new season's schedule is out.
+  // What the Worker's update saves once the new season's schedule is out, in its order.
+  await app.writeFromWorker("seasons/2027", buildSeasonRecord(buildEmptySeasonSnapshot(2027)));
   await app.writeFromWorker("live/current", { season: 2027 });
 
   await expect(page.locator("#seasonPicker")).toHaveValue("2027");
   await expect(page.getByRole("heading", { name: "No playoff field yet" })).toBeVisible();
+  // Its title names it until its first game.
+  await expect(page.locator("#titleYear")).toHaveText("2027");
 });
 
 test("while the store says last year's season is current, the page shows it and asks about no other", async ({

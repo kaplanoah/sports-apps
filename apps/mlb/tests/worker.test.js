@@ -369,6 +369,27 @@ test("a loader that starts over on the same storage keeps what the last one read
   assert.deepEqual(["schedule", ...SLOW_REQUESTS].map(mlb.countCalls), [2, 1, 1, 1, 1]);
 });
 
+/** @param {string} time */
+async function countSecondReadCalls(time) {
+  const mlb = createFakeMlb();
+  let now = Date.parse(time);
+  const loader = createSnapshotLoader({ fetchImpl: mlb.fetchImpl, now: () => now });
+  const first = await loader.loadSnapshot(2026);
+  assert.deepEqual(first.missing, []);
+  const before = mlb.calls.length;
+  now += 2 * 24 * HOUR_MS;
+  await loader.loadSnapshot(2026);
+  return mlb.calls.length - before;
+}
+
+test("once the calendar's year is past it, a season read whole is kept and never read again", async () => {
+  assert.equal(await countSecondReadCalls("2027-01-15T17:00:00Z"), 0);
+});
+
+test("in the calendar's own year, a season is read again once its feeds are old, even once next year's is current", async () => {
+  assert.ok((await countSecondReadCalls("2026-11-10T17:00:00Z")) > 0);
+});
+
 test("reminder verification refreshes game facts without rereading every league feed", async () => {
   const mlb = createFakeMlb();
   const loader = createSnapshotLoader({ fetchImpl: mlb.fetchImpl, now: () => NOW });

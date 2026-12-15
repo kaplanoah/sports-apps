@@ -1,7 +1,7 @@
 import { isSameJson } from "#shared/compare.js";
 import { readEasternDay } from "#shared/days.js";
 import { nameScheduleKey } from "../../page/js/snapshot.js";
-import { nameTeam } from "../../page/js/series.js";
+import { hasPlayedGames, nameTeam } from "../../page/js/series.js";
 import { describeResult, describeWin, isPlayoffFinal } from "../../page/js/win-text.js";
 import {
   capNotifications,
@@ -23,8 +23,7 @@ export const nameSeasonKey = (year) => `seasons/${year}`;
 // A season is current once the league releases its schedule, which can come before the new year,
 // or once its standings have games played, should the schedule not answer. Until then the last
 // one's stays current, its bracket and all.
-const isSeasonReleased = (snapshot) =>
-  snapshot.listsSeason || snapshot.standings.some((row) => row.wins + row.losses > 0);
+const isSeasonReleased = (snapshot) => snapshot.listsSeason || hasPlayedGames(snapshot.standings);
 
 export async function loadCurrentSnapshot(loadSnapshot, now) {
   const { year } = readEasternDay(now);

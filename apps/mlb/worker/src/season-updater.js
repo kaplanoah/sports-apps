@@ -22,8 +22,10 @@ function isSeasonOver(snapshot, now) {
   const clinch = snapshot.log.find(
     (/** @type {any} */ entry) => entry.kind === "clinch" && entry.series === "WS",
   );
-  if (!clinch) return false;
-  const lastDay = addDays(readEasternDay(Date.parse(clinch.at)).date, 1);
+  // A clinch MLB gives no time for can't say which day the season ended, so it isn't over yet.
+  const clinchedAt = Date.parse(clinch?.at ?? "");
+  if (Number.isNaN(clinchedAt)) return false;
+  const lastDay = addDays(readEasternDay(clinchedAt).date, 1);
   return readEasternDay(now).date > lastDay;
 }
 

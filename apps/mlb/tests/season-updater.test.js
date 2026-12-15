@@ -337,6 +337,19 @@ test("a season stays current through the day after its World Series ends", async
   assert.equal(await readCurrentSeason("2025-11-04T05:00:00Z"), 2026, "the next day");
 });
 
+test("a World Series won at a time MLB doesn't give leaves its season current", async () => {
+  const november = Date.parse("2026-11-10T17:00:00Z");
+  const finished = buildFinishedSeason(2026);
+  const log = finished.log.map((entry) =>
+    entry.kind === "clinch" && entry.series === "WS" ? { ...entry, at: null } : entry,
+  );
+  const { loadSnapshot } = createSeasonLoader({
+    2026: { ...finished, log },
+    2027: { season: 2027, listsSeason: true },
+  });
+  assert.equal((await loadCurrentSnapshot(loadSnapshot, november)).season, 2026);
+});
+
 test("a season over stays current while the next one's schedule isn't out", async () => {
   const november = Date.parse("2026-11-10T17:00:00Z");
   const { loadSnapshot } = createSeasonLoader({

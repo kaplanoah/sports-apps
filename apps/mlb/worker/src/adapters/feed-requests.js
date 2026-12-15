@@ -363,6 +363,19 @@ export function findMissingFields(responses) {
   return [...new Set(missing)];
 }
 
+/**
+ * Where a season stands against the calendar's own year: before it, in it, or after it, as next
+ * year's does once it's current.
+ * @param {number} season
+ * @param {number} now
+ * @returns {"past" | "this year" | "next year"}
+ */
+export function placeSeason(season, now) {
+  const year = readEasternDay(now).year;
+  if (season < year) return "past";
+  return season === year ? "this year" : "next year";
+}
+
 export function listMlbRequests(season, now, regularSeasonEnd = null) {
   const today = readEasternDay(now);
   // Four days back spans a postseason off day; after the regular season, its last days hold
@@ -385,8 +398,7 @@ export function listMlbRequests(season, now, regularSeasonEnd = null) {
       `&hydrate=linescore,probablePitcher,person,venue(location,timezone)` +
       `&fields=${SEASON_GAME_FIELDS}`,
   };
-  // Next year's season can be current before the new year, once its schedule is out.
-  if (season >= today.year) {
+  if (placeSeason(season, now) === "this year") {
     // Four days ahead reaches every club's next regular season game.
     requests.schedule =
       `/api/v1/schedule?sportId=1&startDate=${firstDay}` +
