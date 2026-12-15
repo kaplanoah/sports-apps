@@ -21,6 +21,7 @@ import {
   findSameDayEspnGame,
   hasBothTeams,
 } from "./wnba.js";
+import { joinSeasonGames } from "../store-docs.js";
 
 /** @typedef {import("../../../../../shared/worker/identity.js").IdentityGuard} IdentityGuard */
 
@@ -72,15 +73,8 @@ function listEspnGames(months, days) {
   };
 }
 
-// The record's copy of a game is fuller than the schedule's, which lists a game under way as it
-// was before it started.
 /** @param {any} record @param {any} schedule */
-function listSavedGames(record, schedule) {
-  const byId = new Map((schedule?.games ?? []).map((game) => [game.id, game]));
-  for (const game of [...(record?.nearestGames ?? []), ...(record?.games ?? [])])
-    byId.set(game.id, game);
-  return [...byId.values()].map(readGamePart);
-}
+const listSavedGames = (record, schedule) => joinSeasonGames(schedule, record).map(readGamePart);
 
 /** @param {any} side */
 const isScored = (side) => typeof side.score === "number";
