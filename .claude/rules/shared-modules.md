@@ -267,6 +267,7 @@ Pages link these before their own stylesheet, and theme them with the tokens the
 - `sports-schema.js`: shared sports contracts and detail records, validated only in Workers with Zod configured without runtime compilation
 - `store-reads.js`: reading the documents a store-owned detail service keeps for a sheet
 - `part-provenance.js`: which source each part of a stored document came from, and since when
+- `source-merge.js`: which source each part of a stored document takes, in the league, ESPN, Balldontlie order
 - `detail-merge.js`: saving a game's read details onto the latest, a part a newer write changed keeping the latest
 - `detail-reads.js`: sharing store-owned detail reads and retaining usable answers across restarts
 - `request-budget.js`: bounding historical requests after live work and reminders

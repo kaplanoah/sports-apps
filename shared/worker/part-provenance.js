@@ -30,17 +30,20 @@ export async function readPartOrigin(provenance, name, value) {
 }
 
 /**
- * The origins a write gives the parts it sets, each part's value reduced to its digest, and a part
- * whose value is undefined to null.
- * @param {Record<string, { source: string, value: unknown }>} parts
+ * The origins a write gives the parts it sets: each part's source with its saved value's digest,
+ * and null for a part it took away.
+ * @param {Record<string, unknown>} parts the parts as the write saves them
+ * @param {Record<string, string | null>} sources the source of each part the write sets
  * @param {string} at
  * @returns {Promise<PartOriginChanges>}
  */
-export async function describePartOrigins(parts, at) {
+export async function describePartOrigins(parts, sources, at) {
   const described = await Promise.all(
-    Object.entries(parts).map(async ([name, { source, value }]) => [
+    Object.entries(sources).map(async ([name, source]) => [
       name,
-      value === undefined ? null : { source, digest: await digestPart(value) },
+      source === null || parts[name] === undefined
+        ? null
+        : { source, digest: await digestPart(parts[name]) },
     ]),
   );
   return { at, parts: Object.fromEntries(described) };

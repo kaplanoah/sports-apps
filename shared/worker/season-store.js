@@ -12,6 +12,7 @@ import {
 import { listFailureReasons, noteFeedFailures } from "./feed-failures.js";
 import { createGameReminders } from "./game-reminders.js";
 import { describePartOrigins, nameProvenanceKey, recordPartOrigins } from "./part-provenance.js";
+import { mergeDocument } from "./source-merge.js";
 import { PartOriginChanges, validateSportsData } from "./sports-schema.js";
 import { isSameJson } from "../page/compare.js";
 import { readEasternDay } from "../page/days.js";
@@ -83,16 +84,15 @@ import { describeError, respondError, respondJson, respondMethodNotAllowed } fro
  * @property {(key: string, document: object) => Promise<void>} write
  * @property {(key: string, change: (document: any) => object | null) => Promise<void>} update
  * @property {(key: string, previous: object, document: object, options?: ReplaceOptions) => Promise<boolean>} replaceIfUnchanged
- * @property {(key: string) => Promise<import("./part-provenance.js").DocumentProvenance | null>} readProvenance
+ * @property {(key: string, merge: import("./source-merge.js").DocumentMerge) => Promise<boolean>} merge
+ *   saves the sources' fresh answers onto the document, and answers whether it holds them
  * @property {(key: string) => Promise<void>} remove
  */
 
 /**
- * A guarded replacement validates its identity guards, and records where the parts it sets came
- * from over the saved provenance, in the transaction that saves the document.
+ * A guarded replacement validates its identity guards in the transaction that saves the document.
  * @typedef {object} ReplaceOptions
  * @property {import("./identity.js").IdentityGuard[]} [identityGuards]
- * @property {{ at: string, parts: Record<string, { source: string, value: unknown }> }} [origins]
  */
 
 /**
@@ -130,6 +130,7 @@ import { describeError, respondError, respondJson, respondMethodNotAllowed } fro
 
 export const LEAGUE_READS_COUNT = "leagueReads";
 const MAX_LISTED = 100;
+const MERGE_ATTEMPTS = 3;
 const STATUS_KEY = "live/status";
 // Which season the league's updates are for, so pages never go by their own clocks.
 const CURRENT_SEASON_KEY = "live/current";
@@ -350,7 +351,7 @@ export function createSeasonStore(league) {
         update: (key, change) => this.updateDoc(key, change),
         replaceIfUnchanged: (key, previous, document, options) =>
           this.replaceDocIfUnchanged(key, previous, document, options),
-        readProvenance: async (key) => (await ctx.storage.get(nameProvenanceKey(key))) ?? null,
+        merge: (key, merge) => this.mergeDoc(key, merge),
         remove: (key) => this.deleteDoc(key),
       };
       this.readDetail = league.createReadDetail?.({
@@ -508,12 +509,6 @@ export function createSeasonStore(league) {
      */
     async replaceDocIfUnchanged(key, previous, document, options = {}) {
       const data = sortKeys(document);
-      const origins =
-        options.origins &&
-        validateSportsData(
-          PartOriginChanges,
-          await describePartOrigins(options.origins.parts, options.origins.at),
-        );
       let changed = false;
       const matched = await this.queueDocChange(key, () =>
         this.ctx.storage.transaction(async (transaction) => {
@@ -528,12 +523,111 @@ export function createSeasonStore(league) {
             await transaction.put(key, data);
             changed = true;
           }
-          if (origins) await savePartOrigins(transaction, key, origins);
           return true;
         }),
       );
       if (changed) this.announceChange(key, data);
       return matched;
+    }
+
+    /**
+     * @param {string} key
+     * @param {import("./source-merge.js").DocumentMerge} merge
+     */
+    mergeDoc(key, merge) {
+      return this.queueDocChange(key, () => this.saveMerge(key, merge));
+    }
+
+    // A part whose guards stopped holding is refused and the merge tried again without it, which
+    // ends since each refusal rules out one source's answer for one part. A write landing between
+    // the merge's read and its save has it read again, a few times at most.
+    /**
+     * @param {string} key
+     * @param {import("./source-merge.js").DocumentMerge} merge
+     */
+    async saveMerge(key, merge) {
+      /** @type {import("./source-merge.js").RefusedPart[]} */
+      const refused = [];
+      let conflicts = 0;
+      while (conflicts < MERGE_ATTEMPTS) {
+        const outcome = await this.commitMerge(key, merge, refused);
+        if (outcome === "conflict") conflicts += 1;
+        else if (outcome !== "refused") return outcome === "saved";
+      }
+      return false;
+    }
+
+    /**
+     * @param {string} key
+     * @param {import("./source-merge.js").DocumentMerge} merge
+     * @param {import("./source-merge.js").RefusedPart[]} refused
+     * @returns {Promise<"saved" | "empty" | "conflict" | "refused">}
+     */
+    async commitMerge(key, merge, refused) {
+      const saved = (await this.ctx.storage.get(key)) ?? null;
+      const provenance = (await this.ctx.storage.get(nameProvenanceKey(key))) ?? null;
+      const identities = this.identities;
+      const merged = await mergeDocument(merge, saved, provenance, {
+        refused,
+        prepare: identities && ((document) => identities.addDocumentFacts(key, document)),
+      });
+      if (!merged.document) return "empty";
+      if (await this.refuseStaleParts(this.ctx.storage, merged, refused)) return "refused";
+      const prepared = identities
+        ? await identities.prepareDocumentWrite(key, merged.document, saved ?? undefined)
+        : { document: merged.document, failure: null };
+      const data = sortKeys(prepared.document);
+      const origins = validateSportsData(
+        PartOriginChanges,
+        await describePartOrigins(merge.readParts(data), merged.sources, merge.at),
+      );
+      /** @type {"saved" | "conflict" | "refused"} */
+      let outcome = "saved";
+      const condition = {
+        admits: async (/** @type {any} */ transaction, /** @type {any} */ current) => {
+          if (!isSameJson(current ?? null, saved)) outcome = "conflict";
+          else if (await this.refuseStaleParts(transaction, merged, refused)) outcome = "refused";
+          else outcome = "saved";
+          return outcome === "saved";
+        },
+        saveBeside: (/** @type {any} */ transaction) => savePartOrigins(transaction, key, origins),
+      };
+      const changed = identities
+        ? await identities.publishDocument(
+            key,
+            data,
+            merged.document,
+            saved ?? undefined,
+            prepared.failure,
+            condition,
+          )
+        : await this.ctx.storage.transaction(async (transaction) => {
+            const current = await transaction.get(key);
+            if (!(await condition.admits(transaction, current))) return false;
+            const isChanging = !isSameJson(current, data);
+            if (isChanging) await transaction.put(key, data);
+            await condition.saveBeside(transaction);
+            return isChanging;
+          });
+      if (changed) this.announceChange(key, data);
+      return outcome;
+    }
+
+    /**
+     * Adds to `refused` each part whose source's guards no longer hold, and says whether any did.
+     * A store without identities can check no guard, so every guarded part is refused.
+     * @param {any} reader storage or a transaction
+     * @param {{ sources: Record<string, string | null>, guards: Record<string, import("./identity.js").IdentityGuard[]> }} merged
+     * @param {import("./source-merge.js").RefusedPart[]} refused
+     */
+    async refuseStaleParts(reader, merged, refused) {
+      let isAnyStale = false;
+      for (const [name, guards] of Object.entries(merged.guards)) {
+        if (await this.identities?.lookup.validateGuards(reader, guards)) continue;
+        refused.push({ name, source: /** @type {string} */ (merged.sources[name]) });
+        isAnyStale = true;
+      }
+      return isAnyStale;
     }
 
     // The document and its parts' origins go together, after any change already queued for it, so

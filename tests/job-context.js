@@ -2,6 +2,7 @@
 // its documents and its own storage. Each copies what goes in and comes out, as the store does.
 import { isSameJson } from "../shared/page/compare.js";
 import { describePartOrigins, recordPartOrigins } from "../shared/worker/part-provenance.js";
+import { mergeDocument } from "../shared/worker/source-merge.js";
 import { PartOriginChanges, validateSportsData } from "../shared/worker/sports-schema.js";
 
 /**
@@ -24,7 +25,7 @@ export function createJobStorage(initial = {}) {
 
 /**
  * The store's documents, starting with `initial`, keeping the key of each write and removal and the
- * collection of each list in order.
+ * collection of each list in order, and each merged document's provenance.
  * @param {Record<string, any>} [initial]
  */
 export function createDocs(initial = {}) {
@@ -54,8 +55,14 @@ export function createDocs(initial = {}) {
     else provenances.delete(key);
   };
   let updating = Promise.resolve();
+  const queueChange = (/** @type {() => any} */ step) => {
+    const run = updating.then(step);
+    updating = run.catch(() => {});
+    return run;
+  };
   return {
     stored,
+    provenances,
     writes,
     removals,
     lists,
@@ -67,34 +74,42 @@ export function createDocs(initial = {}) {
         .map(([, doc]) => structuredClone(doc));
     },
     write: async (/** @type {string} */ key, /** @type {any} */ doc) => save(key, doc),
-    replaceIfUnchanged: async (
+    replaceIfUnchanged: (
       /** @type {string} */ key,
       /** @type {any} */ previous,
       /** @type {any} */ doc,
-      /** @type {import("../shared/worker/season-store.js").ReplaceOptions} */ { origins } = {},
-    ) => {
-      const changes =
-        origins &&
-        validateSportsData(PartOriginChanges, await describePartOrigins(origins.parts, origins.at));
-      if (!isSameJson(stored.get(key), previous)) return false;
-      save(key, doc);
-      if (changes) saveOrigins(key, changes);
-      return true;
-    },
-    readProvenance: async (/** @type {string} */ key) =>
-      structuredClone(provenances.get(key)) ?? null,
-    update: (/** @type {string} */ key, /** @type {(doc: any) => any} */ change) => {
-      const run = updating.then(() => {
+    ) =>
+      queueChange(() => {
+        if (!isSameJson(stored.get(key), previous)) return false;
+        save(key, doc);
+        return true;
+      }),
+    merge: (
+      /** @type {string} */ key,
+      /** @type {import("../shared/worker/source-merge.js").DocumentMerge} */ merge,
+    ) =>
+      queueChange(async () => {
+        const saved = structuredClone(stored.get(key)) ?? null;
+        const merged = await mergeDocument(merge, saved, provenances.get(key) ?? null);
+        if (!merged.document) return false;
+        const changes = validateSportsData(
+          PartOriginChanges,
+          await describePartOrigins(merge.readParts(merged.document), merged.sources, merge.at),
+        );
+        if (!isSameJson(saved, merged.document)) save(key, merged.document);
+        saveOrigins(key, changes);
+        return true;
+      }),
+    update: (/** @type {string} */ key, /** @type {(doc: any) => any} */ change) =>
+      queueChange(() => {
         const doc = change(structuredClone(stored.get(key)) ?? null);
         if (doc) save(key, doc);
-      });
-      updating = run.catch(() => {});
-      return run;
-    },
-    remove: async (/** @type {string} */ key) => {
-      removals.push(key);
-      stored.delete(key);
-      provenances.delete(key);
-    },
+      }),
+    remove: (/** @type {string} */ key) =>
+      queueChange(() => {
+        removals.push(key);
+        stored.delete(key);
+        provenances.delete(key);
+      }),
   };
 }
