@@ -476,15 +476,28 @@ export function createSeasonStore(league) {
      * @param {(doc: any) => any} change
      */
     updateDoc(key, change) {
-      const updating = (this.docUpdates.get(key) ?? Promise.resolve()).then(async () => {
+      return this.queueDocChange(key, async () => {
         const doc = change((await this.ctx.storage.get(key)) ?? null);
         if (doc) await this.putDoc(key, doc);
       });
+    }
+
+    /**
+     * @template T
+     * @param {string} key
+     * @param {() => Promise<T>} step
+     * @returns {Promise<T>}
+     */
+    queueDocChange(key, step) {
+      const queued = (this.docUpdates.get(key) ?? Promise.resolve()).then(step);
       this.docUpdates.set(
         key,
-        updating.catch(() => {}),
+        queued.then(
+          () => {},
+          () => {},
+        ),
       );
-      return updating;
+      return queued;
     }
 
     /**
@@ -502,7 +515,7 @@ export function createSeasonStore(league) {
           await describePartOrigins(options.origins.parts, options.origins.at),
         );
       let changed = false;
-      const replacing = (this.docUpdates.get(key) ?? Promise.resolve()).then(() =>
+      const matched = await this.queueDocChange(key, () =>
         this.ctx.storage.transaction(async (transaction) => {
           const latest = await transaction.get(key);
           if (!isSameJson(latest, previous)) return false;
@@ -519,21 +532,14 @@ export function createSeasonStore(league) {
           return true;
         }),
       );
-      this.docUpdates.set(
-        key,
-        replacing.then(
-          () => {},
-          () => {},
-        ),
-      );
-      const matched = await replacing;
       if (changed) this.announceChange(key, data);
       return matched;
     }
 
+    // The document and its parts' origins go together, after any change already queued for it, so
+    // a queued write can't leave origins behind for a document that's gone.
     async deleteDoc(key) {
-      await this.ctx.storage.delete(nameProvenanceKey(key));
-      await this.ctx.storage.delete(key);
+      await this.queueDocChange(key, () => this.ctx.storage.delete([nameProvenanceKey(key), key]));
       await this.identities?.forgetSource(key).catch(() => {});
       this.announceChange(key, null);
     }

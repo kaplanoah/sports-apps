@@ -7,6 +7,7 @@ import {
   recordPartOrigins,
 } from "../shared/worker/part-provenance.js";
 import { createDurableObjectContext } from "./durable-object-context.js";
+import { createDocs } from "./job-context.js";
 import { SeasonStore as MlbSeasonStore } from "../apps/mlb/worker/src/store.js";
 import { SeasonStore as WnbaSeasonStore } from "../apps/wnba/worker/src/store.js";
 
@@ -242,6 +243,35 @@ for (const [league, Store] of STORES) {
     });
   });
 
+  test(`${league}: a removal waits for a queued write, then takes the document and its provenance together`, async () => {
+    const { store, stored, ctx } = createStore(Store);
+    const document = { standings: STANDINGS };
+    stored.set(KEY, document);
+    let release = () => {};
+    const held = new Promise((resolve) => (release = () => resolve(undefined)));
+    /** @type {() => void} */
+    let reachedCommit = () => {};
+    const committing = new Promise((resolve) => (reachedCommit = () => resolve(undefined)));
+    const transact = ctx.storage.transaction;
+    ctx.storage.transaction = (callback) =>
+      transact(async (transaction) => {
+        const result = await callback(transaction);
+        reachedCommit();
+        await held;
+        return result;
+      });
+    const replacing = store.docs.replaceIfUnchanged(KEY, document, document, {
+      origins: describeStandings("espn"),
+    });
+    await committing;
+    const removing = store.docs.remove(KEY);
+    release();
+    assert.equal(await replacing, true);
+    await removing;
+    assert.equal(stored.has(KEY), false);
+    assert.equal(stored.has(nameProvenanceKey(KEY)), false);
+  });
+
   test(`${league}: provenance is written only when it changes, and leaves with its parts or document`, async () => {
     const { store, stored, ctx } = createStore(Store);
     const document = { standings: STANDINGS };
@@ -266,3 +296,25 @@ for (const [league, Store] of STORES) {
     assert.equal(await store.docs.readProvenance(KEY), null);
   });
 }
+
+test("the jobs' stand-in documents keep provenance as the store does", async () => {
+  const { store, stored } = createStore(WnbaSeasonStore);
+  const document = { standings: STANDINGS };
+  stored.set(KEY, document);
+  const docs = createDocs({ [KEY]: document });
+  const steps = [
+    describeStandings("espn"),
+    describeStandings("espn", LATER),
+    describeStandings("wnba", LATER),
+    { at: LATER, parts: { standings: { source: "espn", value: undefined } } },
+  ];
+  for (const origins of steps) {
+    for (const replacer of [store.docs, docs])
+      assert.equal(await replacer.replaceIfUnchanged(KEY, document, document, { origins }), true);
+    assert.deepEqual(await docs.readProvenance(KEY), await store.docs.readProvenance(KEY));
+  }
+  for (const replacer of [store.docs, docs])
+    await assert.rejects(
+      replacer.replaceIfUnchanged(KEY, document, document, { origins: describeStandings("") }),
+    );
+});

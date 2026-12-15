@@ -2,6 +2,7 @@
 // its documents and its own storage. Each copies what goes in and comes out, as the store does.
 import { isSameJson } from "../shared/page/compare.js";
 import { describePartOrigins, recordPartOrigins } from "../shared/worker/part-provenance.js";
+import { PartOriginChanges, validateSportsData } from "../shared/worker/sports-schema.js";
 
 /**
  * A job's own storage, starting with `initial`.
@@ -43,6 +44,15 @@ export function createDocs(initial = {}) {
     writes.push(key);
     stored.set(key, structuredClone(doc));
   };
+  /**
+   * @param {string} key
+   * @param {any} changes
+   */
+  const saveOrigins = (key, changes) => {
+    const provenance = recordPartOrigins(provenances.get(key) ?? null, changes);
+    if (Object.keys(provenance.parts).length) provenances.set(key, provenance);
+    else provenances.delete(key);
+  };
   let updating = Promise.resolve();
   return {
     stored,
@@ -63,10 +73,12 @@ export function createDocs(initial = {}) {
       /** @type {any} */ doc,
       /** @type {import("../shared/worker/season-store.js").ReplaceOptions} */ { origins } = {},
     ) => {
-      const changes = origins && (await describePartOrigins(origins.parts, origins.at));
+      const changes =
+        origins &&
+        validateSportsData(PartOriginChanges, await describePartOrigins(origins.parts, origins.at));
       if (!isSameJson(stored.get(key), previous)) return false;
       save(key, doc);
-      if (changes) provenances.set(key, recordPartOrigins(provenances.get(key) ?? null, changes));
+      if (changes) saveOrigins(key, changes);
       return true;
     },
     readProvenance: async (/** @type {string} */ key) =>
