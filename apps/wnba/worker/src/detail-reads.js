@@ -12,7 +12,7 @@ import { createRosterServer } from "./roster.js";
 
 export const DETAIL_READS = {
   "/box-score": {
-    parameters: GAME_PARAMETERS,
+    parameters: [...GAME_PARAMETERS, "season"],
     read: (services, url) => services.boxScore.serveBoxScore(url, services.docs.read),
     nameKey: (url) => nameGameDetailsKey(url.searchParams.get("id")),
     field: "boxScore",

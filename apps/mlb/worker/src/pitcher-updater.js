@@ -1,6 +1,7 @@
 import { addDays, readEasternDay } from "#shared/days.js";
 import { listStarterIds } from "./adapters/mlb.js";
 import { fetchMlbJson } from "./mlb.js";
+import { nameSeasonPath } from "../../../../shared/page/store-path.js";
 import { settleReads } from "../../../../shared/worker/upstream.js";
 import {
   describePitcher,
@@ -43,6 +44,7 @@ import {
   runWithStatus,
 } from "../../../../shared/worker/job-status.js";
 import { nameCountKey, LEAGUE_READS_COUNT } from "../../../../shared/worker/season-store.js";
+import { readCurrentSeason } from "../../../../shared/worker/store-reads.js";
 
 // Keeps what the matchup sheet shows, so a tap reads only the store and never waits on MLB. Each
 // run reads MLB's league-wide feeds again only as a game ends, or once they're old: every
@@ -361,9 +363,9 @@ function createStoreUpdate() {
       now: context.now,
       storage: context.storage,
     });
-    const current = (await context.docs.read("live/current"))?.season;
+    const current = await readCurrentSeason(context.docs.read);
     if (!Number.isInteger(current)) return;
-    const savedSeason = await context.docs.read(`seasons/${current}`);
+    const savedSeason = await context.docs.read(nameSeasonPath(current));
     await keeper.noteFinalCount(countSlateFinals(savedSeason));
     await catchFailure(context.failures, `Keeping ${current}'s pitchers`, () =>
       updateCurrentSeason(context, current, savedSeason),

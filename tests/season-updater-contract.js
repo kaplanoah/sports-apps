@@ -1,5 +1,6 @@
 import test from "node:test";
 import assert from "node:assert/strict";
+import { nameSeasonPath } from "../shared/page/store-path.js";
 import { createDocs } from "./job-context.js";
 
 /**
@@ -11,16 +12,9 @@ import { createDocs } from "./job-context.js";
  * @param {(docs: import("../shared/worker/season-store.js").SeasonDocuments, snapshot: Snapshot) => Promise<void>} league.saveSnapshot
  * @param {(snapshot: Snapshot) => Snapshot} league.omitStandings
  * @param {(snapshot: Snapshot) => Snapshot} league.advanceStandings
- * @param {(season: number) => string} league.nameSeasonKey
  */
-export function testSeasonUpdater({
-  snapshot,
-  saveSnapshot,
-  omitStandings,
-  advanceStandings,
-  nameSeasonKey,
-}) {
-  const key = nameSeasonKey(snapshot.season);
+export function testSeasonUpdater({ snapshot, saveSnapshot, omitStandings, advanceStandings }) {
+  const key = nameSeasonPath(snapshot.season);
   const later = {
     ...snapshot,
     asOf: new Date(Date.parse(snapshot.asOf) + 60_000).toISOString(),

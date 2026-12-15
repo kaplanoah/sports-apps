@@ -8,7 +8,7 @@ import { ESPN_DAY_REQUEST } from "./adapters/wnba.js";
 
 export const SEASON_PARAM = createSeasonParam({
   firstSeason: 1997,
-  readCurrentSeason: (now) => readEasternDay(now).year,
+  readCalendarSeason: (now) => readEasternDay(now).year,
 });
 
 // The league's feeds answer only what looks like its own site in a browser: without these, the

@@ -38,7 +38,9 @@ import {
   createVersionForgetter,
   nameVersionedKey,
 } from "../../../../shared/worker/background-job.js";
+import { nameSeasonPath } from "../../../../shared/page/store-path.js";
 import { createFeedKeeper, isPlayerReadDue } from "../../../../shared/worker/feed-keeper.js";
+import { readCurrentSeason } from "../../../../shared/worker/store-reads.js";
 import {
   catchFailure,
   noteFailure,
@@ -576,9 +578,9 @@ function createStoreUpdate() {
       now: context.now,
       storage: context.storage,
     });
-    const season = (await context.docs.read("live/current"))?.season;
+    const season = await readCurrentSeason(context.docs.read);
     if (!Number.isInteger(season)) return;
-    await keeper.noteFinalCount(countSlateFinals(await context.docs.read(`seasons/${season}`)));
+    await keeper.noteFinalCount(countSlateFinals(await context.docs.read(nameSeasonPath(season))));
     await catchFailure(context.failures, `Keeping ${season}'s rosters`, () =>
       updateRosters(context, season),
     );

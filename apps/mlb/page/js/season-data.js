@@ -3,6 +3,7 @@ import { listSeasonYears } from "#shared/season-picker.js";
 import { buildBracket } from "./bracket.js";
 import { namePlayerIndexKey, readPlayerIndex } from "#shared/page-search.js";
 import { createSeasonDocFollower } from "#shared/season-doc-follower.js";
+import { SEASONS_COLLECTION } from "#shared/store-path.js";
 import { SNAPSHOT_VERSION, nameScheduleCollection } from "./snapshot.js";
 import { composeState, session } from "./session.js";
 import { TEAMS } from "./teams.js";
@@ -202,7 +203,7 @@ function collectTrackedTitles(docs) {
 
 // The seasons the store keeps, newest first, and every title they record.
 export async function loadSeasonList() {
-  const result = await session.db.collection("seasons").limit(50).get();
+  const result = await session.db.collection(SEASONS_COLLECTION).limit(50).get();
   session.trackedTitles = collectTrackedTitles(result.docs);
   return listSeasonYears(result.docs);
 }

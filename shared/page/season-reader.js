@@ -1,5 +1,6 @@
 import { isSameJson } from "./compare.js";
 import { readEasternDay } from "./days.js";
+import { CURRENT_SEASON_PATH, STATUS_PATH, nameSeasonPath } from "./store-path.js";
 import { isEarlierSeason } from "./title-year.js";
 
 // Reads a league's season from the store, which says which season is current, so a page never goes
@@ -12,12 +13,6 @@ import { isEarlierSeason } from "./title-year.js";
 
 /** @typedef {{ year: number | null, kind: "loading" | "shown" | "loaded" | "unread" }} SeasonSelection */
 /** @typedef {"pick" | "current" | "past"} SelectionIntent */
-
-const CURRENT_PATH = "live/current";
-const STATUS_PATH = "live/status";
-
-/** @param {number} year */
-const nameSeasonPath = (year) => `seasons/${year}`;
 
 /**
  * Whether a page reads a season's record: one saved before records had a version, or one in the
@@ -150,7 +145,7 @@ export function createSeasonReader({
 
   /** @returns {Promise<{ year: number, record?: any }>} */
   async function readCurrentSeason() {
-    const current = await readDoc(CURRENT_PATH);
+    const current = await readDoc(CURRENT_SEASON_PATH);
     return current ? { year: current.season } : readUnsaidSeason();
   }
 
@@ -241,7 +236,7 @@ export function createSeasonReader({
   function followStore() {
     if (isFollowing) return;
     isFollowing = true;
-    store.doc(CURRENT_PATH).onSnapshot(
+    store.doc(CURRENT_SEASON_PATH).onSnapshot(
       (/** @type {any} */ snapshot) => {
         const year = snapshot.exists ? snapshot.data().season : null;
         if (year !== null && year !== currentYear) moveOnToYear(year).catch(() => {});

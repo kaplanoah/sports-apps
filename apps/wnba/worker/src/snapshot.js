@@ -16,7 +16,7 @@ import { createGameEnds } from "./game-ends.js";
 import { readEspnSeason } from "./adapters/espn-season.js";
 import { createEspnGameReader, readEndTime } from "./adapters/lead.js";
 import { listUpcomingMeetings } from "./adapters/preview.js";
-import { nameSeasonKey } from "./store-docs.js";
+import { nameSeasonPath } from "../../../../shared/page/store-path.js";
 import { fetchEspnDay, fetchEspnJson, fetchWnbaJson, LIVE_CACHE_SECONDS } from "./wnba.js";
 
 // No longer than the wait between updates in a game's closing stretch, so each one reads the league.
@@ -275,7 +275,7 @@ export function createSnapshotLoader({
   /** @param {number} season */
   async function readSavedSeason(season) {
     const [record, schedule] = await Promise.all([
-      readDoc(nameSeasonKey(season)),
+      readDoc(nameSeasonPath(season)),
       readDoc(nameScheduleKey(season)),
     ]);
     return { record, schedule };

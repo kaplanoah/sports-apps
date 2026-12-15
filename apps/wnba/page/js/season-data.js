@@ -2,6 +2,7 @@ import { listSeasonYears } from "#shared/season-picker.js";
 import { createSeasonPicks, createSeasonReader, isReadableSeason } from "#shared/season-reader.js";
 import { namePlayerIndexKey, readPlayerIndex } from "#shared/page-search.js";
 import { createSeasonDocFollower } from "#shared/season-doc-follower.js";
+import { SEASONS_COLLECTION } from "#shared/store-path.js";
 import { nameOvertimesKey } from "./search-pages.js";
 import { session } from "./session.js";
 import { SNAPSHOT_VERSION, nameScheduleKey } from "./snapshot.js";
@@ -127,6 +128,6 @@ export const watchSeasonSelection = (watcher) => reader?.watchSelection(watcher)
 
 /** The years of the seasons the store keeps, newest first. */
 export async function loadSeasonYears() {
-  const result = await session.db.collection("seasons").limit(50).get();
+  const result = await session.db.collection(SEASONS_COLLECTION).limit(50).get();
   return listSeasonYears(result.docs);
 }

@@ -74,6 +74,7 @@
     "apps/wnba/tests/season-data.test.js",
     "apps/wnba/tests/season-updater.test.js",
     "apps/wnba/tests/snapshot.test.js",
+    "apps/wnba/tests/store-docs.test.js",
     "apps/wnba/tests/store.test.js",
     "apps/wnba/tests/updates.test.js",
     "apps/wnba/tests/watched-games.test.js",

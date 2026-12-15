@@ -18,7 +18,7 @@ import {
 import { compareStarts } from "./adapters/wnba.js";
 import { nameMeetingsKey } from "./adapters/preview.js";
 import { describeFailures } from "./snapshot.js";
-import { nameSeasonKey } from "./store-docs.js";
+import { nameSeasonPath } from "../../../../shared/page/store-path.js";
 
 // Keeps the current season's saved data up to date from the league, and from ESPN while the
 // league's feeds don't answer, whether or not a page is open, and says which finished games and
@@ -297,7 +297,7 @@ export async function saveSnapshot(docs, snapshot) {
 
 /** @param {any} docs @param {any} snapshot */
 const saveSeason = (docs, snapshot) =>
-  docs.merge(nameSeasonKey(snapshot.season), {
+  docs.merge(nameSeasonPath(snapshot.season), {
     at: snapshot.asOf,
     answers: [describeLeagueRecord(snapshot), ...listEspnAnswers(snapshot, "recordParts")],
     rules: MERGE_RULES,
@@ -324,7 +324,7 @@ async function saveMeetings(docs, snapshot) {
   }
 }
 
-export const readUpdates = (docs, year) => docs.read(nameSeasonKey(year));
+export const readUpdates = (docs, year) => docs.read(nameSeasonPath(year));
 
 export const readSchedule = (docs, year) => docs.read(nameScheduleKey(year));
 

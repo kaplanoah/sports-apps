@@ -9,7 +9,7 @@ export const LIVE_FEED_CACHE_SECONDS = 5;
 const MLB_HEADERS = { accept: "application/json", "user-agent": "mlb-postseason-page/1.0" };
 export const SEASON_PARAM = createSeasonParam({
   firstSeason: FIRST_SEASON,
-  readCurrentSeason: (now) => readEasternDay(now).year,
+  readCalendarSeason: (now) => readEasternDay(now).year,
 });
 export const DATE_RULE = `date must be a day written YYYY-MM-DD from ${FIRST_SEASON} to ${LAST_SEASON}`;
 

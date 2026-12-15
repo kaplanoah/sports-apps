@@ -35,7 +35,7 @@ export function createReadDetail({ docs, fetchImpl, now, storage, countLeagueRea
   const services = {
     docs,
     boxScore: createBoxScoreServer({ fetchImpl }),
-    highlights: createHighlightsServer({ fetchImpl, now }),
+    highlights: createHighlightsServer({ fetchImpl }),
     pitcher: createPitcherServer({ fetchImpl, now }),
     rotation: createRotationServer({ fetchImpl, now }),
     countRead: () => countLeagueRead(PITCHER_JOB),

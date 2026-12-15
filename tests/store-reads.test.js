@@ -1,6 +1,6 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { readSeasonDocs } from "../shared/worker/store-reads.js";
+import { readCurrentSeason, readSeasonDocs } from "../shared/worker/store-reads.js";
 
 /** @param {Record<string, unknown>} docs */
 const createReadDoc = (docs) => async (/** @type {string} */ key) => docs[key] ?? null;
@@ -29,4 +29,9 @@ test("a failed store read propagates, while an empty store has no documents", as
     isCurrentSeason: false,
     unavailable: null,
   });
+});
+
+test("the current season is the one the store keeps as current, or none before it keeps one", async () => {
+  assert.equal(await readCurrentSeason(createReadDoc({ "live/current": { season: 2026 } })), 2026);
+  assert.equal(await readCurrentSeason(createReadDoc({})), null);
 });
