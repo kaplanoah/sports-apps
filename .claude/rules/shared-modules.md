@@ -238,6 +238,7 @@ Pages link these before their own stylesheet, and theme them with the tokens the
 - `channel-tag.css`: the tag beside the app's name on beta
 - `tuning-panel.css`: the tuning panel and its Tune button
 - `gate.css`: the access code's gate
+- `status-bar.css`: the fill under a Home Screen app's status bar, on the page and its gate
 - `controls.css`: how every control shows its focus and its press
 
 ## `shared/worker/`

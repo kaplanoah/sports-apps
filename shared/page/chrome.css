@@ -6,8 +6,7 @@
  * and settings box that ask a phone's browser to add the page to the Home Screen, with the title
  * and button the access code's page takes from gate.css, which apps link too, the note a slow load
  * shows, the header's line while the page catches up and the sweep through its lines once it has,
- * the fill under a Home Screen app's status bar, the spokes a pull to refresh shows, and the words
- * only a voice reads. Diagnostics, at the very end of settings, are diagnostics.css's. Apps link it
+ * the spokes a pull to refresh shows, and the words only a voice reads. Diagnostics, at the very end of settings, are diagnostics.css's. Apps link it
  * before their own styles.css, which lays out the rest of the page and may refine these rules.
  *
  * An app's :root defines these tokens:
@@ -116,20 +115,6 @@
 .settings-btn svg {
   width: 24px;
   height: 24px;
-}
-
-/* A Home Screen app draws under the status bar, and iOS blurs the top of the screen over it unless
-   the first fixed box at the top's middle spans the screen in an opaque color, which it fills the
-   status bar with instead (WebKit's fixedContainerEdges). This one covers the status bar in the
-   page's color, and is nothing where the page has no status bar over it. */
-.status-bar-fill {
-  position: fixed;
-  z-index: 20;
-  top: 0;
-  left: 0;
-  right: 0;
-  height: env(safe-area-inset-top);
-  background: var(--bg);
 }
 
 nav.tabs {

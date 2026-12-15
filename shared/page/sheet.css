@@ -347,7 +347,7 @@
 }
 
 /* On a phone, a sheet fills the screen, so its dialog is the box iOS reads the status bar's color
-   from (see .status-bar-fill): its sheets cover it, in the color of their top band. */
+   from (status-bar.css): its sheets cover it, in the color of their top band. */
 @media (max-width: 779px) {
   .sheet-panel {
     width: 100%;
