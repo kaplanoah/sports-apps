@@ -4,7 +4,14 @@ import { listTimedReminderGames } from "../shared/page/reminder-games.js";
 
 const readTeams = (game) => ({ away: game.away, home: game.home });
 const game = { id: "g1", start: "2026-10-02T23:00:00Z", away: "Liberty", home: "Lynx" };
-const guard = { type: "game", internalId: "g1", token: "t1" };
+const guard = {
+  internalId: "g1",
+  league: "wnba",
+  type: "game",
+  vendor: "wnba",
+  vendorId: "1022500001",
+  associationToken: "t1",
+};
 
 test("a reminder game carries its source's identity guards, whatever the league", () => {
   const [reminder] = listTimedReminderGames(

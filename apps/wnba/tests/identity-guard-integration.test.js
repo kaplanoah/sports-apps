@@ -18,7 +18,7 @@ const GAME_ID = "1042600132";
 const SEASON_KEY = "seasons/2026";
 const PUSH_ENDPOINT = "https://web.push.apple.com/wnba-fixture";
 
-async function createLegacyPublishingStore() {
+async function createWnbaFixtureStore() {
   const { ctx } = createDurableObjectContext();
   const clock = { now: Date.parse(FIXTURE.now) };
   const answers = Object.values(ESPN.answers);
@@ -89,8 +89,7 @@ async function createLegacyPublishingStore() {
 }
 
 test("guarded WNBA season publication retains the document through quarantine and old-token restoration", async () => {
-  const { store, lookup, guard, previous, candidate, association } =
-    await createLegacyPublishingStore();
+  const { store, lookup, guard, previous, candidate, association } = await createWnbaFixtureStore();
   await lookup.save([{ ...association, disputed: true }]);
   assert.equal(
     await store.docs.replaceIfUnchanged(SEASON_KEY, previous, candidate, {
@@ -123,8 +122,7 @@ test("guarded WNBA season publication retains the document through quarantine an
 });
 
 test("a WNBA association revoked while a canonical write waits cannot publish its old decision", async () => {
-  const { store, lookup, guard, previous, candidate, association } =
-    await createLegacyPublishingStore();
+  const { store, lookup, guard, previous, candidate, association } = await createWnbaFixtureStore();
   const release = createDeferred();
   store.docUpdates.set(SEASON_KEY, release.promise);
   const publishing = store.docs.replaceIfUnchanged(SEASON_KEY, previous, candidate, {
@@ -142,13 +140,13 @@ test("a WNBA association revoked while a canonical write waits cannot publish it
 // Guards start on the adapter's snapshot, so they reach the reminder facts only through the
 // league's own selector and the store's writer.
 function addSourceGuards(snapshot, identityGuards) {
-  const guardedGames = (games) =>
+  const addGuards = (games) =>
     games.map((game) => (game.id === GAME_ID ? { ...game, identityGuards } : game));
   return {
     ...snapshot,
-    games: guardedGames(snapshot.games),
-    nearestGames: guardedGames(snapshot.nearestGames),
-    schedule: guardedGames(snapshot.schedule),
+    games: addGuards(snapshot.games),
+    nearestGames: addGuards(snapshot.nearestGames),
+    schedule: addGuards(snapshot.schedule),
   };
 }
 
@@ -181,7 +179,7 @@ async function readReceipt(store) {
 }
 
 async function prepareGuardedReminders() {
-  const fixture = await createLegacyPublishingStore();
+  const fixture = await createWnbaFixtureStore();
   const { store, lookup, snapshot, guard, upstream } = fixture;
   const native = await lookup.readEligible("game", "wnba", GAME_ID);
   assert.ok(native);
@@ -210,9 +208,9 @@ test("the WNBA writer keeps source guards in reminder facts and out of page docu
   }
   assert.ok(upstream.reads.some((read) => read.verify));
   assert.ok(upstream.reads.some((read) => !read.verify));
-  const legacy = listReminderGames(snapshot);
-  assert.ok(legacy.length);
-  assert.ok(legacy.every((game) => !Object.hasOwn(game, "identityGuards")));
+  const unguarded = listReminderGames(snapshot);
+  assert.ok(unguarded.length);
+  assert.ok(unguarded.every((game) => !Object.hasOwn(game, "identityGuards")));
 });
 
 for (const vendor of ["wnba", "espn"]) {
