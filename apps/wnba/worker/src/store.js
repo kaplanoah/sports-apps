@@ -24,8 +24,8 @@ export { forwardToStore, readStoreHealth } from "../../../../shared/worker/seaso
 const league = {
   identity: identityPolicy,
   release: readReleaseCommit(PAGE_FILES),
-  createLoadSnapshot: (storage, fetchImpl, readDoc) =>
-    createSnapshotLoader({ storage, fetchImpl, readDoc }).loadSnapshot,
+  createLoadSnapshot: (storage, fetchImpl, readDoc, identityLookup) =>
+    createSnapshotLoader({ storage, fetchImpl, readDoc, identityLookup }).loadSnapshot,
   loadCurrentSnapshot: SeasonUpdater.loadCurrentSnapshot,
   readUpdates: SeasonUpdater.readUpdates,
   saveSnapshot: SeasonUpdater.saveSnapshot,
