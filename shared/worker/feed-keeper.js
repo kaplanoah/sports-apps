@@ -112,14 +112,21 @@ export function createFeedKeeper({ feeds, now, storage = createMemoryStorage() }
     }
   }
 
+  /**
+   * The failed read a record still waits out, which an answer turned away keeps, so the feed
+   * reports that read's failure and isn't asked again before its wait ends.
+   * @param {any} record
+   */
+  function findFailedWait(record) {
+    if (record?.failedAt === undefined || now() >= findRetryAt(record)) return undefined;
+    return { failedAt: record.failedAt, reason: record.reason };
+  }
+
   /** @param {string} name @param {string} key @param {unknown} error */
   async function rejectFeed(name, key, error) {
     const storageKey = await nameFeedKey(name, key);
     const record = await readRecord(storageKey);
-    const isWaiting = record?.failedAt !== undefined && now() < findRetryAt(record);
-    const failed = isWaiting
-      ? { failedAt: record.failedAt, reason: record.reason }
-      : { failedAt: now(), reason: describeError(error) };
+    const failed = findFailedWait(record) ?? { failedAt: now(), reason: describeError(error) };
     await saveRecord(storageKey, failed, `feed ${name}`);
   }
 
@@ -220,11 +227,7 @@ export function createFeedKeeper({ feeds, now, storage = createMemoryStorage() }
         } catch {
           answer = undefined;
           // Only a read that failed waits to be asked again, so a check alone leaves none to wait.
-          const kept =
-            record?.failedAt === undefined
-              ? {}
-              : { failedAt: record.failedAt, reason: record.reason };
-          await saveRecord(storageKey, kept, what);
+          await saveRecord(storageKey, findFailedWait(record) ?? {}, what);
         }
       }
       // A due refresh starts before waiting for context needed only by a cached stand-in.
