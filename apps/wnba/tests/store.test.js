@@ -1,5 +1,5 @@
 import { readFileSync } from "node:fs";
-import { buildSnapshot, REQUESTS } from "../worker/src/adapters/wnba.js";
+import { buildSnapshot, ESPN_STANDINGS_REQUEST, REQUESTS } from "../worker/src/adapters/wnba.js";
 import test from "node:test";
 import assert from "node:assert/strict";
 import { BACKGROUND_JOBS } from "../page/js/background-jobs.js";
@@ -177,6 +177,14 @@ function createOffseasonStore(time = "2026-10-30T12:00:00Z") {
       name,
     ]),
   );
+  const espnStandings = JSON.parse(
+    readFileSync(new URL("./fixtures/2026-12-15-espn-standings.json", import.meta.url), "utf8"),
+  );
+  const espnAnswers = new Map([
+    [ESPN_STANDINGS_REQUEST(fixture.season, { isLeagueWide: true }), espnStandings.league],
+    [ESPN_STANDINGS_REQUEST(fixture.season), espnStandings.conferences],
+  ]);
+  for (const url of espnAnswers.keys()) feeds.set(url, "espnStandings");
   const reads = new Map();
   const downFeeds = new Set();
   const fetchImpl = async (url) => {
@@ -192,7 +200,7 @@ function createOffseasonStore(time = "2026-10-30T12:00:00Z") {
       if (name === "standings") throw new Error("No answer in 8000 ms");
       return new Response("<title>WNBA.com - Official Site of the WNBA</title>");
     }
-    return Response.json(fixture.responses[name] ?? { events: [] });
+    return Response.json(espnAnswers.get(url) ?? fixture.responses[name] ?? { events: [] });
   };
   const { ctx, stored } = createDurableObjectContext();
   const storage = createMemoryStorage();
@@ -203,7 +211,12 @@ function createOffseasonStore(time = "2026-10-30T12:00:00Z") {
       {
         now: () => clock.now,
         createLoadSnapshot: () =>
-          createSnapshotLoader({ fetchImpl, storage, now: () => clock.now }).loadSnapshot,
+          createSnapshotLoader({
+            fetchImpl,
+            storage,
+            now: () => clock.now,
+            readDoc: (key) => ctx.storage.get(key),
+          }).loadSnapshot,
       },
     );
   return { clock, reads, downFeeds, stored, restartStore };

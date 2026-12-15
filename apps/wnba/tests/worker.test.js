@@ -5,6 +5,7 @@ import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import {
   ESPN_DAY_REQUEST,
+  ESPN_STANDINGS_REQUEST,
   listReminderGames,
   NETWORKS_REQUEST,
   REQUESTS,
@@ -259,6 +260,7 @@ const readBackupReason = (snapshot) =>
 
 const OCT_1 = ESPN_DAY_REQUEST("20261001");
 const BACKUP_PATH = new URL(SEP_30).pathname;
+const ESPN_STANDINGS_PATH = new URL(ESPN_STANDINGS_REQUEST(2026)).pathname;
 
 /**
  * ESPN's answers with the named days' games left out.
@@ -689,7 +691,7 @@ test("the store's status says why each feed that didn't answer failed", async ()
   const standingsPath = new URL(REQUESTS.standings(2026)).pathname;
   assert.equal(
     status.reasons,
-    `scoreboard: The WNBA answered 503 for ${scoreboardPath}; standings: The WNBA answered ${standingsPath} with a web page rather than data; backup: ESPN answered 404 for ${BACKUP_PATH}`,
+    `scoreboard: The WNBA answered 503 for ${scoreboardPath}; standings: The WNBA answered ${standingsPath} with a web page rather than data; espnStandings: ESPN answered 404 for ${ESPN_STANDINGS_PATH}; backup: ESPN answered 404 for ${BACKUP_PATH}`,
   );
 });
 
@@ -867,7 +869,11 @@ test("network listing budgets, failures and finalized answers survive loader res
     "broadcasts",
     "competitors",
     "date",
+    "neutralSite",
+    "series",
+    "status",
     "timeValid",
+    "venue",
   ]);
   now += HOUR_MS;
   await restart().loadSnapshot(2026);

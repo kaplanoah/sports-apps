@@ -449,10 +449,10 @@ test("each team's nearest games are saved with the season, and on a game day sta
 test("a team's nearest game ends when it's first found final after being seen live", async () => {
   const docs = createDocs();
   await saveSnapshot(docs, setSeattlesLastState(WHOLE_SEASON, "live"));
-  await saveSnapshot(docs, { ...WHOLE_SEASON, asOf: "2026-09-24T04:05:00Z" });
+  await saveSnapshot(docs, { ...WHOLE_SEASON, asOf: "2026-10-01T04:05:00Z" });
   const saved = await readUpdates(docs, 2026);
   const seattle = saved.nearestGames.find((game) => game.id === "1022600325");
-  assert.equal(seattle.end, "2026-09-24T04:05:00Z");
+  assert.equal(seattle.end, "2026-10-01T04:05:00Z");
 });
 
 test("an update leaves the top scorers as the player job saved them, even one that changes the season", async () => {

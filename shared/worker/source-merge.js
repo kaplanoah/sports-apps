@@ -6,6 +6,7 @@
 // the one that gave it, so a source can correct itself and the league can correct a backup, but a
 // backup can't overwrite the league's final word.
 import { isSameJson } from "../page/compare.js";
+import { ESPN_VENDOR } from "./espn-adapter.js";
 import { isGuardFor } from "./identity.js";
 import { readPartOrigin } from "./part-provenance.js";
 
@@ -15,13 +16,15 @@ import { readPartOrigin } from "./part-provenance.js";
 /**
  * One source's fresh answer for a document's parts. A source other than the league vouches for a
  * part only with the identity guards that tie it to the document's ids, an empty list for a part
- * that names nothing a vendor numbers, like a team's standing. The league's complete answer lists
- * every part the document has, so a part it leaves out is gone; a backup's never takes one away.
+ * that names nothing a vendor numbers, like a team's standing. Where the league's answer is
+ * complete for a part, it lists every part of that kind the document has, so one it leaves out is
+ * gone; a backup's never takes one away.
  * @typedef {object} SourceAnswer
  * @property {string} source
  * @property {Record<string, unknown>} parts
  * @property {Record<string, IdentityGuard[]>} [guards]
- * @property {boolean} [isComplete]
+ * @property {(name: string) => boolean} [isCompleteFor] whether the answer lists every part of
+ *   the named part's kind, like each of the season's games
  */
 
 /**
@@ -78,7 +81,7 @@ import { readPartOrigin } from "./part-provenance.js";
  */
 
 /** @param {string} native the league's own source */
-export const listSourceOrder = (native) => [native, "espn", "balldontlie"];
+export const listSourceOrder = (native) => [native, ESPN_VENDOR, "balldontlie"];
 
 /**
  * @param {RankedAnswer[]} answers
@@ -186,7 +189,7 @@ function findBestCandidate(answers, name, saved, neededRank, rules, refused) {
     const value = answer.parts[name];
     if (rank > neededRank) break;
     if (value === undefined) {
-      if (answer.isComplete && answer.source === native)
+      if (answer.source === native && answer.isCompleteFor?.(name))
         return { rank, source: answer.source, value, comparable: value, guards: [] };
       continue;
     }
