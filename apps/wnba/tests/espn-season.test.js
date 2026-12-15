@@ -8,6 +8,7 @@ import {
   NETWORKS_REQUEST,
   REQUESTS,
 } from "../worker/src/adapters/wnba.js";
+import { mapById } from "../page/js/nearest-games.js";
 import { nameGamePart, readEspnSeason } from "../worker/src/adapters/espn-season.js";
 import { nameSummaryRequest } from "../worker/src/adapters/lead.js";
 import { createSnapshotLoader } from "../worker/src/snapshot.js";
@@ -534,7 +535,7 @@ test("ESPN moves along no game it gives no score", async () => {
  * @param {any[]} games
  */
 function saveGames(reads, games) {
-  const byId = new Map(games.map((game) => [game.id, game]));
+  const byId = mapById(games);
   /** @param {any[] | undefined} list */
   const replace = (list) => list?.map((game) => byId.get(game.id) ?? game);
   return {

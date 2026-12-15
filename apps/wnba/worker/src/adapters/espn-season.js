@@ -123,9 +123,7 @@ const listMovedGames = (savedGames, espnGames, ends) =>
 export function listEspnWatchedGames(reads) {
   const savedGames = listSavedGames(reads.record, reads.schedule);
   const espnGames = listEspnGames(reads.months, reads.days).games;
-  const moved = new Map(
-    listMovedGames(savedGames, espnGames, new Map()).map(({ copy }) => [copy.id, copy]),
-  );
+  const moved = mapById(listMovedGames(savedGames, espnGames, new Map()).map(({ copy }) => copy));
   return savedGames.map((game) => moved.get(game.id) ?? game);
 }
 
