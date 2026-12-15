@@ -63,14 +63,11 @@ export const VendorGameIdentities = z.array(
     gameNumber: Count.positive().optional(),
   }),
 );
-export const DocumentProvenance = z.strictObject({
+export const PartOriginChanges = z.strictObject({
+  at: Time,
   parts: z.record(
     Identifier,
-    z.strictObject({
-      source: Identifier,
-      at: Time,
-      digest: z.string().regex(/^[0-9a-f]{16}$/),
-    }),
+    z.strictObject({ source: Identifier, digest: z.string().regex(/^[0-9a-f]{16}$/) }).nullable(),
   ),
 });
 
@@ -704,7 +701,7 @@ export const ReportedPlayers = z.record(
   ),
 );
 
-/** @typedef {z.infer<typeof DocumentProvenance>} DocumentProvenanceRecord */
+/** @typedef {z.infer<typeof PartOriginChanges>} PartOriginChangesRecord */
 /** @typedef {z.infer<typeof BasketballGame>} BasketballGameRecord */
 /** @typedef {z.infer<typeof BaseballGame>} BaseballGameRecord */
 /** @typedef {z.infer<typeof ReportedPlayers>[string][number]} ReportedPlayerRecord */

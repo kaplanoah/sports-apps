@@ -1,6 +1,7 @@
 // Stand-ins for what the store hands a league's job (`JobContext` in shared/worker/season-store.js):
 // its documents and its own storage. Each copies what goes in and comes out, as the store does.
 import { isSameJson } from "../shared/page/compare.js";
+import { describePartOrigins, recordPartOrigins } from "../shared/worker/part-provenance.js";
 
 /**
  * A job's own storage, starting with `initial`.
@@ -60,11 +61,12 @@ export function createDocs(initial = {}) {
       /** @type {string} */ key,
       /** @type {any} */ previous,
       /** @type {any} */ doc,
-      /** @type {{ provenance?: any }} */ { provenance } = {},
+      /** @type {import("../shared/worker/season-store.js").ReplaceOptions} */ { origins } = {},
     ) => {
+      const changes = origins && (await describePartOrigins(origins.parts, origins.at));
       if (!isSameJson(stored.get(key), previous)) return false;
       save(key, doc);
-      if (provenance) provenances.set(key, structuredClone(provenance));
+      if (changes) provenances.set(key, recordPartOrigins(provenances.get(key) ?? null, changes));
       return true;
     },
     readProvenance: async (/** @type {string} */ key) =>

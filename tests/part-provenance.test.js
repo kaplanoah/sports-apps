@@ -1,6 +1,7 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 import {
+  describePartOrigins,
   nameProvenanceKey,
   readPartOrigin,
   recordPartOrigins,
@@ -15,8 +16,33 @@ const KEY = "seasons/2026";
 const STANDINGS = [{ team: "NYL", wins: 20, losses: 4 }];
 const GAME = { id: "1022600101", state: "final", away: { score: 81 }, home: { score: 77 } };
 
+/**
+ * @param {any} provenance
+ * @param {Record<string, { source: string, value: unknown }>} parts
+ * @param {string} at
+ */
+const record = async (provenance, parts, at) =>
+  recordPartOrigins(provenance, await describePartOrigins(parts, at));
+
+test("a write's origins hold each part's digest, whatever its key order, and null for no value", async () => {
+  const described = await describePartOrigins(
+    {
+      standings: { source: "wnba", value: STANDINGS },
+      reordered: { source: "wnba", value: [{ losses: 4, wins: 20, team: "NYL" }] },
+      bracket: { source: "espn", value: undefined },
+      cleared: { source: "espn", value: null },
+    },
+    EARLIER,
+  );
+  assert.equal(described.at, EARLIER);
+  assert.match(described.parts.standings?.digest ?? "", /^[0-9a-f]{16}$/);
+  assert.deepEqual(described.parts.reordered, described.parts.standings);
+  assert.equal(described.parts.bracket, null);
+  assert.notEqual(described.parts.cleared, null);
+});
+
 test("a part keeps the time it took its value until its source or value changes", async () => {
-  const first = await recordPartOrigins(
+  const first = await record(
     null,
     {
       standings: { source: "wnba", value: STANDINGS },
@@ -24,7 +50,7 @@ test("a part keeps the time it took its value until its source or value changes"
     },
     EARLIER,
   );
-  const second = await recordPartOrigins(
+  const second = await record(
     first,
     {
       standings: { source: "wnba", value: structuredClone(STANDINGS) },
@@ -33,9 +59,9 @@ test("a part keeps the time it took its value until its source or value changes"
     LATER,
   );
   assert.equal(second.parts.standings.at, EARLIER);
-  assert.deepEqual(second.parts["games/1022600101"].source, "wnba");
+  assert.equal(second.parts["games/1022600101"].source, "wnba");
   assert.equal(second.parts["games/1022600101"].at, LATER);
-  const third = await recordPartOrigins(
+  const third = await record(
     second,
     { standings: { source: "wnba", value: [{ ...STANDINGS[0], wins: 21 }] } },
     LATER,
@@ -45,22 +71,18 @@ test("a part keeps the time it took its value until its source or value changes"
 });
 
 test("a part left without a value loses its origin, and the others keep theirs", async () => {
-  const recorded = await recordPartOrigins(
+  const recorded = await record(
     null,
     { standings: { source: "wnba", value: STANDINGS }, bracket: { source: "espn", value: [] } },
     EARLIER,
   );
-  const pruned = await recordPartOrigins(
-    recorded,
-    { bracket: { source: "espn", value: undefined } },
-    LATER,
-  );
+  const pruned = await record(recorded, { bracket: { source: "espn", value: undefined } }, LATER);
   assert.deepEqual(Object.keys(pruned.parts), ["standings"]);
   assert.deepEqual(pruned.parts.standings, recorded.parts.standings);
 });
 
 test("an origin names a part's source only while the part holds the value it recorded", async () => {
-  const provenance = await recordPartOrigins(
+  const provenance = await record(
     null,
     { standings: { source: "espn", value: STANDINGS } },
     EARLIER,
@@ -76,11 +98,7 @@ test("an origin names a part's source only while the part holds the value it rec
   assert.equal(await readPartOrigin(provenance, "standings", undefined), null);
   assert.equal(await readPartOrigin(provenance, "bracket", []), null);
   assert.equal(await readPartOrigin(null, "standings", STANDINGS), null);
-  const cleared = await recordPartOrigins(
-    null,
-    { bracket: { source: "wnba", value: null } },
-    EARLIER,
-  );
+  const cleared = await record(null, { bracket: { source: "wnba", value: null } }, EARLIER);
   assert.deepEqual(await readPartOrigin(cleared, "bracket", null), { source: "wnba", at: EARLIER });
   assert.equal(await readPartOrigin(cleared, "bracket", undefined), null);
 });
@@ -103,21 +121,35 @@ function createStore(Store) {
   return { ...context, store };
 }
 
-async function describeProvenance(source = "espn") {
-  return recordPartOrigins(null, { standings: { source, value: STANDINGS } }, EARLIER);
-}
+/** @param {string} source */
+const describeStandings = (source, at = EARLIER) => ({
+  at,
+  parts: { standings: { source, value: STANDINGS } },
+});
+
+/** @param {any} transaction @param {(key: string) => void} onPut */
+const watchPuts = (transaction, onPut) => ({
+  ...transaction,
+  put: async (/** @type {string} */ key, /** @type {any} */ value) => {
+    onPut(key);
+    return transaction.put(key, value);
+  },
+});
 
 for (const [league, Store] of STORES) {
   test(`${league}: a replacement saves its document's provenance with it, out of the served paths`, async () => {
     const { store, stored } = createStore(Store);
     const previous = { standings: [] };
     stored.set(KEY, previous);
-    const provenance = await describeProvenance();
+    const origins = describeStandings("espn");
     assert.equal(
-      await store.docs.replaceIfUnchanged(KEY, previous, { standings: STANDINGS }, { provenance }),
+      await store.docs.replaceIfUnchanged(KEY, previous, { standings: STANDINGS }, { origins }),
       true,
     );
-    assert.deepEqual(await store.docs.readProvenance(KEY), provenance);
+    assert.deepEqual(
+      await store.docs.readProvenance(KEY),
+      await record(null, origins.parts, EARLIER),
+    );
     const served = await store.fetch(new Request(`https://store/store/${nameProvenanceKey(KEY)}`));
     assert.equal(served.status, 404);
     const listed = await store.fetch(new Request("https://store/store/seasons"));
@@ -131,31 +163,30 @@ for (const [league, Store] of STORES) {
     const { store, stored } = createStore(Store);
     const previous = { standings: [] };
     stored.set(KEY, previous);
-    const provenance = await describeProvenance();
+    const origins = describeStandings("espn");
     const document = { standings: STANDINGS };
     assert.equal(
-      await store.docs.replaceIfUnchanged(KEY, { standings: null }, document, { provenance }),
+      await store.docs.replaceIfUnchanged(KEY, { standings: null }, document, { origins }),
       false,
     );
     assert.equal(
       await store.docs.replaceIfUnchanged(KEY, previous, document, {
         identityGuards: [],
-        provenance,
+        origins,
       }),
       false,
     );
     assert.equal(
       await store.docs.replaceIfUnchanged(KEY, previous, document, {
         identityGuards: undefined,
-        provenance,
+        origins,
       }),
       false,
     );
-    await assert.rejects(
-      store.docs.replaceIfUnchanged(KEY, previous, document, {
-        provenance: { parts: { standings: { source: "espn", at: EARLIER, digest: "x" } } },
-      }),
-    );
+    for (const invalid of [describeStandings(""), describeStandings("espn", "not a time")])
+      await assert.rejects(
+        store.docs.replaceIfUnchanged(KEY, previous, document, { origins: invalid }),
+      );
     assert.deepEqual(stored.get(KEY), previous);
     assert.equal(await store.docs.readProvenance(KEY), null);
   });
@@ -168,20 +199,18 @@ for (const [league, Store] of STORES) {
       const transact = ctx.storage.transaction;
       ctx.storage.transaction = (callback) =>
         transact((transaction) =>
-          callback({
-            ...transaction,
-            put: async (key, value) => {
+          callback(
+            watchPuts(transaction, (key) => {
               if (key === failingKey) throw new Error("Storage refused the write");
-              return transaction.put(key, value);
-            },
-          }),
+            }),
+          ),
         );
       await assert.rejects(
         store.docs.replaceIfUnchanged(
           KEY,
           previous,
           { standings: STANDINGS },
-          { provenance: await describeProvenance() },
+          { origins: describeStandings("espn") },
         ),
       );
       assert.deepEqual(stored.get(KEY), previous);
@@ -189,38 +218,50 @@ for (const [league, Store] of STORES) {
     }
   });
 
-  test(`${league}: provenance is written only when it changes, and leaves with its document`, async () => {
+  test(`${league}: a write's origins apply over the saved ones, so a concurrent writer's stay`, async () => {
+    const { store, stored } = createStore(Store);
+    const document = { standings: STANDINGS, games: [GAME] };
+    stored.set(KEY, document);
+    await store.docs.replaceIfUnchanged(KEY, document, document, {
+      origins: describeStandings("espn"),
+    });
+    await store.docs.replaceIfUnchanged(KEY, document, document, {
+      origins: describeStandings("wnba", LATER),
+    });
+    await store.docs.replaceIfUnchanged(KEY, document, document, {
+      origins: { at: LATER, parts: { "games/1022600101": { source: "espn", value: GAME } } },
+    });
+    const provenance = await store.docs.readProvenance(KEY);
+    assert.deepEqual(await readPartOrigin(provenance, "standings", STANDINGS), {
+      source: "wnba",
+      at: LATER,
+    });
+    assert.deepEqual(await readPartOrigin(provenance, "games/1022600101", GAME), {
+      source: "espn",
+      at: LATER,
+    });
+  });
+
+  test(`${league}: provenance is written only when it changes, and leaves with its parts or document`, async () => {
     const { store, stored, ctx } = createStore(Store);
-    stored.set(KEY, { standings: STANDINGS });
-    const provenance = await describeProvenance();
+    const document = { standings: STANDINGS };
+    stored.set(KEY, document);
     const puts = [];
     const transact = ctx.storage.transaction;
     ctx.storage.transaction = (callback) =>
-      transact((transaction) =>
-        callback({
-          ...transaction,
-          put: async (key, value) => {
-            puts.push(key);
-            return transaction.put(key, value);
-          },
-        }),
-      );
-    const document = { standings: STANDINGS };
-    assert.equal(
-      await store.docs.replaceIfUnchanged(KEY, document, document, { provenance }),
-      true,
-    );
-    assert.equal(
-      await store.docs.replaceIfUnchanged(KEY, document, document, { provenance }),
-      true,
-    );
+      transact((transaction) => callback(watchPuts(transaction, (key) => puts.push(key))));
+    const replace = (/** @type {any} */ origins) =>
+      store.docs.replaceIfUnchanged(KEY, document, document, { origins });
+    assert.equal(await replace(describeStandings("espn")), true);
+    assert.equal(await replace(describeStandings("espn", LATER)), true);
     assert.deepEqual(puts, [nameProvenanceKey(KEY)]);
-    const corrected = await describeProvenance("wnba");
+    await replace({ at: LATER, parts: { standings: { source: "espn", value: undefined } } });
+    assert.equal(stored.has(nameProvenanceKey(KEY)), false);
+    assert.equal(await replace(describeStandings("wnba")), true);
     assert.equal(
-      await store.docs.replaceIfUnchanged(KEY, document, document, { provenance: corrected }),
-      true,
+      (await readPartOrigin(await store.docs.readProvenance(KEY), "standings", STANDINGS))?.source,
+      "wnba",
     );
-    assert.deepEqual(await store.docs.readProvenance(KEY), corrected);
     await store.docs.remove(KEY);
     assert.equal(await store.docs.readProvenance(KEY), null);
   });

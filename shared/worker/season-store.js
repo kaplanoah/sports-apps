@@ -11,8 +11,8 @@ import {
 } from "./request-budget.js";
 import { listFailureReasons, noteFeedFailures } from "./feed-failures.js";
 import { createGameReminders } from "./game-reminders.js";
-import { nameProvenanceKey } from "./part-provenance.js";
-import { DocumentProvenance, validateSportsData } from "./sports-schema.js";
+import { describePartOrigins, nameProvenanceKey, recordPartOrigins } from "./part-provenance.js";
+import { PartOriginChanges, validateSportsData } from "./sports-schema.js";
 import { isSameJson } from "../page/compare.js";
 import { readEasternDay } from "../page/days.js";
 import { isStoreDocumentPath, isStoreName } from "../page/store-path.js";
@@ -88,11 +88,11 @@ import { describeError, respondError, respondJson, respondMethodNotAllowed } fro
  */
 
 /**
- * A guarded replacement validates its identity guards, and saves its document's provenance, in the
- * transaction that saves the document.
+ * A guarded replacement validates its identity guards, and records where the parts it sets came
+ * from over the saved provenance, in the transaction that saves the document.
  * @typedef {object} ReplaceOptions
  * @property {import("./identity.js").IdentityGuard[]} [identityGuards]
- * @property {import("./part-provenance.js").DocumentProvenance} [provenance]
+ * @property {{ at: string, parts: Record<string, { source: string, value: unknown }> }} [origins]
  */
 
 /**
@@ -174,10 +174,13 @@ function sortKeys(value) {
   );
 }
 
-async function saveProvenance(transaction, key, provenance) {
+async function savePartOrigins(transaction, key, changes) {
   const provenanceKey = nameProvenanceKey(key);
-  if (!isSameJson(await transaction.get(provenanceKey), provenance))
-    await transaction.put(provenanceKey, provenance);
+  const saved = (await transaction.get(provenanceKey)) ?? null;
+  const provenance = sortKeys(recordPartOrigins(saved, changes));
+  if (isSameJson(saved, provenance)) return;
+  if (Object.keys(provenance.parts).length) await transaction.put(provenanceKey, provenance);
+  else await transaction.delete(provenanceKey);
 }
 
 function readPath(pathname) {
@@ -492,8 +495,12 @@ export function createSeasonStore(league) {
      */
     async replaceDocIfUnchanged(key, previous, document, options = {}) {
       const data = sortKeys(document);
-      const provenance =
-        options.provenance && sortKeys(validateSportsData(DocumentProvenance, options.provenance));
+      const origins =
+        options.origins &&
+        validateSportsData(
+          PartOriginChanges,
+          await describePartOrigins(options.origins.parts, options.origins.at),
+        );
       let changed = false;
       const replacing = (this.docUpdates.get(key) ?? Promise.resolve()).then(() =>
         this.ctx.storage.transaction(async (transaction) => {
@@ -508,7 +515,7 @@ export function createSeasonStore(league) {
             await transaction.put(key, data);
             changed = true;
           }
-          if (provenance) await saveProvenance(transaction, key, provenance);
+          if (origins) await savePartOrigins(transaction, key, origins);
           return true;
         }),
       );
