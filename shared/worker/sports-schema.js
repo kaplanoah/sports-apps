@@ -163,14 +163,48 @@ export const BaseballLiveState = z.object({
 });
 
 const EspnSide = z.looseObject({ team: Identifier.nullable() });
+const EspnScoredSide = EspnSide.extend({ score: NullableCount, seriesWins: NullableCount });
 export const EspnGameState = z.object({
   start: Start.optional(),
   state: BasketballState,
   status: z.string(),
   period: NullableCount,
   clock: z.string().nullable(),
-  home: EspnSide.extend({ score: NullableCount }).optional(),
-  away: EspnSide.extend({ score: NullableCount }).optional(),
+  home: EspnScoredSide.optional(),
+  away: EspnScoredSide.optional(),
+});
+export const EspnSeasonGame = EspnGameState.extend({
+  id: Identifier,
+  start: Start,
+  isTimeSet: z.boolean(),
+  home: EspnScoredSide,
+  away: EspnScoredSide,
+  arena: z.object({ name: z.string(), city: z.string(), state: z.string() }).nullable(),
+  isNeutral: z.boolean(),
+});
+const RecordText = z
+  .string()
+  .regex(/^\d+-\d+$/)
+  .nullable();
+const Average = z.number().finite().nullable();
+export const EspnStandingsRow = z.object({
+  team: Identifier,
+  group: z.string().nullable(),
+  seed: NullableCount,
+  wins: Count,
+  losses: Count,
+  gamesBack: z.number().nonnegative().nullable(),
+  clincher: z.string().nullable(),
+  streak: z
+    .string()
+    .regex(/^[WL] \d+$/)
+    .nullable(),
+  lastTen: RecordText,
+  pointsFor: Average,
+  pointsAgainst: Average,
+  pointDifferential: z.number().int().nullable(),
+  home: RecordText,
+  road: RecordText,
 });
 export const GameListing = z.object({
   start: Start.optional(),

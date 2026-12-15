@@ -5,6 +5,7 @@ import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import {
   ESPN_DAY_REQUEST,
+  ESPN_STANDINGS_REQUEST,
   listReminderGames,
   NETWORKS_REQUEST,
   REQUESTS,
@@ -20,6 +21,8 @@ import { describeSnapshotStatus, listFeedFailures } from "../worker/src/season-u
 import { NETWORKS_MS, createSnapshotLoader, describeFailures } from "../worker/src/snapshot.js";
 import { trimNetworkAnswer } from "../../../shared/worker/espn-adapter.js";
 import { ESPN, readAfternoonEspn, SEP_30 } from "./espn-fixtures.js";
+import { moveScheduleToNextSeason } from "./next-season-fixtures.js";
+import { nameScheduleKey } from "../page/js/snapshot.js";
 import {
   createMemoryStorage,
   FAILED_FEED_WAIT_MS,
@@ -259,6 +262,7 @@ const readBackupReason = (snapshot) =>
 
 const OCT_1 = ESPN_DAY_REQUEST("20261001");
 const BACKUP_PATH = new URL(SEP_30).pathname;
+const ESPN_STANDINGS_PATH = new URL(ESPN_STANDINGS_REQUEST(2026)).pathname;
 
 /**
  * ESPN's answers with the named days' games left out.
@@ -689,8 +693,33 @@ test("the store's status says why each feed that didn't answer failed", async ()
   const standingsPath = new URL(REQUESTS.standings(2026)).pathname;
   assert.equal(
     status.reasons,
-    `scoreboard: The WNBA answered 503 for ${scoreboardPath}; standings: The WNBA answered ${standingsPath} with a web page rather than data; backup: ESPN answered 404 for ${BACKUP_PATH}`,
+    `scoreboard: The WNBA answered 503 for ${scoreboardPath}; standings: The WNBA answered ${standingsPath} with a web page rather than data; espnStandings: ESPN answered 404 for ${ESPN_STANDINGS_PATH}; backup: ESPN answered 404 for ${BACKUP_PATH}`,
   );
+});
+
+test("ESPN's standings are asked for while the league's fail, but not before any game of the season has started", async () => {
+  /** @param {number} season @param {any} schedule @param {any} [savedSchedule] */
+  const countEspnStandingsReads = async (season, schedule, savedSchedule = null) => {
+    const league = createLeague({ refuse: { standings: "error" }, answers: { schedule } });
+    const loader = createSnapshotLoader({
+      fetchImpl: league.fetchImpl,
+      now: () => NOW,
+      readDoc: async (key) => (key === nameScheduleKey(season) ? savedSchedule : null),
+    });
+    await loader.loadSnapshot(season);
+    const requests = [
+      ESPN_STANDINGS_REQUEST(season),
+      ESPN_STANDINGS_REQUEST(season, { isLeagueWide: true }),
+    ];
+    return league.reads.filter((read) => requests.includes(read.url)).length;
+  };
+
+  assert.notEqual(await countEspnStandingsReads(2026, RESPONSES.schedule), 0);
+  const nextSeasonsOnly = moveScheduleToNextSeason(GAMES.preview.schedule);
+  assert.equal(await countEspnStandingsReads(2027, nextSeasonsOnly), 0);
+  assert.equal(await countEspnStandingsReads(2028, nextSeasonsOnly), 0);
+  const begun = { games: [{ state: "final" }] };
+  assert.notEqual(await countEspnStandingsReads(2028, nextSeasonsOnly, begun), 0);
 });
 
 test("the store's status gives no reasons while every feed answers", async () => {
@@ -783,6 +812,23 @@ test("without the league's schedule, ESPN's scoreboard is read for this month al
   assert.deepEqual(listNetworksReads(league), [NETWORKS_REQUEST("202609")]);
 });
 
+test("while a league feed fails, ESPN's scoreboard is read too for each month with a game the saved record holds", async () => {
+  const league = createLeague({ refuse: { schedule: "error" } });
+  const record = { games: [{ id: "1042600101", start: "2026-07-15T23:00:00Z" }], nearestGames: [] };
+  const loader = createSnapshotLoader({
+    fetchImpl: league.fetchImpl,
+    now: () => NOW,
+    readDoc: async (key) => (key === "seasons/2026" ? record : null),
+  });
+
+  await loader.loadSnapshot(2026);
+
+  assert.deepEqual(listNetworksReads(league), [
+    NETWORKS_REQUEST("202607"),
+    NETWORKS_REQUEST("202609"),
+  ]);
+});
+
 test("a month that's over is read once more, and then keeps that answer", async () => {
   const league = createLeague();
   let now = NOW;
@@ -867,7 +913,11 @@ test("network listing budgets, failures and finalized answers survive loader res
     "broadcasts",
     "competitors",
     "date",
+    "neutralSite",
+    "series",
+    "status",
     "timeValid",
+    "venue",
   ]);
   now += HOUR_MS;
   await restart().loadSnapshot(2026);

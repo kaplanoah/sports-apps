@@ -15,6 +15,7 @@ import {
 import { createDocs } from "../../../tests/job-context.js";
 import { testSeasonUpdater } from "../../../tests/season-updater-contract.js";
 import { settle } from "../../../tests/settle.js";
+import { moveScheduleToNextSeason } from "./next-season-fixtures.js";
 import { readSeasonAverages } from "./player-fixtures.js";
 
 const AFTERNOON = JSON.parse(
@@ -86,6 +87,29 @@ test("the season saves its version, games, series, and standings", async () => {
   assert.equal(saved.series.length, 7);
   assert.equal(saved.standings.length, 15);
   assert.ok(!("averages" in saved));
+});
+
+test("a season saved before its playoffs lists no playoff games, which the game details job reads its nearest finals beside", async () => {
+  const { scoreboard, backup, bracket, ...withoutScores } = RESPONSES;
+  const { leagueSchedule } = GAMES.preview.schedule;
+  const regularSeason = {
+    leagueSchedule: {
+      ...leagueSchedule,
+      gameDates: leagueSchedule.gameDates.map((day) => ({
+        ...day,
+        games: day.games.filter((game) => !readPlayoffGameId(game.gameId)),
+      })),
+    },
+  };
+  const docs = createDocs();
+  await saveSnapshot(
+    docs,
+    buildSnapshot({ ...withoutScores, schedule: regularSeason }, { season: 2026, now: NOW }),
+  );
+
+  const saved = await readUpdates(docs, 2026);
+  assert.deepEqual(saved.games, []);
+  assert.ok(saved.nearestGames.some((game) => game.state === "final"));
 });
 
 /**
@@ -340,39 +364,6 @@ test("on a game day, the season's games stay as they were unless both the scoreb
   assert.deepEqual(await readSchedule(docs, 2026), saved);
 });
 
-/**
- * The recorded schedule as the league lists the next season's before it starts: its preseason and
- * regular season a year later, numbered for that season, none of them played, and no playoffs.
- * @param {any} schedule
- */
-function moveScheduleToNextSeason(schedule) {
-  const nextSeason = Number(schedule.leagueSchedule.seasonYear) + 1;
-  /** @param {any} team */
-  const clearScore = (team) => ({ ...team, score: 0 });
-  /** @param {any} game */
-  const moveGame = (game) => {
-    const start = new Date(game.gameDateTimeUTC);
-    start.setUTCFullYear(nextSeason);
-    return {
-      ...game,
-      gameId: `${game.gameId.slice(0, 3)}${nextSeason % 100}${game.gameId.slice(5)}`,
-      gameStatus: 1,
-      gameDateTimeUTC: start.toISOString().replace(".000Z", "Z"),
-      awayTeam: clearScore(game.awayTeam),
-      homeTeam: clearScore(game.homeTeam),
-    };
-  };
-  const gameDates = schedule.leagueSchedule.gameDates
-    .map((/** @type {any} */ day) => ({
-      ...day,
-      games: day.games
-        .filter((/** @type {any} */ game) => !readPlayoffGameId(game.gameId))
-        .map(moveGame),
-    }))
-    .filter((/** @type {any} */ day) => day.games.length);
-  return { leagueSchedule: { seasonYear: String(nextSeason), gameDates } };
-}
-
 test("a season keeps its games once the league's schedule lists only the next season's", async () => {
   const docs = createDocs();
   await saveSnapshot(docs, WHOLE_SEASON);
@@ -392,9 +383,13 @@ test("a season keeps its games once the league's schedule lists only the next se
   assert.deepEqual(season.nearestGames, savedSeason.nearestGames);
 });
 
-test("once the schedule lists a season none of whose games has started, its missing bracket and standings are idle, which the stats site doesn't answer for yet", () => {
+test("once the schedule lists a season none of whose games has started, its missing bracket and standings are idle, the league's and ESPN's, which have nothing for it yet", () => {
   const { bracket, standings, ...withoutSeasonFeeds } = RESPONSES;
-  const failures = { bracket: "HTTP 500", standings: "HTTP 500" };
+  const failures = {
+    bracket: "HTTP 500",
+    standings: "HTTP 500",
+    espnStandings: "ESPN's standings listed no team",
+  };
   const readSeason = (schedule, season) => ({
     ...buildSnapshot({ ...withoutSeasonFeeds, schedule }, { season, now: NOW }),
     failures,
@@ -449,10 +444,10 @@ test("each team's nearest games are saved with the season, and on a game day sta
 test("a team's nearest game ends when it's first found final after being seen live", async () => {
   const docs = createDocs();
   await saveSnapshot(docs, setSeattlesLastState(WHOLE_SEASON, "live"));
-  await saveSnapshot(docs, { ...WHOLE_SEASON, asOf: "2026-09-24T04:05:00Z" });
+  await saveSnapshot(docs, { ...WHOLE_SEASON, asOf: "2026-10-01T04:05:00Z" });
   const saved = await readUpdates(docs, 2026);
   const seattle = saved.nearestGames.find((game) => game.id === "1022600325");
-  assert.equal(seattle.end, "2026-09-24T04:05:00Z");
+  assert.equal(seattle.end, "2026-10-01T04:05:00Z");
 });
 
 test("an update leaves the top scorers as the player job saved them, even one that changes the season", async () => {

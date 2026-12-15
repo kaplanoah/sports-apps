@@ -37,8 +37,8 @@ import { namePlayerIndexKey } from "#shared/page-search.js";
 import { nameOvertimesKey } from "../../page/js/search-pages.js";
 import { describeOvertimes } from "./overtimes.js";
 import { describeAveragesDoc, listLeaders, nameAveragesKey } from "./season-averages.js";
-import { nameSeasonKey } from "./season-updater.js";
 import { indexRosters } from "./player-index.js";
+import { nameSeasonKey } from "./store-docs.js";
 import {
   describeRoster,
   validateRosterFeed,

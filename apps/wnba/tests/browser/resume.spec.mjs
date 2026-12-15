@@ -194,12 +194,13 @@ test("a page shown again without saying so keeps the socket it opens", async ({ 
 });
 
 /**
- * A game started, in a copy of the season the page's socket never hears of.
+ * A game's start moved, in a copy of the season the page's socket never hears of, which the
+ * league's schedule, still at its old start, puts back.
  * @param {any} season
  */
-function startGame(season) {
+function moveGameStart(season) {
   const game = season.games.find((/** @type {any} */ each) => each.id === "1042600132");
-  Object.assign(game, { state: "live", status: "Q2 5:10", period: 2, clock: "5:10" });
+  game.start = "2026-09-30T22:10:00.000Z";
   return season;
 }
 
@@ -212,7 +213,7 @@ test("a page coming back as the store updates draws once, with the update, never
   await waitForCatchUp(page);
 
   const { texts } = await wakeAsStoreUpdates(page, app, {
-    changeWhileAway: () => app.changeSeasonWhileAway(startGame),
+    changeWhileAway: () => app.changeSeasonWhileAway(moveGameStart),
   });
 
   expect(texts).toEqual([]);
@@ -232,11 +233,11 @@ test("a page whose load failed, coming back as the store updates, never draws th
   await expect(page.locator("#stamp")).toContainText("Can't reach the page's server");
 
   const { texts, stampAsCaughtUp } = await wakeAsStoreUpdates(page, app, {
-    changeWhileAway: () => app.changeSeasonWhileAway(startGame),
+    changeWhileAway: () => app.changeSeasonWhileAway(moveGameStart),
     onWake: () => page.unroute(matchPath("/store/"), failStore),
   });
 
-  expect(texts.filter((text) => text.includes("5:10"))).toEqual([]);
+  expect(texts.filter((text) => text.includes("6:10"))).toEqual([]);
   expect(stampAsCaughtUp).not.toContain("Can't reach the page's server");
   await expect(page.locator("#stamp")).not.toContainText("Can't reach the page's server");
 });
