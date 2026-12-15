@@ -392,7 +392,7 @@ test("a season keeps its games once the league's schedule lists only the next se
   assert.deepEqual(season.nearestGames, savedSeason.nearestGames);
 });
 
-test("before a season's first game, its missing bracket and standings are idle, which the stats site doesn't answer for yet", () => {
+test("once the schedule lists a season none of whose games has started, its missing bracket and standings are idle, which the stats site doesn't answer for yet", () => {
   const { bracket, standings, ...withoutSeasonFeeds } = RESPONSES;
   const failures = { bracket: "HTTP 500", standings: "HTTP 500" };
   const readSeason = (schedule, season) => ({
