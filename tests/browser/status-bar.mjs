@@ -1,7 +1,8 @@
 // iOS blurs the top of a Home Screen app's screen, under its status bar, unless the first fixed or
 // held box 4px down at the screen's middle spans at least 90% of its width less 8px, in an opaque
-// color it fills the status bar with instead (WebKit's fixedContainerEdges). A browser draws no
-// status bar, so the page is given a phone's inset at the top before the check.
+// color it fills the status bar with instead (WebKit's fixedContainerEdges), whatever the box's
+// pointer-events. A browser draws no status bar, so the page is given a phone's inset at the top
+// before the check.
 
 const PHONE_STATUS_BAR_HEIGHT = 62;
 
@@ -23,7 +24,15 @@ const readTopBox = (page) =>
     const screenWidth = document.documentElement.clientWidth;
     const isFixedOrHeld = (/** @type {Element} */ element) =>
       ["fixed", "sticky"].includes(getComputedStyle(element).position);
+    const untouchable = [...document.querySelectorAll("*")]
+      .filter((element) => getComputedStyle(element).pointerEvents === "none")
+      .map((element) => ({
+        style: /** @type {HTMLElement} */ (element).style,
+        inline: /** @type {HTMLElement} */ (element).style.pointerEvents,
+      }));
+    for (const { style } of untouchable) style.setProperty("pointer-events", "auto", "important");
     let box = document.elementFromPoint(screenWidth / 2, 4);
+    for (const { style, inline } of untouchable) style.pointerEvents = inline;
     while (box && !isFixedOrHeld(box)) box = box.parentElement;
     if (!box) return null;
     const canvas = document.createElement("canvas");
@@ -78,3 +87,13 @@ export async function findStatusBarProblem(page) {
   if (fill !== shown) return `${box.name} fills the status bar in ${fill} over a page in ${shown}`;
   return null;
 }
+
+/**
+ * Whether a touch at the top of the screen lands on the status bar's fill rather than the page under it.
+ * @param {import("@playwright/test").Page} page
+ */
+export const isTopTouchTakenByFill = (page) =>
+  page.evaluate(() => {
+    const touched = document.elementFromPoint(document.documentElement.clientWidth / 2, 4);
+    return Boolean(touched?.closest(".status-bar-fill"));
+  });

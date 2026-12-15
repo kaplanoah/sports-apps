@@ -1,9 +1,10 @@
 /*
- * The fill under a Home Screen app's status bar, which the app's page and its gate.html both draw.
- * A Home Screen app draws under the status bar, and iOS blurs the top of the screen over it unless
- * the first fixed box at the top's middle spans the screen in an opaque color, which it fills the
- * status bar with instead (WebKit's fixedContainerEdges). This one covers the status bar in the
- * page's --bg, and is nothing where the page has no status bar over it.
+ * The fill under a Home Screen app's status bar. A Home Screen app draws under the status bar, and
+ * iOS blurs the top of the screen over it unless the first fixed box at the top's middle spans the
+ * screen in an opaque color, which it fills the status bar with instead (WebKit's
+ * fixedContainerEdges). This one covers the status bar in the page's --bg, and is nothing where the
+ * page has no status bar over it. iOS finds the box whatever its pointer-events, so touches pass
+ * through it to the page, which takes drags that start there.
  */
 .status-bar-fill {
   position: fixed;
@@ -13,4 +14,5 @@
   right: 0;
   height: env(safe-area-inset-top);
   background: var(--bg);
+  pointer-events: none;
 }
