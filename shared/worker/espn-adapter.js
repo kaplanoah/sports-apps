@@ -156,9 +156,6 @@ function readEspnEvent(event, readCompetitorDetails, findTeam) {
   return { competition, start: competition.date ?? event.date, home: sides.home, away: sides.away };
 }
 
-/** @param {any} competitor */
-const readScoredSide = (competitor) => ({ score: readEspnScore(competitor.score) });
-
 // Where a game stands, as ESPN's status says: its state, its status line, and its period and clock
 // once they count.
 /** @param {any} status */
@@ -174,7 +171,8 @@ function readEspnStatus(status) {
 
 /** @param {any} event */
 function readBackupGame(event, findTeam) {
-  const { competition, start, home, away } = readEspnEvent(event, readScoredSide, findTeam);
+  const competition = event.competitions?.[0] ?? {};
+  const { start, home, away } = readEspnEvent(event, readSeriesSides(competition.series), findTeam);
   return validateSportsData(EspnGameState, {
     start,
     ...readEspnStatus(competition.status ?? event.status),
@@ -183,7 +181,8 @@ function readBackupGame(event, findTeam) {
   });
 }
 
-// ESPN's series on a game counts each team's wins by the team's ESPN id.
+// ESPN's series on a game counts each team's wins by the team's ESPN id. Only a playoff game has
+// one, so a regular season game's sides have no series wins.
 /** @param {any} series */
 function readSeriesSides(series) {
   const wins = new Map(
@@ -724,6 +723,7 @@ function readStandingsEntry(entry, group, findTeam) {
     lastTen: readStandingsText(stats, "Last Ten Games"),
     pointsFor: readStandingsNumber(stats, "avgPointsFor"),
     pointsAgainst: readStandingsNumber(stats, "avgPointsAgainst"),
+    pointDifferential: readStandingsNumber(stats, "pointDifferential"),
     home: readStandingsText(stats, "Home"),
     road: readStandingsText(stats, "Road"),
   });
@@ -739,6 +739,7 @@ const STANDINGS_STATS = new Set([
   "Last Ten Games",
   "avgPointsFor",
   "avgPointsAgainst",
+  "pointDifferential",
   "Home",
   "Road",
 ]);

@@ -1,0 +1,366 @@
+import test from "node:test";
+import assert from "node:assert/strict";
+import { readFileSync } from "node:fs";
+import {
+  buildSnapshot,
+  ESPN_DAY_REQUEST,
+  ESPN_STANDINGS_REQUEST,
+  NETWORKS_REQUEST,
+  REQUESTS,
+} from "../worker/src/adapters/wnba.js";
+import { nameGamePart, readEspnSeason } from "../worker/src/adapters/espn-season.js";
+import { createSnapshotLoader } from "../worker/src/snapshot.js";
+import { SeasonStore } from "../worker/src/store.js";
+import { createDurableObjectContext } from "../../../tests/durable-object-context.js";
+import { createMemoryStorage } from "../../../shared/worker/feed-keeper.js";
+import { ESPN, unplayEspnEvent } from "./espn-fixtures.js";
+
+/** @param {string} name */
+const readFixture = (name) =>
+  JSON.parse(readFileSync(new URL(`./fixtures/${name}`, import.meta.url), "utf8"));
+
+const AFTERNOON = readFixture("2026-09-30-afternoon.json");
+// The league's schedule the next day, with the afternoon's games final.
+const NEXT_DAY = readFixture("2026-10-01-games.json");
+// ESPN's standings and the season's months, recorded once the season was over.
+const ESPN_SEASON = readFixture("2026-12-15-espn-season.json");
+const SEASON = AFTERNOON.season;
+const MORNING = Date.parse("2026-10-01T14:00:00Z");
+const TONIGHT_ID = "1042600132";
+
+const LEAGUE_FEEDS = new Map([
+  [REQUESTS.scoreboard, "scoreboard"],
+  [REQUESTS.schedule, "schedule"],
+  [REQUESTS.bracket(SEASON), "bracket"],
+  [REQUESTS.standings(SEASON), "standings"],
+]);
+
+/**
+ * ESPN's month as it stood at `time`, each game starting after then not yet played.
+ * @param {string} month
+ * @param {number} time
+ */
+function readMonthAt(month, time) {
+  const answer = structuredClone(ESPN_SEASON.months[month]);
+  for (const event of answer.events) if (Date.parse(event.date) > time) unplayEspnEvent(event);
+  return answer;
+}
+
+/**
+ * @param {number} time
+ * @returns {[string, any][]}
+ */
+const listMonthAnswers = (time) =>
+  Object.keys(ESPN_SEASON.months).map((month) => [
+    NETWORKS_REQUEST(month),
+    readMonthAt(month, time),
+  ]);
+
+/** @type {[string, any][]} */
+const ESPN_STANDINGS = [
+  [ESPN_STANDINGS_REQUEST(SEASON, { isLeagueWide: true }), ESPN_SEASON.standings.league],
+  [ESPN_STANDINGS_REQUEST(SEASON), ESPN_SEASON.standings.conferences],
+];
+
+/** ESPN's answers on the afternoon of Sep 30, before either of its games tipped off. */
+function readAfternoonAnswers() {
+  const now = Date.parse(AFTERNOON.now);
+  const day = structuredClone(ESPN.answers[ESPN_DAY_REQUEST("20260930")]);
+  day.events.forEach(unplayEspnEvent);
+  return new Map([
+    ...listMonthAnswers(now),
+    ...ESPN_STANDINGS,
+    [ESPN_DAY_REQUEST("20260930"), day],
+  ]);
+}
+
+/**
+ * ESPN's answers at `time`, the next day, with both of Sep 30's games final.
+ * @param {number} time
+ */
+const readNextDayAnswers = (time) =>
+  new Map([...listMonthAnswers(time), ...ESPN_STANDINGS, ...Object.entries(ESPN.answers)]);
+
+/**
+ * The WNBA's store over the afternoon's league feeds, read through its own snapshot loader and
+ * identity ledger, with the league refusing while `refusing.league` is set, as Akamai does, and
+ * ESPN answering from `espn` by URL, or refusing too while `refusing.espn` is set.
+ */
+function createStore() {
+  const clock = { now: Date.parse(AFTERNOON.now) };
+  const refusing = { league: false, espn: false };
+  const answers = { espn: readAfternoonAnswers() };
+  /** @param {RequestInfo | URL} input */
+  const fetchImpl = async (input) => {
+    const url = String(input);
+    const feed = LEAGUE_FEEDS.get(url);
+    if (feed && refusing.league)
+      return new Response("<html><title>Access Denied</title></html>", { status: 403 });
+    if (feed) return Response.json(AFTERNOON.responses[feed]);
+    if (refusing.espn) return new Response("", { status: 503 });
+    return Response.json(answers.espn.get(url) ?? { events: [] });
+  };
+  const { ctx, stored } = createDurableObjectContext();
+  const storage = createMemoryStorage();
+  /** @type {string[]} */
+  const savedReads = [];
+  /** @type {InstanceType<typeof SeasonStore>} */
+  let store;
+  // The store builds its loader before its identity ledger exists.
+  const identityLookup = {
+    readEligible: (
+      /** @type {"game" | "player"} */ type,
+      /** @type {string} */ vendor,
+      /** @type {string} */ id,
+    ) => store.identities.lookup.readEligible(type, vendor, id),
+  };
+  store = new SeasonStore(
+    ctx,
+    {},
+    {
+      now: () => clock.now,
+      fetchImpl,
+      createLoadSnapshot: (fetchWith) =>
+        createSnapshotLoader({
+          fetchImpl: fetchWith,
+          storage,
+          now: () => clock.now,
+          readDoc: (key) => {
+            savedReads.push(key);
+            return ctx.storage.get(key);
+          },
+          identityLookup,
+        }).loadSnapshot,
+    },
+  );
+  return { store, stored, clock, refusing, answers, savedReads };
+}
+
+/** @param {InstanceType<typeof SeasonStore>} store */
+const readSeason = async (store) => ({
+  record: await store.docs.read(`seasons/${SEASON}`),
+  schedule: await store.docs.read(`schedules/${SEASON}`),
+});
+
+/** @param {any[]} games @param {string} id */
+const findGame = (games, id) => games.find((game) => game.id === id);
+
+// The league's own account of the afternoon's games, from its schedule the next day.
+const NEXT_DAY_SNAPSHOT = buildSnapshot(
+  { ...AFTERNOON.responses, scoreboard: null, schedule: NEXT_DAY.preview.schedule },
+  { season: SEASON, now: MORNING },
+);
+
+// The recorded schedule leaves out the status text, which the league's scoreboard writes as ESPN's,
+// and each team's series wins, which its series say.
+/** What a fan reads of a finished game. */
+const readResult = (/** @type {any} */ game) => ({
+  id: game.id,
+  state: game.state,
+  away: { team: game.away.team, score: game.away.score },
+  home: { team: game.home.team, score: game.home.score },
+});
+
+/** @param {any} series */
+const readSeriesWins = (series) => ({
+  [series.top.team]: series.top.wins,
+  [series.bottom.team]: series.bottom.wins,
+});
+
+/** @param {any} game */
+const readGameSeriesWins = (game) => ({
+  [game.away.team]: game.away.seriesWins,
+  [game.home.team]: game.home.seriesWins,
+});
+
+const LEAGUE_OUTAGES = [
+  {
+    name: "the league's scoreboard refusing while its schedule from the day before still counts",
+    time: MORNING,
+  },
+  {
+    name: "every one of the league's feeds refusing once its kept answers are a day old",
+    time: Date.parse("2026-10-01T22:00:00Z"),
+  },
+];
+
+for (const outage of LEAGUE_OUTAGES)
+  test(`with ${outage.name}, a fan sees the night's finals and their series from ESPN, as the league's own schedule later told them`, async () => {
+    const { store, clock, refusing, answers } = createStore();
+    await store.updateSeason();
+    const before = await readSeason(store);
+    assert.equal(findGame(before.record.games, TONIGHT_ID).state, "pre");
+
+    refusing.league = true;
+    answers.espn = readNextDayAnswers(outage.time);
+    clock.now = outage.time;
+    await store.updateSeason();
+
+    const { record, schedule } = await readSeason(store);
+    const finals = NEXT_DAY_SNAPSHOT.schedule.filter(
+      (game) => findGame(before.schedule.games, game.id)?.state === "pre" && game.state === "final",
+    );
+    assert.equal(finals.length, 2);
+    for (const final of finals) {
+      assert.deepEqual(readResult(findGame(schedule.games, final.id)), readResult(final));
+      assert.deepEqual(readResult(findGame(record.games, final.id)), readResult(final));
+      assert.match(findGame(record.games, final.id).status, /^Final/);
+    }
+    const series = record.series.find((/** @type {any} */ record) => record.id === "1-3");
+    assert.deepEqual(
+      series,
+      NEXT_DAY_SNAPSHOT.series.find((record) => record.id === "1-3"),
+    );
+    assert.deepEqual(
+      readGameSeriesWins(findGame(record.games, TONIGHT_ID)),
+      readSeriesWins(series),
+    );
+  });
+
+test("the store reads ESPN's copy of the saved season only while a league feed fails", async () => {
+  const { store, clock, refusing, answers, savedReads } = createStore();
+  await store.updateSeason();
+  clock.now = MORNING;
+  answers.espn = readNextDayAnswers(MORNING);
+  await store.updateSeason();
+  assert.deepEqual(savedReads, []);
+
+  refusing.league = true;
+  clock.now += 10 * 60 * 1000;
+  await store.updateSeason();
+  assert.deepEqual(savedReads.sort(), [`schedules/${SEASON}`, `seasons/${SEASON}`]);
+});
+
+test("with the league and ESPN both refusing, the saved season stays as it was", async () => {
+  const { store, clock, refusing } = createStore();
+  await store.updateSeason();
+  const before = await readSeason(store);
+
+  refusing.league = true;
+  refusing.espn = true;
+  clock.now = LEAGUE_OUTAGES[1].time;
+  await store.updateSeason();
+
+  assert.deepEqual(await readSeason(store), before);
+});
+
+test("with nothing saved and every source refusing, the store makes up no season", async () => {
+  const { store, refusing } = createStore();
+  refusing.league = true;
+  refusing.espn = true;
+
+  await store.updateSeason();
+
+  assert.deepEqual(await readSeason(store), { record: null, schedule: null });
+  assert.equal((await store.docs.read("live/status")).error, "upstream_error");
+});
+
+/**
+ * ESPN's reads the next morning, over what the store saved the afternoon before, and the store's
+ * identity lookup.
+ */
+async function readMorningSeason() {
+  const { store } = createStore();
+  await store.updateSeason();
+  const { record, schedule } = await readSeason(store);
+  const reads = {
+    months: listMonthAnswers(MORNING).map(([, answer]) => answer),
+    days: Object.values(ESPN.answers),
+    standings: {
+      league: ESPN_SEASON.standings.league,
+      conferences: ESPN_SEASON.standings.conferences,
+    },
+    record,
+    schedule,
+  };
+  return { reads, lookup: store.identities.lookup };
+}
+
+test("ESPN moves along only a game its association with the store's game vouches for", async () => {
+  const { reads, lookup } = await readMorningSeason();
+  const moved = await readEspnSeason(reads, lookup);
+  assert.deepEqual(moved.games.map((game) => game.id).sort(), ["1042600112", TONIGHT_ID]);
+  assert.equal(moved.recordParts[nameGamePart(TONIGHT_ID)].state, "final");
+  assert.equal(moved.scheduleParts[nameGamePart(TONIGHT_ID)].state, "final");
+  assert.deepEqual(
+    moved.guards[nameGamePart(TONIGHT_ID)].map((guard) => guard.internalId),
+    [TONIGHT_ID],
+  );
+
+  const namingAnother = {
+    readEligible: async (
+      /** @type {"game" | "player"} */ type,
+      /** @type {string} */ vendor,
+      /** @type {string} */ id,
+    ) => {
+      const guard = await lookup.readEligible(type, vendor, id);
+      return guard && { ...guard, internalId: "1042600131" };
+    },
+  };
+  for (const otherLookup of [null, namingAnother]) {
+    const unmoved = await readEspnSeason(reads, otherLookup);
+    assert.deepEqual(unmoved.games, []);
+    assert.deepEqual(Object.keys(unmoved.scheduleParts), []);
+    assert.ok(!Object.keys(unmoved.recordParts).some((name) => name.startsWith("games/")));
+  }
+});
+
+/**
+ * @param {any} reads
+ * @param {any[]} games
+ */
+function saveGames(reads, games) {
+  const byId = new Map(games.map((game) => [game.id, game]));
+  /** @param {any[] | undefined} list */
+  const replace = (list) => list?.map((game) => byId.get(game.id) ?? game);
+  return {
+    ...reads,
+    record: {
+      ...reads.record,
+      games: replace(reads.record.games),
+      nearestGames: replace(reads.record.nearestGames),
+    },
+    schedule: { ...reads.schedule, games: replace(reads.schedule.games) },
+  };
+}
+
+test("ESPN moves a final along again only when its series wins differ from the saved ones", async () => {
+  const { reads, lookup } = await readMorningSeason();
+  const { games } = await readEspnSeason(reads, lookup);
+  assert.deepEqual((await readEspnSeason(saveGames(reads, games), lookup)).games, []);
+
+  const tonight = findGame(games, TONIGHT_ID);
+  const leader = tonight.home.seriesWins > tonight.away.seriesWins ? "home" : "away";
+  const behind = {
+    ...tonight,
+    [leader]: { ...tonight[leader], seriesWins: tonight[leader].seriesWins - 1 },
+  };
+  const corrected = await readEspnSeason(
+    saveGames(reads, [...games.filter((game) => game.id !== TONIGHT_ID), behind]),
+    lookup,
+  );
+  assert.deepEqual(
+    corrected.games.map((game) => game.id),
+    [TONIGHT_ID],
+  );
+  assert.deepEqual(readGameSeriesWins(corrected.games[0]), readGameSeriesWins(tonight));
+});
+
+test("ESPN's standings stand in for the league's only once ESPN counts more games played, and then read as the league's", async () => {
+  const { reads } = await readMorningSeason();
+  const afternoon = buildSnapshot(AFTERNOON.responses, {
+    season: SEASON,
+    now: Date.parse(AFTERNOON.now),
+  });
+  assert.deepEqual(reads.record.standings, afternoon.standings);
+  assert.equal((await readEspnSeason(reads, null)).recordParts.standings, undefined);
+
+  const [leader, ...rest] = reads.record.standings;
+  const behind = {
+    ...reads,
+    record: { ...reads.record, standings: [{ ...leader, wins: leader.wins - 1 }, ...rest] },
+  };
+  const standing = await readEspnSeason(behind, null);
+  assert.deepEqual(standing.recordParts.standings, afternoon.standings);
+  assert.deepEqual(standing.guards.standings, []);
+});

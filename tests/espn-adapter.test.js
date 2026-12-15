@@ -10,7 +10,12 @@ import {
   readNetworkGame,
   fetchInjuryReport,
   listReportedPlayers,
+  nameEspnStandingsRequest,
   nameInjuryReportRequest,
+  readBackupGames,
+  readEspnSeasonGames,
+  readEspnStandings,
+  trimEspnStandings,
 } from "../shared/worker/espn-adapter.js";
 
 const REPORT = {
@@ -187,5 +192,131 @@ test("each league injury report has its own address", () => {
   assert.equal(
     nameInjuryReportRequest("baseball/mlb"),
     "https://site.api.espn.com/apis/site/v2/sports/baseball/mlb/injuries",
+  );
+});
+
+const SEASON = readRecorded("2026-12-15-espn-season");
+const PLAYOFF_ID = "401918022";
+
+/** @param {any} answer @param {string} id */
+const findEvent = (answer, id) => answer.events.find((/** @type {any} */ event) => event.id === id);
+
+test("ESPN's season scoreboards read each game's place, time, state, and series wins, by ESPN's ids", () => {
+  const months = Object.values(SEASON.months);
+  const { records, rejected } = readEspnSeasonGames(months, findTeamCodeByEspnId);
+  assert.equal(rejected, 0);
+  assert.equal(records.length, months.flatMap((month) => month.events).length);
+  assert.deepEqual(
+    records.find((game) => game.id === PLAYOFF_ID),
+    {
+      id: PLAYOFF_ID,
+      start: "2026-10-02T01:00Z",
+      isTimeSet: true,
+      state: "final",
+      status: "Final",
+      period: 4,
+      clock: null,
+      home: { team: "LVA", score: 94, seriesWins: 2 },
+      away: { team: "IND", score: 83, seriesWins: 1 },
+      arena: { name: "Michelob ULTRA Arena", city: "Las Vegas", state: "NV" },
+      isNeutral: false,
+    },
+  );
+  const regular = records.find((game) => game.start < "2026-09-21");
+  assert.ok(regular);
+  assert.deepEqual([regular.home.seriesWins, regular.away.seriesWins], [null, null]);
+});
+
+test("a season game ESPN moves to a neutral site, holds without a time, or plays nowhere named reads so", () => {
+  const month = structuredClone(SEASON.months["202610"]);
+  const [competition] = findEvent(month, PLAYOFF_ID).competitions;
+  Object.assign(competition, { neutralSite: true, timeValid: false, venue: { fullName: "Arena" } });
+  const game = readEspnSeasonGames([month], findTeamCodeByEspnId).records.find(
+    (record) => record.id === PLAYOFF_ID,
+  );
+  assert.deepEqual([game?.isNeutral, game?.isTimeSet, game?.arena], [true, false, null]);
+});
+
+test("a season game ESPN's scoreboard can't say is counted and left out, and the rest still read", () => {
+  const month = structuredClone(SEASON.months["202610"]);
+  findEvent(month, PLAYOFF_ID).competitions[0].date = "private-payload";
+  const { records, rejected } = readEspnSeasonGames([month], findTeamCodeByEspnId);
+  assert.equal(rejected, 1);
+  assert.equal(records.length, month.events.length - 1);
+  assert.ok(!records.some((game) => game.id === PLAYOFF_ID));
+});
+
+test("ESPN's scores standing in for the league's carry each playoff team's series wins", () => {
+  const games = readBackupGames({ answers: [SEASON.months["202610"]] }, findTeamCodeByEspnId);
+  const game = games.find((record) => record.start === "2026-10-02T01:00Z");
+  assert.deepEqual(
+    [game?.home, game?.away],
+    [
+      { team: "LVA", score: 94, seriesWins: 2 },
+      { team: "IND", score: 83, seriesWins: 1 },
+    ],
+  );
+});
+
+test("ESPN's standings read one row for each team, under its conference or league-wide", () => {
+  const league = readEspnStandings(SEASON.standings.league, findTeamCodeByEspnId);
+  const conferences = readEspnStandings(SEASON.standings.conferences, findTeamCodeByEspnId);
+  assert.deepEqual([league.rejected, conferences.rejected], [0, 0]);
+  assert.equal(league.rows.length, 15);
+  assert.deepEqual(
+    conferences.rows.map((row) => row.team).sort(),
+    league.rows.map((row) => row.team).sort(),
+  );
+  assert.deepEqual(new Set(league.rows.map((row) => row.group)), new Set([null]));
+  assert.deepEqual(conferences.rows.filter((row) => row.group === "Eastern Conference").length, 7);
+  assert.deepEqual(league.rows[0], {
+    team: "MIN",
+    group: null,
+    seed: 1,
+    wins: 33,
+    losses: 11,
+    gamesBack: 0,
+    clincher: "*",
+    streak: "W 1",
+    lastTen: "6-4",
+    pointsFor: 90.8,
+    pointsAgainst: 83.7,
+    pointDifferential: 316,
+    home: "15-7",
+    road: "18-4",
+  });
+});
+
+test("a standings row for a team the league doesn't know is counted and left out", () => {
+  const answer = structuredClone(SEASON.standings.league);
+  answer.standings.entries[0].team.id = "999";
+  const { rows, rejected } = readEspnStandings(answer, findTeamCodeByEspnId);
+  assert.equal(rejected, 1);
+  assert.equal(rows.length, 14);
+  assert.ok(!rows.some((row) => row.team === "MIN"));
+});
+
+test("trimmed standings keep only what the reader reads, and read the same", () => {
+  for (const answer of [SEASON.standings.league, SEASON.standings.conferences]) {
+    const padded = structuredClone(answer);
+    const [entry] = padded.standings?.entries ?? padded.children[0].standings.entries;
+    entry.team.logo = "private-payload";
+    entry.stats.push({ name: "divisionWinPercent", displayValue: "private-payload" });
+    const trimmed = trimEspnStandings(padded);
+    assert.deepEqual(trimmed, answer);
+    assert.deepEqual(trimEspnStandings(trimmed), trimmed);
+    assert.deepEqual(
+      readEspnStandings(trimmed, findTeamCodeByEspnId),
+      readEspnStandings(padded, findTeamCodeByEspnId),
+    );
+  }
+});
+
+test("each league's standings have their own address, league-wide or by conference", () => {
+  const site = "https://site.api.espn.com/apis/v2/sports/basketball/wnba/standings?season=2026";
+  assert.equal(nameEspnStandingsRequest("basketball/wnba", 2026), site);
+  assert.equal(
+    nameEspnStandingsRequest("basketball/wnba", 2026, { isLeagueWide: true }),
+    `${site}&level=1`,
   );
 });

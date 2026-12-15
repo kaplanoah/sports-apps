@@ -14,7 +14,13 @@ import {
   readNetworkGames,
 } from "../../../../../shared/worker/espn-adapter.js";
 import { findTeamCodeByEspnId } from "../../../page/js/teams.js";
-import { addEspnListings, describeSeasonParts, findSameDayEspnGame, hasBothTeams } from "./wnba.js";
+import {
+  addEspnListings,
+  applyEspnGame,
+  describeSeasonParts,
+  findSameDayEspnGame,
+  hasBothTeams,
+} from "./wnba.js";
 
 /** @typedef {import("../../../../../shared/worker/identity.js").IdentityGuard} IdentityGuard */
 
@@ -71,7 +77,13 @@ function listSavedGames(record, schedule) {
 /** @param {any} side */
 const isScored = (side) => typeof side.score === "number";
 
+/** @param {any} side @param {any} espnSide */
+const isSideChanged = (side, espnSide) =>
+  espnSide.score !== side.score ||
+  (espnSide.seriesWins !== null && espnSide.seriesWins !== side.seriesWins);
+
 // ESPN tells a game's progress once it starts; before then the league's schedule says the rest.
+// The schedule leaves out a final's period, so only what a fan reads of a game tells it changed.
 /** @param {any} game @param {any} espnGame */
 const isFurtherOrNewer = (game, espnGame) =>
   espnGame.state !== "pre" &&
@@ -80,37 +92,9 @@ const isFurtherOrNewer = (game, espnGame) =>
   STATE_ORDER[espnGame.state] >= STATE_ORDER[game.state] &&
   (espnGame.state !== game.state ||
     espnGame.status !== game.status ||
-    espnGame.period !== game.period ||
     espnGame.clock !== game.clock ||
-    espnGame.home.score !== game.home.score ||
-    espnGame.away.score !== game.away.score);
-
-/**
- * @param {any} side
- * @param {any} espnSide
- * @param {boolean} isPlayoff
- */
-const readEspnSide = (side, espnSide, isPlayoff) => ({
-  ...side,
-  score: espnSide.score,
-  seriesWins: isPlayoff ? espnSide.seriesWins : (side.seriesWins ?? null),
-  isInBonus: false,
-  timeouts: null,
-});
-
-/** @param {any} game @param {any} espnGame */
-function applyEspnGame(game, espnGame) {
-  const isPlayoff = game.round !== null;
-  return {
-    ...game,
-    state: espnGame.state,
-    status: espnGame.status,
-    period: espnGame.period,
-    clock: espnGame.state === "live" ? espnGame.clock : null,
-    away: readEspnSide(game.away, espnGame.away, isPlayoff),
-    home: readEspnSide(game.home, espnGame.home, isPlayoff),
-  };
-}
+    isSideChanged(game.home, espnGame.home) ||
+    isSideChanged(game.away, espnGame.away));
 
 /**
  * Each game ESPN moves further along than saved, with the guard of ESPN's association with it,
@@ -139,6 +123,16 @@ const CONFERENCES = { "Eastern Conference": "East", "Western Conference": "West"
 /** @param {string | null} clincher */
 const readClinch = (clincher) => (!clincher ? null : clincher === "e" ? "o" : "x");
 
+// The league's margin is a team's points over its opponents' across its games, a game at a time,
+// to a tenth, half away from zero; ESPN's rounded averages can miss it by a tenth.
+/** @param {any} row */
+function readMargin(row) {
+  const games = row.wins + row.losses;
+  if (row.pointDifferential === null || games === 0) return null;
+  const tenths = Math.round(Math.abs(row.pointDifferential / games) * 10);
+  return (Math.sign(row.pointDifferential) * tenths) / 10;
+}
+
 /**
  * @param {any} row the league-wide row
  * @param {any} conferenceRow
@@ -157,10 +151,7 @@ const readStandingsRow = (row, conferenceRow) => ({
   lastTen: row.lastTen,
   pointsFor: row.pointsFor,
   pointsAgainst: row.pointsAgainst,
-  margin:
-    row.pointsFor === null || row.pointsAgainst === null
-      ? null
-      : Math.round((row.pointsFor - row.pointsAgainst) * 10) / 10,
+  margin: readMargin(row),
   home: row.home,
   road: row.road,
 });
@@ -181,12 +172,11 @@ function readStandings(answers, savedStandings) {
   const conferences = readEspnStandings(answers.conferences, findTeamCodeByEspnId);
   const rejected = league.rejected + conferences.rejected;
   const byTeam = new Map(conferences.rows.map((row) => [row.team, row]));
-  const rows = league.rows.filter((row) => row.team);
   const isWhole =
-    rows.length > 0 &&
-    rows.every((row) => CONFERENCES[byTeam.get(row.team)?.group] && row.seed !== null);
+    league.rows.length > 0 &&
+    league.rows.every((row) => CONFERENCES[byTeam.get(row.team)?.group] && row.seed !== null);
   if (!isWhole) return { standings: null, rejected };
-  const standings = rows
+  const standings = league.rows
     .map((row) => readStandingsRow(row, byTeam.get(row.team)))
     .sort((first, second) => first.place - second.place);
   const isNewer = countGamesPlayed(standings) > countGamesPlayed(savedStandings);

@@ -530,16 +530,31 @@ function matchBackupGames(games, backupGames) {
 const isEspnCovering = (games, responses, backupGames) =>
   !responses.scoreboard && games.some((game) => !!findAnsweringGame(game, backupGames));
 
-function applyBackupGame(game, backup) {
-  const { state, status, period, clock } = backup;
+// ESPN keeps no bonus or timeouts, so a side it scores shows neither.
+/** @param {any} side @param {any} espnSide */
+const readEspnSide = (side, espnSide) => ({
+  ...side,
+  score: espnSide.score,
+  seriesWins: espnSide.seriesWins ?? side.seriesWins ?? null,
+  isInBonus: false,
+  timeouts: null,
+});
+
+/**
+ * A game as ESPN's copy of it stands.
+ * @param {any} game
+ * @param {any} espnGame
+ */
+export function applyEspnGame(game, espnGame) {
+  const { state, status, period, clock } = espnGame;
   return {
     ...game,
     state,
     status,
     period,
     clock,
-    away: { ...game.away, score: backup.away.score },
-    home: { ...game.home, score: backup.home.score },
+    away: readEspnSide(game.away, espnGame.away),
+    home: readEspnSide(game.home, espnGame.home),
   };
 }
 
@@ -659,7 +674,7 @@ export const listScheduledStarts = (schedule, season) =>
  * @param {any[]} games
  * @returns {string[]}
  */
-export function listGameStarts(games) {
+function listGameStarts(games) {
   const playoffs = games.filter(isPlayoffGame);
   const nearest = listNearestGames(games, countSeriesFromGames(playoffs));
   return [...new Set([...playoffs, ...nearest])].map((game) => game.start).filter(Boolean);
@@ -723,7 +738,7 @@ export function buildSnapshot(responses, { season, now = Date.now() }) {
   );
   const listedGames = addEspnListings(
     leagueGames.map((game) =>
-      standIns.has(game.id) ? applyBackupGame(game, standIns.get(game.id)) : game,
+      standIns.has(game.id) ? applyEspnGame(game, standIns.get(game.id)) : game,
     ),
     readNetworkGames(responses.networks ?? [], findTeamCodeByEspnId),
   );

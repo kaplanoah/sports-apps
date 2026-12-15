@@ -10,7 +10,10 @@ paths:
   - The Worker reads:
     - the league's own feeds (`worker/src/adapters/wnba.js` says which), with the browser headers they require (`worker/src/wnba.js`)
     - ESPN's scoreboard, for where each game is on
-    - ESPN's scores and clocks while the league's scoreboard isn't answering, or for a game the league's schedule still holds as under way once its scoreboard no longer lists it, reading the schedule again every five minutes until it catches up
+    - ESPN's scores, clocks, and series wins while the league's scoreboard isn't answering, or for a game the league's schedule still holds as under way once its scoreboard no longer lists it, reading the schedule again every five minutes until it catches up
+    - while any of the league's feeds fails, ESPN's scoreboards for each month of the saved season's games, and ESPN's standings while the league's fail, which the season's merge takes as ESPN's answer (`worker/src/adapters/espn-season.js`):
+      - a game, only where its ESPN association guards it and ESPN has it further along or scored differently
+      - the standings, as the league writes them, only once ESPN counts more games played than the saved ones
     - ESPN's scores and clocks once an hour even while the league's scoreboard answers, so a backup that stopped answering shows in the health's `feeds` before it's needed, and again five minutes after a read of them fails until one answers (`worker/src/backup-probe.js`)
   - The health's `feeds` counts the league's scoreboard as failing only while a score is due, so an idle scoreboard never reads as one. Once the schedule lists a season none of whose games has started, it doesn't count the bracket and standings as failing either, since the stats site has nothing for them yet.
   - Detail routes forward to the store; its services fetch through adapters. ESPN game matches come from the identity ledger, persist in `espnMatches/<game-id>`, and survive restarts. New links wait while the ledger fails; existing links remain usable.

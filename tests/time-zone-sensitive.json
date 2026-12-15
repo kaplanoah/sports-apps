@@ -49,6 +49,7 @@
     "apps/mlb/tests/worker.test.js",
     "apps/wnba/tests/detail-validation.test.js",
     "apps/wnba/tests/espn-box-score.test.js",
+    "apps/wnba/tests/espn-season.test.js",
     "apps/wnba/tests/game-details-updater.test.js",
     "apps/wnba/tests/game-details.test.js",
     "apps/wnba/tests/game-ends.test.js",

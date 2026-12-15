@@ -15,8 +15,8 @@ const SCHEDULED = {
   type: { name: "STATUS_SCHEDULED", state: "pre", completed: false, shortDetail: "Scheduled" },
 };
 
-/** @param {any} event */
-function unplayEvent(event) {
+/** @param {any} event ESPN's game, set back to before it tipped off */
+export function unplayEspnEvent(event) {
   const [competition] = event.competitions;
   for (const competitor of competition.competitors) competitor.score = "0";
   competition.status = SCHEDULED;
@@ -30,7 +30,7 @@ function unplayEvent(event) {
  */
 export function readAfternoonEspn(changeEvents = (events) => events) {
   const answer = structuredClone(ESPN.answers[SEP_30]);
-  answer.events.forEach(unplayEvent);
+  answer.events.forEach(unplayEspnEvent);
   answer.events = changeEvents(answer.events);
   return { [SEP_30]: answer };
 }

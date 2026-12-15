@@ -135,7 +135,7 @@ export function createSnapshotLoader({
   };
 
   /**
-   * @param {keyof typeof SLOW_FEEDS} name
+   * @param {keyof typeof FEED_DATA & keyof typeof SLOW_FEEDS} name
    * @param {string} url
    * @param {number} season
    * @param {{ isBehind?: (answer: any) => boolean, readAgain?: boolean, onFailure: (reason: string) => void, onNextRead: (at: number) => void }} options
