@@ -1220,7 +1220,8 @@ body.kbd .notify-help:focus {
   .welcome-close {
     margin-left: calc(var(--sheet-side) - var(--caret-reach) - var(--welcome-start));
   }
-  /* A sheet's top clears the status bar, where an app added while the page drew under it does. */
+  /* A sheet's top clears the status bar in an app added while the page drew under it, the only
+     place the top inset is above 0. */
   .sheet-top {
     --top-inset: env(safe-area-inset-top);
     margin-inline: calc(-1 * var(--sheet-side));
