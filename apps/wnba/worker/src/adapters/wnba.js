@@ -717,6 +717,28 @@ function listBehindGames(games, seriesById, responses, season, now) {
   return games.filter((game) => isScoreDue(game, seriesById, now)).map((game) => game.id);
 }
 
+// While the scoreboard answers, a game it no longer lists is over, and the feed keeper reads the
+// schedule again until the schedule catches up. While it doesn't, a game past its start that ESPN
+// hasn't started, or doesn't answer for, is followed as about to tip off.
+/**
+ * Each game the league's feeds may be behind on as the next update follows it: as ESPN's day
+ * scoreboards just read have it, and otherwise, without the scoreboard, as the schedule has it.
+ * @param {any[]} games
+ * @param {string[]} behindIds
+ * @param {{ scoreboard?: any }} responses
+ * @param {any[]} backupGames
+ */
+function listFollowedBehindGames(games, behindIds, responses, backupGames) {
+  const behind = new Set(behindIds);
+  return games
+    .filter((game) => behind.has(game.id))
+    .flatMap((game) => {
+      const espnGame = findAnsweringGame(game, backupGames);
+      if (espnGame) return [applyEspnGame(game, espnGame)];
+      return responses.scoreboard ? [] : [game];
+    });
+}
+
 /**
  * @param {{ scoreboard?: any, schedule?: any, bracket?: any, standings?: any, backup?: { answers: any[] } | null, networks?: any[] | null }} responses
  * @param {{ season: number, now?: number }} options
@@ -734,6 +756,7 @@ export function buildSnapshot(responses, { season, now = Date.now() }) {
     bracket?.map(readBracketSeries) ?? null,
   );
   const listsSeason = listsSeasonGames(responses.schedule, season);
+  const behindGames = listBehindGames(seasonGames, seriesById, responses, season, now);
   return validateSportsData(BasketballSnapshot, {
     version: SNAPSHOT_VERSION,
     season,
@@ -743,7 +766,8 @@ export function buildSnapshot(responses, { season, now = Date.now() }) {
     missing: LEAGUE_FEEDS.filter((name) => !responses[name]),
     scoreboardCover: isEspnCovering(leagueGames, responses, backupGames) ? "espn" : null,
     isTodayOnBackup: isTodayOnBackup(responses.schedule, responses.backup, season, now),
-    behindGames: listBehindGames(seasonGames, seriesById, responses, season, now),
+    behindGames,
+    followedBehindGames: listFollowedBehindGames(seasonGames, behindGames, responses, backupGames),
     // Without the schedule, which says when each game starts, a score may be due.
     hasScoreDue:
       !responses.schedule || seasonGames.some((game) => isScoreDue(game, seriesById, now)),
@@ -776,16 +800,16 @@ function isClosingStretch(game) {
   );
 }
 
-// A live game on a team's sheet is followed as closely as a playoff game. A game the league's
-// feeds may be behind on is followed by ESPN's word on it alone, since the league's copy can hold
-// it under way long after it ended, and the feed keeper reads the league's again on its own
-// schedule.
+// A live game on a team's sheet is followed as closely as a playoff game. The league's copy of a
+// game its feeds may be behind on can hold it under way long after it ended, so that game is
+// followed as `followedBehindGames` has it instead.
 export function choosePollDelay(snapshot, now = Date.now()) {
   const behind = new Set(snapshot?.behindGames ?? []);
   const isLeagueCurrent = (game) => !behind.has(game.id);
   const games = [
     ...(snapshot?.games ?? []).filter(isLeagueCurrent),
     ...(snapshot?.nearestGames ?? []).filter(isLeagueCurrent),
+    ...(snapshot?.followedBehindGames ?? []),
     ...(snapshot?.espn?.games ?? []),
   ];
   const seriesById = mapSeriesById(snapshot?.series);
