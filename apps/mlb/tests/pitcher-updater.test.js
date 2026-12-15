@@ -307,6 +307,28 @@ test("a kept schedule that doesn't say the day it reaches is read again", async 
   assert.equal(docs.stored.get(nameRotationKey(2026, "CLE")).through, TODAY);
 });
 
+for (const feed of ["qualified", "schedule"])
+  test(`a kept ${feed} answer MLB's check turns away is read again at once`, async () => {
+    const earlier = createRun();
+    await earlier.runJob();
+    const { docs, storage, mlb, runJob, wait } = createRun();
+    for (const [key, value] of earlier.storage.stored)
+      storage.stored.set(key, structuredClone(value));
+    for (const [key, value] of earlier.docs.stored) docs.stored.set(key, structuredClone(value));
+    const request = feed === "qualified" ? listQualifiedRequest(2026) : "/api/v1/schedule?";
+    const kept = storage.stored.get(
+      await nameFeedKey(feed, feed === "qualified" ? request : "2026"),
+    ).answer.data;
+    if (feed === "qualified") kept.stats[0].splits[0].player.id = "unreadable";
+    else kept.from = 42;
+
+    wait(10);
+    await runJob();
+
+    assert.equal(mlb.requests.filter((path) => path.startsWith(request)).length, 1);
+    assert.equal(docs.stored.get(STATUS_KEY).lastFailure, null);
+  });
+
 test("a club whose starters the store doesn't keep, or a day its starts don't reach back to, has the sheet read MLB, counted", async () => {
   const { docs, runJob } = createRun();
   await runJob();

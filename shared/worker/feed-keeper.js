@@ -215,20 +215,23 @@ export function createFeedKeeper({ feeds, now, storage = createMemoryStorage() }
       let record = await readRecord(storageKey);
       let answer = record?.answer;
       let hasCheckedAnswer = false;
-      async function validateKeptAnswer() {
-        if (hasCheckedAnswer || !answer) return;
+      /** Checks the kept answer once, and says whether the check turned it away. */
+      async function rejectInvalidKeptAnswer() {
+        if (hasCheckedAnswer || !answer) return false;
         hasCheckedAnswer = true;
         try {
           await validate(answer.data);
+          return false;
         } catch (error) {
           answer = undefined;
           await rejectFeed(name, key, error);
+          return true;
         }
       }
       // A due refresh starts before waiting for context needed only by a cached stand-in.
       const scheduledTimes = await findReadTimes(name, record, () => false);
-      if (!readAgain && now() < scheduledTimes.dueAt) {
-        await validateKeptAnswer();
+      // A kept answer its check turns away is read again at once, since no read has failed.
+      if (!readAgain && now() < scheduledTimes.dueAt && !(await rejectInvalidKeptAnswer())) {
         record = await readRecord(storageKey);
         const times = await findReadTimes(name, record, isBehind);
         if (now() < times.dueAt) {
@@ -246,7 +249,7 @@ export function createFeedKeeper({ feeds, now, storage = createMemoryStorage() }
         onNextRead((await findReadTimes(name, updated, isBehind)).nextReadAt);
         return data;
       } catch (error) {
-        await validateKeptAnswer();
+        await rejectInvalidKeptAnswer();
         if (error instanceof RequestBudgetExhausted) {
           if (answer) return answer.data;
           throw error;

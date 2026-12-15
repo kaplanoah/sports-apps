@@ -37,10 +37,15 @@ export function createSnapshotLoader({
 } = {}) {
   const slowFeeds = createFeedKeeper({ feeds: SLOW_FEEDS, now, storage });
 
-  const fetchFeed = async (path, name) => {
-    const answer = await fetchMlbJson(fetchImpl, path, EDGE_CACHE_SECONDS);
-    return MLBSnapshot.validateFeedResponse(name, answer);
-  };
+  /** @param {string} path */
+  const loadFeed = (path) => fetchMlbJson(fetchImpl, path, EDGE_CACHE_SECONDS);
+
+  /** @param {string} name */
+  const validateFeed = (name) => (/** @type {any} */ answer) =>
+    MLBSnapshot.validateFeedResponse(name, answer);
+
+  /** @param {string} path @param {string} name */
+  const fetchFeed = (path, name) => loadFeed(path).then(validateFeed(name));
 
   async function fetchSchedule(path) {
     const schedule = await fetchFeed(path, "schedule");
@@ -56,11 +61,12 @@ export function createSnapshotLoader({
   function fetchSnapshotJson(path, name, options) {
     if (name === "schedule") return fetchSchedule(path);
     if (name === "liveGame")
-      return fetchMlbJson(fetchImpl, path, LIVE_FEED_CACHE_SECONDS).then((answer) =>
-        MLBSnapshot.validateFeedResponse(name, answer),
-      );
+      return fetchMlbJson(fetchImpl, path, LIVE_FEED_CACHE_SECONDS).then(validateFeed(name));
     if (Object.hasOwn(SLOW_FEEDS, name))
-      return slowFeeds.readFeed(name, path, () => fetchFeed(path, name), options);
+      return slowFeeds.readFeed(name, path, () => loadFeed(path), {
+        ...options,
+        validate: validateFeed(name),
+      });
     return fetchFeed(path, name);
   }
 

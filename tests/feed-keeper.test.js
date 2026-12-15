@@ -460,6 +460,36 @@ test("feed validation rejects newly used cached rows and malformed refreshes pre
   assert.equal(await read(), 3);
 });
 
+test("a young kept answer its check turns away is read again at once, and waits once that read fails", async () => {
+  let reads = 0;
+  let needsPositive = false;
+  const keeper = createFeedKeeper({
+    feeds: { people: { maxAgeMs: Infinity, changesWithGames: false } },
+    now: () => 0,
+  });
+  const read = () =>
+    keeper.readFeed(
+      "people",
+      "/people",
+      async () => {
+        reads += 1;
+        return -1;
+      },
+      {
+        validate: (answer) => {
+          if (needsPositive && answer < 0) throw new Error("Invalid sports data");
+        },
+      },
+    );
+  assert.equal(await read(), -1);
+  needsPositive = true;
+
+  await assert.rejects(read(), /Invalid sports data/);
+  assert.equal(reads, 2);
+  await assert.rejects(read(), /Invalid sports data/);
+  assert.equal(reads, 2);
+});
+
 test("feed answers wait for asynchronous consumer validation before cache retention", async () => {
   for (const cached of [false, true]) {
     const gate = createDeferred();
