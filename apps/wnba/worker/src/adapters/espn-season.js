@@ -13,6 +13,7 @@ import {
   readEspnStandings,
   readNetworkGames,
 } from "../../../../../shared/worker/espn-adapter.js";
+import { listSeasonGames } from "../../../page/js/snapshot.js";
 import { findTeamCodeByEspnId } from "../../../page/js/teams.js";
 import {
   addEspnListings,
@@ -21,7 +22,6 @@ import {
   findSameDayEspnGame,
   hasBothTeams,
 } from "./wnba.js";
-import { joinSeasonGames } from "../store-docs.js";
 
 /** @typedef {import("../../../../../shared/worker/identity.js").IdentityGuard} IdentityGuard */
 
@@ -74,7 +74,7 @@ function listEspnGames(months, days) {
 }
 
 /** @param {any} record @param {any} schedule */
-const listSavedGames = (record, schedule) => joinSeasonGames(schedule, record).map(readGamePart);
+const listSavedGames = (record, schedule) => listSeasonGames(record, schedule).map(readGamePart);
 
 /** @param {any} side */
 const isScored = (side) => typeof side.score === "number";

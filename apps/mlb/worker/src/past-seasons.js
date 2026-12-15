@@ -1,5 +1,6 @@
 import { hasCurrentSchedule, savePastSeason } from "./season-updater.js";
 import { noteFailure, runWithStatus } from "../../../../shared/worker/job-status.js";
+import { readCurrentSeason } from "../../../../shared/worker/store-reads.js";
 
 // Fills in each season before the current one that the store keeps without its standings, as one
 // followed only until it ended was, or without its games as the page reads them now, as one saved
@@ -18,10 +19,10 @@ const isWholeSnapshot = (snapshot) => !snapshot.missing.length && !!snapshot.sch
 
 /** @param {import("../../../../shared/worker/job-status.js").RunContext} context */
 async function fillPastSeason({ docs, loadSnapshot, failures }) {
-  const current = await docs.read("live/current");
+  const current = await readCurrentSeason(docs.read);
   if (!current) return;
   const past = (await docs.list("seasons"))
-    .filter((season) => season.year < current.season)
+    .filter((season) => season.year < current)
     .sort((first, second) => second.year - first.year);
   for (const season of past) {
     if (hasStandings(season) && (await hasCurrentSchedule(docs, season.year))) continue;

@@ -1,3 +1,4 @@
+import { CURRENT_SEASON_PATH } from "../page/store-path.js";
 import { NOT_AVAILABLE_YET, NOT_AVAILABLE_TITLE } from "../page/worker-error.js";
 import { describeError, respondError } from "./responses.js";
 
@@ -15,15 +16,13 @@ import { describeError, respondError } from "./responses.js";
  */
 export const readKeptDoc = async (readDoc, key) => (await readDoc(key)) ?? null;
 
-const CURRENT_SEASON_KEY = "live/current";
-
 /**
  * The season the store keeps as current, or null before it keeps one.
  * @param {ReadDoc} readDoc
  * @returns {Promise<number | null>}
  */
 export const readCurrentSeason = async (readDoc) =>
-  (await readKeptDoc(readDoc, CURRENT_SEASON_KEY))?.season ?? null;
+  (await readKeptDoc(readDoc, CURRENT_SEASON_PATH))?.season ?? null;
 
 /**
  * Reads the season's documents and availability from one current-season read. The first document
@@ -33,7 +32,7 @@ export const readCurrentSeason = async (readDoc) =>
  * @param {string[]} keys
  */
 export async function readSeasonDocs(readDoc, season, keys) {
-  const kept = await Promise.all([...keys, CURRENT_SEASON_KEY].map((key) => readDoc(key)));
+  const kept = await Promise.all([...keys, CURRENT_SEASON_PATH].map((key) => readDoc(key)));
   const current = kept.at(-1)?.season;
   const requested = season ?? current;
   return {

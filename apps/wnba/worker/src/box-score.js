@@ -22,7 +22,6 @@ async function findStoredGame(readDoc, named, id) {
 
 export function createBoxScoreServer({
   fetchImpl = (input, init) => fetch(input, init),
-  now = () => Date.now(),
   espnGames = createEspnGameReader({ fetchImpl }),
 } = {}) {
   const readBoxScore = createBoxScoreReader({ fetchImpl, espnGames });
@@ -49,9 +48,7 @@ export function createBoxScoreServer({
         "invalid_argument",
         "id, away, home, and start must name a WNBA game",
       );
-    const season = url.searchParams.has("season")
-      ? SEASON_PARAM.readSeason(url.searchParams, now())
-      : undefined;
+    const season = SEASON_PARAM.readNamedSeason(url.searchParams);
     if (season === null) return respondError(400, "invalid_argument", SEASON_PARAM.rule);
     try {
       const stored = await findStoredGame(readDoc, season, named.id);

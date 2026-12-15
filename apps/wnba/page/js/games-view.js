@@ -10,7 +10,7 @@ import { describeSeriesAfterWin } from "#shared/series-text.js";
 import { nameTeam } from "./series.js";
 import { LEAGUE_WORDS } from "./league-words.js";
 import { isCalledOff, mapSeriesById } from "./nearest-games.js";
-import { countWinsNeeded, ROUNDS } from "./snapshot.js";
+import { countWinsNeeded, listSeasonGames, ROUNDS } from "./snapshot.js";
 
 /** @typedef {import("./series.js").Series} Series */
 /** @typedef {{ team: string | null, seed: number | null, score: number | null, isInBonus: boolean }} GameSide */
@@ -240,22 +240,6 @@ function groupByDay(games) {
     days.get(key).games.push(game);
   }
   return [...days.values()];
-}
-
-/** @param {Game} game */
-const readStart = (game) => Date.parse(game.start ?? "");
-
-/**
- * Every game of the season, from the store's list of them, with the season's own copies, which
- * carry a game while it's played, over it. A season the store has no list for has its own games.
- * @param {{ games?: Game[], nearestGames?: Game[] } | null} season
- * @param {{ games?: Game[] } | null} schedule
- */
-export function listSeasonGames(season, schedule) {
-  const byId = new Map((schedule?.games ?? []).map((game) => [game.id, game]));
-  for (const game of [...(season?.nearestGames ?? []), ...(season?.games ?? [])])
-    byId.set(game.id, { ...byId.get(game.id), ...game });
-  return [...byId.values()].sort((first, second) => readStart(first) - readStart(second));
 }
 
 /**

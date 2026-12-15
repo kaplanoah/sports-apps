@@ -264,7 +264,7 @@ async function listStandInIds(kept, named) {
     refuse: { [nameBoxScoreRequest(VALKYRIES_AT_WINGS)]: 403 },
     espn: listEspnAnswers(),
   });
-  const server = createBoxScoreServer({ fetchImpl: league.fetchImpl, now: () => NOW });
+  const server = createBoxScoreServer({ fetchImpl: league.fetchImpl });
   const response = await server.serveBoxScore(
     new URL(`https://app.example/k3y/box-score?${nameStandInQuery(named)}`),
     keepPlayerIndexOf(kept, named),
@@ -350,10 +350,7 @@ test("a box score read that names no season finds the game in the store's curren
     refuse: { [nameBoxScoreRequest(VALKYRIES_AT_WINGS)]: 403 },
     espn: listEspnAnswers(),
   });
-  const server = createBoxScoreServer({
-    fetchImpl: league.fetchImpl,
-    now: () => Date.parse("2027-02-01T12:00:00Z"),
-  });
+  const server = createBoxScoreServer({ fetchImpl: league.fetchImpl });
   const readKept = keepPlayerIndexOf(2025, 2025);
   /** @param {number | null} current */
   const keepCurrent = (current) => async (/** @type {string} */ key) =>

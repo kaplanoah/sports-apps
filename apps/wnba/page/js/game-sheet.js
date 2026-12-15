@@ -22,12 +22,12 @@ import { fetchBoxScore, fetchHighlights, fetchLead, fetchPreview } from "./game-
 import {
   describeFinalInSeries,
   findLoser,
-  listSeasonGames,
   nameGame,
   renderHeadline,
   renderStatus,
 } from "./games-view.js";
 import { isPutOff } from "./nearest-games.js";
+import { listSeasonGames } from "./snapshot.js";
 import { renderPreview } from "./preview-view.js";
 import { describeSeriesStanding } from "./series.js";
 import { session } from "./session.js";
@@ -212,9 +212,6 @@ const loadDetails = (game) =>
 /** @param {ShownGame} opened */
 const isLiveBoxScore = (opened) => opened.kind === "box" && findGame(opened.id)?.state === "live";
 
-/** @param {Game} game */
-const loadLead = (game) => fetchLead(game);
-
 /**
  * @param {Game} game
  * @param {"box" | "preview"} kind
@@ -230,7 +227,7 @@ const hasLead = (game, kind) => kind === "box" && Boolean(game.start);
 async function refreshLead(opened, game) {
   if (!hasLead(game, opened.kind)) return;
   try {
-    const lead = await loadLead(game);
+    const lead = await fetchLead(game);
     if (shown !== opened) return;
     opened.lead = lead;
   } catch {

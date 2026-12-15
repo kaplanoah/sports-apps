@@ -39,6 +39,7 @@ import { describeOvertimes } from "./overtimes.js";
 import { describeAveragesDoc, listLeaders, nameAveragesKey } from "./season-averages.js";
 import { indexRosters } from "./player-index.js";
 import { nameSeasonKey } from "./store-docs.js";
+import { readCurrentSeason } from "../../../../shared/worker/store-reads.js";
 import {
   describeRoster,
   validateRosterFeed,
@@ -514,7 +515,7 @@ function createStoreUpdate(historyOnly = false) {
       now: context.now,
       storage: context.storage,
     });
-    const current = (await context.docs.read("live/current"))?.season;
+    const current = await readCurrentSeason(context.docs.read);
     if (!Number.isInteger(current)) return;
     if (historyOnly) {
       await fillPastSeason(context, current);

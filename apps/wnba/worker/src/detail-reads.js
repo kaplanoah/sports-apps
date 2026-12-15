@@ -50,7 +50,7 @@ export function createReadDetail({ docs, fetchImpl, now, storage, countLeagueRea
   const services = {
     docs,
     rosters,
-    boxScore: createBoxScoreServer({ fetchImpl, now, espnGames }),
+    boxScore: createBoxScoreServer({ fetchImpl, espnGames }),
     highlights: createHighlightsServer({ fetchImpl, espnGames }),
     lead: createLeadServer({ fetchImpl, espnGames }),
     player: createPlayerServer({ fetchImpl, now, loadRoster: rosters.loadRoster }),

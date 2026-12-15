@@ -2,6 +2,7 @@ import { nameScheduleCollection } from "../../page/js/snapshot.js";
 import { listSlateGames } from "../../page/js/slate.js";
 import { fetchBoxScore, nameGameDetailsKey } from "./adapters/box-score.js";
 import { createGameDetailsJob } from "../../../../shared/worker/game-details-job.js";
+import { readCurrentSeason } from "../../../../shared/worker/store-reads.js";
 
 // Keeps each finished game's box score, as the shared job reads each final (game-details-job.js):
 // a season's slate first, the latest to end first, then the rest of its games, newest first.
@@ -59,7 +60,7 @@ export async function listFinals(context, season) {
  * @param {JobContext} context
  */
 export async function listCurrentFinals(context) {
-  const season = (await context.docs.read("live/current"))?.season;
+  const season = await readCurrentSeason(context.docs.read);
   if (!season) return null;
   return { season, games: await listFinals(context, season) };
 }

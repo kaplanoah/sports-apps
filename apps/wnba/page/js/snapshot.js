@@ -8,6 +8,26 @@ export const SNAPSHOT_VERSION = 1;
 /** @param {number} year */
 export const nameScheduleKey = (year) => `schedules/${year}`;
 
+/** @typedef {import("./games-view.js").Game} Game */
+
+/** @param {Game} game */
+const readStart = (game) => Date.parse(game.start ?? "");
+
+/**
+ * Every game of the season, each once and in order of its start, from the store's list of them,
+ * with its teams' nearest games' copies and then the season's own, which carry a game while it's
+ * played, over it. The page and the Worker both find a game here, so a sheet and its reads agree.
+ * @param {{ games?: Game[], nearestGames?: Game[] } | null} season
+ * @param {{ games?: Game[] } | null} schedule
+ * @returns {Game[]}
+ */
+export function listSeasonGames(season, schedule) {
+  const byId = new Map((schedule?.games ?? []).map((game) => [game.id, game]));
+  for (const game of [...(season?.nearestGames ?? []), ...(season?.games ?? [])])
+    byId.set(game.id, { ...byId.get(game.id), ...game });
+  return [...byId.values()].sort((first, second) => readStart(first) - readStart(second));
+}
+
 export const ROUNDS = {
   1: { name: "First Round", shortName: "1st Rd", bestOf: 3 },
   2: { name: "Semifinals", shortName: "Semis", bestOf: 5 },

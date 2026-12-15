@@ -15,7 +15,7 @@ import {
   sweepPlayerNames,
   sweepPlayerNumbers,
 } from "../../../tests/search-sweep.js";
-import { listSeasonGames } from "../page/js/games-view.js";
+import { listSeasonGames } from "../page/js/snapshot.js";
 import { listSearchPages } from "../page/js/search-pages.js";
 import { createSearchTerms, readSearchGame } from "../page/js/search-terms.js";
 import { buildSnapshot } from "../worker/src/adapters/wnba.js";

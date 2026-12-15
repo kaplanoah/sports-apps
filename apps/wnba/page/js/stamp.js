@@ -11,9 +11,10 @@ import {
   renderStampWhen,
 } from "#shared/stamp.js";
 import { isGameToday, readGameDay } from "./days.js";
-import { describeLiveMoment, listSeasonGames } from "./games-view.js";
+import { describeLiveMoment } from "./games-view.js";
 import { isPlayable, isToBePlayed, mapSeriesById } from "./nearest-games.js";
 import { nameTeam, orderBySeriesWins } from "./series.js";
+import { listSeasonGames } from "./snapshot.js";
 
 // The header's lines on the latest score and the next tip-off, or on why the page isn't current.
 

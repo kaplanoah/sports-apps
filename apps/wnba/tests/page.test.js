@@ -7,11 +7,11 @@ import { readGameDay } from "../page/js/days.js";
 import {
   describeFinalInSeries,
   listSeasonDays,
-  listSeasonGames,
   nameGame,
   renderHeadline,
 } from "../page/js/games-view.js";
 import { renderScoreboard } from "../page/js/scoreboard.js";
+import { listSeasonGames } from "../page/js/snapshot.js";
 import { readSearchGame } from "../page/js/search-terms.js";
 import { describeSeriesStanding, isFieldSet, isPlayoffsOver } from "../page/js/series.js";
 import { buildSnapshot } from "../worker/src/adapters/wnba.js";
