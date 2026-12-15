@@ -8,7 +8,7 @@ import { fetchEspnJson } from "./espn-recording.js";
 // league-wide and conference standings, and each month's scoreboard, trimmed as the store keeps
 // them. Run with NODE_USE_ENV_PROXY=1 behind a proxy.
 
-/** @param {number} season @param {string[]} months */
+/** @param {string} name @param {number} season @param {string[]} months */
 async function recordFixture(name, season, months) {
   const [league, conferences] = await Promise.all(
     [true, false].map(async (isLeagueWide) =>

@@ -88,6 +88,29 @@ test("the season saves its version, games, series, and standings", async () => {
   assert.ok(!("averages" in saved));
 });
 
+test("a season saved before its playoffs lists no playoff games, which the game details job reads its nearest finals beside", async () => {
+  const { scoreboard, backup, bracket, ...withoutScores } = RESPONSES;
+  const { leagueSchedule } = GAMES.preview.schedule;
+  const regularSeason = {
+    leagueSchedule: {
+      ...leagueSchedule,
+      gameDates: leagueSchedule.gameDates.map((day) => ({
+        ...day,
+        games: day.games.filter((game) => !readPlayoffGameId(game.gameId)),
+      })),
+    },
+  };
+  const docs = createDocs();
+  await saveSnapshot(
+    docs,
+    buildSnapshot({ ...withoutScores, schedule: regularSeason }, { season: 2026, now: NOW }),
+  );
+
+  const saved = await readUpdates(docs, 2026);
+  assert.deepEqual(saved.games, []);
+  assert.ok(saved.nearestGames.some((game) => game.state === "final"));
+});
+
 /**
  * @param {any} snapshot
  * @param {string} state
@@ -392,9 +415,13 @@ test("a season keeps its games once the league's schedule lists only the next se
   assert.deepEqual(season.nearestGames, savedSeason.nearestGames);
 });
 
-test("once the schedule lists a season none of whose games has started, its missing bracket and standings are idle, which the stats site doesn't answer for yet", () => {
+test("once the schedule lists a season none of whose games has started, its missing bracket and standings are idle, the league's and ESPN's, which have nothing for it yet", () => {
   const { bracket, standings, ...withoutSeasonFeeds } = RESPONSES;
-  const failures = { bracket: "HTTP 500", standings: "HTTP 500" };
+  const failures = {
+    bracket: "HTTP 500",
+    standings: "HTTP 500",
+    espnStandings: "ESPN's standings listed no team",
+  };
   const readSeason = (schedule, season) => ({
     ...buildSnapshot({ ...withoutSeasonFeeds, schedule }, { season, now: NOW }),
     failures,

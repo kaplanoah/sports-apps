@@ -364,3 +364,48 @@ test("ESPN's standings stand in for the league's only once ESPN counts more game
   assert.deepEqual(standing.recordParts.standings, afternoon.standings);
   assert.deepEqual(standing.guards.standings, []);
 });
+
+test("ESPN changes which games are each team's nearest only among the games the record holds", async () => {
+  const { reads, lookup } = await readMorningSeason();
+  const moved = await readEspnSeason(reads, lookup);
+  assert.ok(moved.recordParts.nearest.includes(TONIGHT_ID));
+
+  /** @param {any[]} games */
+  const omitTonight = (games) => games.filter((game) => game.id !== TONIGHT_ID);
+  const unheld = await readEspnSeason(
+    {
+      ...reads,
+      record: {
+        ...reads.record,
+        games: omitTonight(reads.record.games),
+        nearestGames: omitTonight(reads.record.nearestGames),
+      },
+    },
+    lookup,
+  );
+  assert.ok(unheld.games.some((game) => game.id === TONIGHT_ID));
+  assert.equal(unheld.recordParts.nearest, undefined);
+});
+
+test("ESPN's standings stand in only while its tables list every team once", async () => {
+  const { reads } = await readMorningSeason();
+  const [leader, ...rest] = reads.record.standings;
+  const record = { ...reads.record, standings: [{ ...leader, wins: leader.wins - 1 }, ...rest] };
+  const { entries } = ESPN_SEASON.standings.league.standings;
+  /** @param {any[]} rows */
+  const readWith = async (rows) =>
+    (
+      await readEspnSeason(
+        {
+          ...reads,
+          record,
+          standings: { ...reads.standings, league: { standings: { entries: rows } } },
+        },
+        null,
+      )
+    ).recordParts.standings;
+
+  assert.equal((await readWith(entries)).length, entries.length);
+  assert.equal(await readWith(entries.slice(1)), undefined);
+  assert.equal(await readWith([...entries.slice(1), entries[1]]), undefined);
+});

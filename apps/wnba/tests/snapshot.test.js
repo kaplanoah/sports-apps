@@ -436,6 +436,15 @@ test("polling follows a team's game now as closely as a playoff game", () => {
   assert.equal(WNBASnapshot.choosePollDelay(snapshot, now), 15 * 1000);
 });
 
+test("polling follows a game ESPN has under way as closely as one the league's feeds say is", () => {
+  const now = Date.parse(AFTERNOON.now);
+  const snapshot = buildAfternoon();
+  const lateGame = snapshot.games.find((game) => game.id === "1042600132");
+  assert.ok(snapshot.games.every((game) => game.state !== "live"));
+  const espn = { games: [{ ...lateGame, state: "live" }] };
+  assert.equal(WNBASnapshot.choosePollDelay({ ...snapshot, espn }, now), 15 * 1000);
+});
+
 test("the scheduled starts take in each team's nearest games as well as the playoffs'", () => {
   const starts = WNBASnapshot.listScheduledStarts(GAMES.preview.schedule, 2026);
   const seattle = buildWithWholeSeason().nearestGames.find((game) => game.id === "1022600325");

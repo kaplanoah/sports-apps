@@ -9,7 +9,7 @@ import {
 } from "../../../../shared/worker/notifications.js";
 import { ESPN_VENDOR } from "../../../../shared/worker/espn-adapter.js";
 import { listSourceOrder } from "../../../../shared/worker/source-merge.js";
-import { nameGamePart, STATE_ORDER } from "./adapters/espn-season.js";
+import { countGamesPlayed, nameGamePart, STATE_ORDER } from "./adapters/espn-season.js";
 import { nameMeetingsKey } from "./adapters/preview.js";
 import { describeFailures } from "./snapshot.js";
 import { nameSeasonKey } from "./store-docs.js";
@@ -159,12 +159,12 @@ const writeRecordParts = (season, asOf) => (/** @type {any} */ saved, parts) => 
   const playoffGames = games
     .filter((game) => game.round !== null)
     .map(addFinalTime(mapById(doc.games), asOf));
-  const hasGames = playoffGames.length > 0 || doc.games !== undefined;
+  const holdsGames = games.length > 0 || doc.games !== undefined;
   return writeFields(
     doc,
     {
       ...Object.fromEntries(RECORD_FIELDS.map((field) => [field, parts[field]])),
-      games: hasGames ? playoffGames : undefined,
+      games: holdsGames ? playoffGames : undefined,
       nearestGames: parts.nearest?.map((id) => byId.get(id)).filter(Boolean),
     },
     asOf,
@@ -197,10 +197,6 @@ const countSeriesWins = (series) =>
     (total, record) => total + (record.top?.wins ?? 0) + (record.bottom?.wins ?? 0),
     0,
   );
-
-/** @param {any[] | null | undefined} standings */
-const countGamesPlayed = (standings) =>
-  (standings ?? []).reduce((total, row) => total + row.wins + row.losses, 0);
 
 /**
  * How far along a part is: a game by its state, the series by their wins, and the standings by
@@ -338,11 +334,11 @@ export const readUpdates = (docs, year) => docs.read(nameSeasonKey(year));
 
 export const readSchedule = (docs, year) => docs.read(nameScheduleKey(year));
 
-const SEASON_FEEDS = ["bracket", "standings"];
+const SEASON_FEEDS = ["bracket", "standings", "espnStandings"];
 
 // A feed with nothing to send is idle, which the league may not send at all: the scoreboard before
-// a game is due, and the bracket and standings once the schedule lists a season none of whose
-// games has started.
+// a game is due, and the bracket and standings, the league's and ESPN's, once the schedule lists a
+// season none of whose games has started.
 /**
  * @param {{ hasScoreDue: boolean, isBeforeSeason?: boolean }} snapshot
  * @param {string} feed

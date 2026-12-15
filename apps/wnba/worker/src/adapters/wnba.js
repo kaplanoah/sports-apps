@@ -665,16 +665,8 @@ const listPutOffStarts = (games) =>
  * @param {number} season
  * @returns {string[]}
  */
-export const listScheduledStarts = (schedule, season) =>
-  listGameStarts(mergeGames(schedule, null, season));
-
-/**
- * When each playoff game and each team's nearest games start, of a season's games in order of
- * start.
- * @param {any[]} games
- * @returns {string[]}
- */
-function listGameStarts(games) {
+export function listScheduledStarts(schedule, season) {
+  const games = mergeGames(schedule, null, season);
   const playoffs = games.filter(isPlayoffGame);
   const nearest = listNearestGames(games, countSeriesFromGames(playoffs));
   return [...new Set([...playoffs, ...nearest])].map((game) => game.start).filter(Boolean);

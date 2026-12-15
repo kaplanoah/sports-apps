@@ -156,9 +156,30 @@ const readStandingsRow = (row, conferenceRow) => ({
   road: row.road,
 });
 
-/** @param {any[]} standings */
-const countGamesPlayed = (standings) =>
+/**
+ * How many games the standings' teams have played between them, which only grows through a season.
+ * @param {any[] | null | undefined} standings
+ */
+export const countGamesPlayed = (standings) =>
   (standings ?? []).reduce((total, row) => total + row.wins + row.losses, 0);
+
+// A table missing a team would drop that team's row from the standings the store saves, so ESPN's
+// counts only when its league and conference tables each list every team once, the saved ones too.
+/**
+ * @param {any[]} leagueRows
+ * @param {Map<string, any>} byTeam
+ * @param {any[] | undefined} savedStandings
+ */
+function isWholeTable(leagueRows, byTeam, savedStandings) {
+  const teams = new Set(leagueRows.map((row) => row.team));
+  return (
+    leagueRows.length > 0 &&
+    teams.size === leagueRows.length &&
+    teams.size === byTeam.size &&
+    leagueRows.every((row) => CONFERENCES[byTeam.get(row.team)?.group] && row.seed !== null) &&
+    (savedStandings ?? []).every((row) => teams.has(row.team))
+  );
+}
 
 /**
  * The standings as the league's read them, from ESPN's league-wide and conference tables, when
@@ -172,10 +193,7 @@ function readStandings(answers, savedStandings) {
   const conferences = readEspnStandings(answers.conferences, findTeamCodeByEspnId);
   const rejected = league.rejected + conferences.rejected;
   const byTeam = new Map(conferences.rows.map((row) => [row.team, row]));
-  const isWhole =
-    league.rows.length > 0 &&
-    league.rows.every((row) => CONFERENCES[byTeam.get(row.team)?.group] && row.seed !== null);
-  if (!isWhole) return { standings: null, rejected };
+  if (!isWholeTable(league.rows, byTeam, savedStandings)) return { standings: null, rejected };
   const standings = league.rows
     .map((row) => readStandingsRow(row, byTeam.get(row.team)))
     .sort((first, second) => first.place - second.place);
@@ -232,7 +250,7 @@ export async function readEspnSeason(reads, lookup) {
     for (const [id, { guard }] of guarded) guards[nameGamePart(id)] = [guard];
     guards.series = [];
     const nearest = parts.nearestGames.map((game) => game.id);
-    if (nearest.every((id) => isRecordGame(reads.record, id) || guarded.has(id))) {
+    if (nearest.every((id) => isRecordGame(reads.record, id))) {
       recordParts.nearest = nearest;
       guards.nearest = [];
     }
