@@ -410,6 +410,27 @@ test("ESPN moves along only a game its association with the store's game vouches
   }
 });
 
+/** @param {any} answer an ESPN scoreboard, with each score as it shows before ESPN has one */
+function unscoreEspnAnswer(answer) {
+  const unscored = structuredClone(answer);
+  for (const event of unscored.events ?? [])
+    for (const competition of event.competitions ?? [])
+      for (const competitor of competition.competitors ?? []) competitor.score = "--";
+  return unscored;
+}
+
+test("ESPN moves along no game it gives no score", async () => {
+  const { reads, lookup } = await readMorningSeason();
+  const unscored = {
+    ...reads,
+    months: reads.months.map(unscoreEspnAnswer),
+    days: reads.days.map(unscoreEspnAnswer),
+  };
+  const moved = await readEspnSeason(unscored, lookup);
+  assert.deepEqual(moved.games, []);
+  assert.deepEqual(Object.keys(moved.scheduleParts), []);
+});
+
 /**
  * @param {any} reads
  * @param {any[]} games

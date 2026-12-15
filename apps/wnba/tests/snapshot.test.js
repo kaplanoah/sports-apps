@@ -449,6 +449,32 @@ test("polling follows a game ESPN has under way as closely as one the league's f
   assert.equal(WNBASnapshot.choosePollDelay({ ...snapshot, espn }, now), 15 * 1000);
 });
 
+test("a game the league's feeds may be behind on is followed by ESPN's word on it, and as idle without one", () => {
+  const now = Date.parse(AFTERNOON.now);
+  const snapshot = buildAfternoon();
+  /** @param {string} state */
+  const markLateGame = (state) => (game) =>
+    game.id === "1042600132" ? { ...game, state, period: 5, clock: "1:00" } : game;
+  /** @param {string} state */
+  const markEverywhere = (state) => ({
+    ...snapshot,
+    games: snapshot.games.map(markLateGame(state)),
+    nearestGames: snapshot.nearestGames.map(markLateGame(state)),
+  });
+  const idleDelay = WNBASnapshot.choosePollDelay(markEverywhere("final"), now);
+  assert.ok(idleDelay > 15 * 1000);
+  const leftLive = { ...markEverywhere("live"), behindGames: ["1042600132"] };
+  const espnFinal = snapshot.games
+    .filter((game) => game.id === "1042600132")
+    .map(markLateGame("final"));
+
+  assert.equal(
+    WNBASnapshot.choosePollDelay({ ...leftLive, espn: { games: espnFinal } }, now),
+    idleDelay,
+  );
+  assert.equal(WNBASnapshot.choosePollDelay(leftLive, now), idleDelay);
+});
+
 test("the scheduled starts take in each team's nearest games as well as the playoffs'", () => {
   const starts = WNBASnapshot.listScheduledStarts(GAMES.preview.schedule, 2026);
   const seattle = buildWithWholeSeason().nearestGames.find((game) => game.id === "1022600325");

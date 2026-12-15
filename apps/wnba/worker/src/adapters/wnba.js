@@ -776,12 +776,16 @@ function isClosingStretch(game) {
   );
 }
 
-// A live game on a team's sheet is followed as closely as a playoff game, and so is one ESPN has
-// under way while the league's feeds don't answer.
+// A live game on a team's sheet is followed as closely as a playoff game. A game the league's
+// feeds may be behind on is followed by ESPN's word on it alone, since the league's copy can hold
+// it under way long after it ended, and the feed keeper reads the league's again on its own
+// schedule.
 export function choosePollDelay(snapshot, now = Date.now()) {
+  const behind = new Set(snapshot?.behindGames ?? []);
+  const isLeagueCurrent = (game) => !behind.has(game.id);
   const games = [
-    ...(snapshot?.games ?? []),
-    ...(snapshot?.nearestGames ?? []),
+    ...(snapshot?.games ?? []).filter(isLeagueCurrent),
+    ...(snapshot?.nearestGames ?? []).filter(isLeagueCurrent),
     ...(snapshot?.espn?.games ?? []),
   ];
   const seriesById = mapSeriesById(snapshot?.series);

@@ -21,9 +21,10 @@ import { describeFailures } from "./snapshot.js";
 import { nameSeasonPath } from "../../../../shared/page/store-path.js";
 
 // Keeps the current season's saved data up to date from the league, and from ESPN while the
-// league's feeds don't answer, whether or not a page is open, and says which finished games and
-// series are news. `docs` reads and writes the store's documents: read(key), write(key, doc), and
-// merge(key, merge), which saves each part from the best source that answered for it.
+// league's feeds don't answer or are behind on a game, whether or not a page is open, and says
+// which finished games and series are news. `docs` reads and writes the store's documents:
+// read(key), write(key, doc), and merge(key, merge), which saves each part from the best source
+// that answered for it.
 
 // A game or series found finished long after it ended, as after a gap in updates, isn't news.
 const RECENT_MS = 12 * 60 * 60 * 1000;
@@ -249,7 +250,8 @@ function readGameFeeds(snapshot) {
 
 // Which games are each team's nearest needs every game, and the bracket trails a final by minutes,
 // so a game the feeds may be behind on leaves both to ESPN's answer: the league's series could then
-// hold as many wins as were saved and still miss the one ESPN's final gives.
+// hold as many wins as were saved and still miss the one ESPN's final gives. For the same reason
+// the bracket answers for the series alone only while no score is due.
 /** @param {any} snapshot */
 function describeLeagueRecord(snapshot) {
   const { isFresh, listsGames, isAnswered, isNoneBehind, hasEveryGame, isComplete } =
@@ -258,7 +260,7 @@ function describeLeagueRecord(snapshot) {
   const answered = {
     version: true,
     nearest: hasEveryGame,
-    series: isNoneBehind && (isFresh("bracket") || listsGames),
+    series: isNoneBehind && (listsGames || (isFresh("bracket") && !snapshot.hasScoreDue)),
     standings: isFresh("standings"),
   };
   return {
@@ -287,7 +289,8 @@ function describeLeagueSchedule(snapshot) {
 }
 
 /**
- * ESPN's answer for one of the season's documents, while the league's feeds don't all answer.
+ * ESPN's answer for one of the season's documents, while the league's feeds don't all answer or
+ * are behind on a game.
  * @param {any} snapshot
  * @param {"recordParts" | "scheduleParts"} field
  */

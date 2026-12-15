@@ -9,6 +9,8 @@ import { buildSnapshot, listReminderGames } from "../worker/src/adapters/wnba.js
 import { nameEspnMatchKey } from "../worker/src/adapters/lead.js";
 import { readEspnSeason } from "../worker/src/adapters/espn-season.js";
 import { SeasonStore } from "../worker/src/store.js";
+import { nameScheduleKey } from "../page/js/snapshot.js";
+import { nameSeasonPath } from "../../../shared/page/store-path.js";
 import { findTeamCodeByEspnId } from "../page/js/teams.js";
 import { ESPN } from "./espn-fixtures.js";
 
@@ -16,8 +18,8 @@ const FIXTURE = JSON.parse(
   readFileSync(new URL("./fixtures/2026-09-30-afternoon.json", import.meta.url), "utf8"),
 );
 const GAME_ID = "1042600132";
-const SEASON_KEY = "seasons/2026";
-const SCHEDULE_KEY = "schedules/2026";
+const SEASON_KEY = nameSeasonPath(2026);
+const SCHEDULE_KEY = nameScheduleKey(2026);
 const PUSH_ENDPOINT = "https://web.push.apple.com/wnba-fixture";
 
 async function createWnbaFixtureStore() {
@@ -212,7 +214,7 @@ test("the WNBA writer keeps source guards in reminder facts and out of page docu
   const facts = await ctx.storage.get("push:reminder-games");
   assert.deepEqual(facts.games.find((game) => game.id === GAME_ID).identityGuards, guards);
   assert.ok(Number.isFinite(facts.verifiedAt));
-  for (const key of [SEASON_KEY, "schedules/2026"]) {
+  for (const key of [SEASON_KEY, SCHEDULE_KEY]) {
     const doc = await store.docs.read(key);
     assert.ok(doc, key);
     assert.doesNotMatch(JSON.stringify(doc), /identityGuards|associationToken/);
