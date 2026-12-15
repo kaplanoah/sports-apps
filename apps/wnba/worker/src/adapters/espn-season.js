@@ -15,6 +15,7 @@ import {
 } from "../../../../../shared/worker/espn-adapter.js";
 import { listSeasonGames } from "../../../page/js/snapshot.js";
 import { findTeamCodeByEspnId } from "../../../page/js/teams.js";
+import { mapById } from "../../../page/js/nearest-games.js";
 import {
   addEspnListings,
   applyEspnGame,
@@ -63,9 +64,7 @@ export function readGamePart(game) {
 function listEspnGames(months, days) {
   const monthly = readEspnSeasonGames(months, findTeamCodeByEspnId);
   const daily = readEspnSeasonGames(days, findTeamCodeByEspnId);
-  const byId = new Map(
-    monthly.records.filter((game) => game.state !== "live").map((game) => [game.id, game]),
-  );
+  const byId = mapById(monthly.records.filter((game) => game.state !== "live"));
   for (const game of daily.records) byId.set(game.id, game);
   return {
     games: [...byId.values()].filter(hasBothTeams),

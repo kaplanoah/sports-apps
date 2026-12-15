@@ -1,6 +1,7 @@
 import { nameNetworkMonthKey } from "./network-storage.js";
 import { nameScheduleKey } from "../../page/js/snapshot.js";
 import { findTeamCodeByEspnId } from "../../page/js/teams.js";
+import { mapById } from "../../page/js/nearest-games.js";
 import * as WNBASnapshot from "./adapters/wnba.js";
 import { createFeedKeeper, createMemoryStorage } from "../../../../shared/worker/feed-keeper.js";
 import { createFeedReadStatus } from "../../../../shared/worker/feed-failures.js";
@@ -408,8 +409,8 @@ export function createSnapshotLoader({
    */
   function listWatchedGames(snapshot, reads) {
     const behind = new Set(snapshot.behindGames);
-    const storedById = WNBASnapshot.mapById(reads && listEspnWatchedGames(reads));
-    const listedById = WNBASnapshot.mapById([...snapshot.games, ...snapshot.nearestGames]);
+    const storedById = mapById(reads && listEspnWatchedGames(reads));
+    const listedById = mapById([...snapshot.games, ...snapshot.nearestGames]);
     const listed = [...listedById.values()].map(
       (game) => (behind.has(game.id) && storedById.get(game.id)) || game,
     );

@@ -29,7 +29,7 @@ import {
   isPlayable,
   isPutOff,
   isToBePlayed,
-  mapSeriesById,
+  mapById,
 } from "../../../page/js/nearest-games.js";
 import { REGULATION_PERIODS } from "../../../page/js/periods.js";
 import {
@@ -291,9 +291,6 @@ export const compareStarts = (first, second) =>
 
 const sortByStart = (games) => games.sort(compareStarts);
 
-/** @param {any[] | null | undefined} games */
-export const mapById = (games) => new Map((games ?? []).map((game) => [game.id, game]));
-
 const listScheduleGames = (schedule, season) =>
   listSeasonGames(
     (schedule?.leagueSchedule?.gameDates ?? []).flatMap((day) => day.games),
@@ -360,7 +357,7 @@ function findNextGame(seriesId, games) {
 // The bracket trails a final by minutes, so each side keeps the most wins either the bracket or
 // the finished games give it, and a next game already finished gives way to the one after it.
 function combineSeries(bracketSeries, countedSeries, games) {
-  const countedById = new Map(countedSeries.map((record) => [record.id, record]));
+  const countedById = mapById(countedSeries);
   const finishedIds = new Set(
     games.filter((game) => game.state === "final").map((game) => game.id),
   );
@@ -620,7 +617,7 @@ export function addEspnListings(games, networkGames) {
  * @param {any[]} series
  */
 function listNearestGames(games, series) {
-  const seriesById = mapSeriesById(series);
+  const seriesById = mapById(series);
   const nearest = new Set(
     Object.keys(TEAMS).flatMap((team) =>
       Object.values(findTeamNearestGames(games, team, seriesById)).filter(Boolean),
@@ -684,7 +681,7 @@ export function describeSeasonParts(listedGames, bracketSeries) {
   const series = bracketSeries
     ? combineSeries(bracketSeries, countedSeries, playoffGames)
     : countedSeries;
-  const seriesById = mapSeriesById(series);
+  const seriesById = mapById(series);
   const seasonGames = listedGames.map((game) => ({
     ...game,
     isIfNeeded: isStillIfNeeded(game, seriesById),
@@ -815,7 +812,7 @@ export function choosePollDelay(snapshot, now = Date.now()) {
     ...(snapshot?.followedBehindGames ?? []),
     ...(snapshot?.espn?.games ?? []),
   ];
-  const seriesById = mapSeriesById(snapshot?.series);
+  const seriesById = mapById(snapshot?.series);
   return PollSchedule.choosePollDelay({
     isLive: games.some((game) => game.state === "live"),
     starts: games
@@ -830,7 +827,7 @@ export function choosePollDelay(snapshot, now = Date.now()) {
 /** @param {any} snapshot */
 export function listReminderGames(snapshot) {
   if (!REMINDER_FEEDS.every((name) => isReminderFeedHeard(snapshot, name))) return null;
-  const series = mapSeriesById(snapshot.series);
+  const series = mapById(snapshot.series);
   return listTimedReminderGames(
     snapshot.games.filter((game) => isConfirmedReminderGame(game, series)),
     snapshot.season,

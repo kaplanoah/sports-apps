@@ -15,7 +15,8 @@ import {
   readGamePart,
   STATE_ORDER,
 } from "./adapters/espn-season.js";
-import { compareStarts, mapById } from "./adapters/wnba.js";
+import { compareStarts } from "./adapters/wnba.js";
+import { mapById } from "../../page/js/nearest-games.js";
 import { nameMeetingsKey } from "./adapters/preview.js";
 import { describeFailures } from "./snapshot.js";
 import { nameSeasonPath } from "../../../../shared/page/store-path.js";

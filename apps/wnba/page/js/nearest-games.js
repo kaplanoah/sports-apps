@@ -31,11 +31,11 @@ export const isCalledOff = (game, seriesById) =>
 export const isToBePlayed = (game, seriesById) => !isCalledOff(game, seriesById) && !isPutOff(game);
 
 /**
- * @template {{ id: string } & DecidedSeries} Series
- * @param {Series[] | undefined} series
- * @returns {Map<string, Series>}
+ * @template {{ id: string }} [Item=any]
+ * @param {Item[] | null | undefined} records
+ * @returns {Map<string, Item>}
  */
-export const mapSeriesById = (series) => new Map((series ?? []).map((each) => [each.id, each]));
+export const mapById = (records) => new Map((records ?? []).map((record) => [record.id, record]));
 
 /** @param {SeasonGame} game */
 const hasBothTeams = (game) => !!(game.away.team && game.home.team);
