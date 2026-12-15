@@ -32,26 +32,28 @@ async function createWnbaFixtureStore() {
   );
   const sent = [];
   const upstream = { snapshot, failVerification: false, reads: [] };
-  const store = new SeasonStore(
-    ctx,
-    {},
-    {
-      now: () => clock.now,
-      createLoadSnapshot:
-        () =>
-        async (season, { verify = false } = {}) => {
-          upstream.reads.push({ season, verify });
-          if (verify && upstream.failVerification)
-            throw new Error("Fixture verification unavailable");
-          return upstream.snapshot;
+  const createStore = () =>
+    new SeasonStore(
+      ctx,
+      {},
+      {
+        now: () => clock.now,
+        createLoadSnapshot:
+          () =>
+          async (season, { verify = false } = {}) => {
+            upstream.reads.push({ season, verify });
+            if (verify && upstream.failVerification)
+              throw new Error("Fixture verification unavailable");
+            return upstream.snapshot;
+          },
+        fetchImpl: async (input, init) => {
+          assert.equal(String(input), PUSH_ENDPOINT, "No vendor reads belong to this fixture");
+          sent.push(init.body);
+          return new Response(null, { status: 201 });
         },
-      fetchImpl: async (input, init) => {
-        assert.equal(String(input), PUSH_ENDPOINT, "No vendor reads belong to this fixture");
-        sent.push(init.body);
-        return new Response(null, { status: 201 });
       },
-    },
-  );
+    );
+  const store = createStore();
   await store.saveSeason(snapshot);
   const lookup = store.identities.lookup;
   const match = await store.docs.read(nameEspnMatchKey(GAME_ID));
@@ -77,6 +79,7 @@ async function createWnbaFixtureStore() {
     clock,
     ctx,
     upstream,
+    createStore,
     store,
     lookup,
     snapshot,
@@ -215,7 +218,7 @@ test("the WNBA writer keeps source guards in reminder facts and out of page docu
 
 for (const vendor of ["wnba", "espn"]) {
   test(`a disputed ${vendor.toUpperCase()} association blocks the WNBA claim until a fresh restored guard arrives`, async () => {
-    const { store, lookup, upstream, snapshot, sent, keys, guards } =
+    const { createStore, store, lookup, upstream, snapshot, sent, keys, guards } =
       await prepareGuardedReminders();
     const guard = guards.find((candidate) => candidate.vendor === vendor);
     const association = {
@@ -267,7 +270,8 @@ for (const vendor of ["wnba", "espn"]) {
     );
     await store.verifyReminderGames();
     const verifiedReads = upstream.reads.filter((read) => read.verify).length;
-    await Promise.all([store.reminders.checkDue(), store.reminders.checkDue()]);
+    // A second store on the same storage delivers alongside, since one store's checks share a run.
+    await Promise.all([store.reminders.checkDue(), createStore().reminders.checkDue()]);
     assert.equal(sent.length, 1);
     assert.equal(upstream.reads.filter((read) => read.verify).length, verifiedReads);
     const receipt = await readReceipt(store);
