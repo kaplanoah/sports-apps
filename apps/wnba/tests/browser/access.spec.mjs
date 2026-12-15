@@ -9,6 +9,7 @@ import { checkGateOpenPress } from "../../../../tests/browser/press-looks.mjs";
 import { checkFieldRing } from "../../../../tests/browser/field-ring.mjs";
 import { listFontsNotPreloaded } from "../../../../tests/browser/font-loads.mjs";
 import { findStatusBarProblem, showStatusBar } from "../../../../tests/browser/status-bar.mjs";
+import { SCREENS } from "../../../../tests/browser/themes.mjs";
 import { THEMES, showTheme } from "../../../../tests/browser/theme-layout.mjs";
 import { readTokenColor } from "./theme.mjs";
 
@@ -244,7 +245,8 @@ test("a press darkens the gate's Open with black", async ({ page }) => {
 test("on a phone, the gate covers the top in an opaque box as wide as the screen, in the color under the status bar, so iOS fills a Home Screen app's status bar rather than blur what's under it", async ({
   page,
 }) => {
-  await page.setViewportSize({ width: 390, height: 844 });
+  await page.emulateMedia({ reducedMotion: "reduce" });
+  await page.setViewportSize(SCREENS["a phone"]);
   await openLockedApp(page, { accessCode: "FASTBREAK" });
   await expect(findGate(page)).toBeVisible();
   await showStatusBar(page);
