@@ -7,14 +7,15 @@ import { openSeasonPart } from "../../../../tests/browser/season-tab.mjs";
 // budget is the view's count in CI's Chromium once nothing asked for a layer ahead. A change that
 // should add a layer re-records its view's budget from the count this test names, once the owner's
 // phone has drawn it on beta.
-// Search's round button beside the tab bar is a layer of its own on every view, and the pill over
-// the bracket and standings one on each of theirs, as is the header that rides up with them.
+// The fill under the status bar and Search's round button beside the tab bar are each a layer of
+// their own on every view, and the pill over the bracket and standings one on each of theirs, as
+// is the header that rides up with them.
 const BUDGETS = {
   // The bracket and the standings each scroll on their own, driving the header's ride.
-  Bracket: 15,
+  Bracket: 16,
   // The strip of days and the list of games each scroll on their own.
   Games: 14,
-  Standings: 12,
+  Standings: 13,
   News: 9,
   Search: 13,
   "Team sheet, Team": 19,
