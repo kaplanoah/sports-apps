@@ -7,7 +7,7 @@ import { listSearchChannels, listVenuePlaces } from "#shared/game-search.js";
 import { readGameDay } from "./days.js";
 import { LEAGUE_WORDS } from "./league-words.js";
 import { isPutOff } from "./nearest-games.js";
-import { isCupFinal, ROUNDS } from "./snapshot.js";
+import { ROUNDS } from "./snapshot.js";
 import { TEAMS } from "./teams.js";
 
 /** @typedef {import("#shared/game-search.js").SearchTerms} SearchTerms */
@@ -144,7 +144,7 @@ export function createSearchTerms({ games, standings = [] }) {
 /** @param {Game} game */
 function readKind(game) {
   if (game.allStar) return "all-star";
-  if (isCupFinal(game)) return "cup";
+  if (game.isCupFinal) return "cup";
   return game.round ? "playoffs" : "regular";
 }
 

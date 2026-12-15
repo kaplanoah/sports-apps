@@ -1,4 +1,5 @@
 import { REQUESTS } from "./wnba.js";
+import { GAME_PREFIXES } from "./game-facts.js";
 import { TEAMS } from "../../../page/js/teams.js";
 import { fetchWnbaJson } from "../wnba.js";
 
@@ -9,7 +10,7 @@ const SCHEDULE_REUSE_MS = 60 * 60 * 1000;
 // Regular-season games, Commissioner's Cup games among them. The game sheet's header already counts
 // a playoff series, and the preseason, the All-Star Game, and the Cup's final aren't meetings that
 // count.
-const MEETING_ID = /^102/;
+const MEETING_ID = new RegExp(`^${GAME_PREFIXES.regularSeason}`);
 
 const hasGameDates = (answer) => Array.isArray(answer?.leagueSchedule?.gameDates);
 

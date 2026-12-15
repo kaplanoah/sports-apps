@@ -12,7 +12,7 @@ import { createRosterServer } from "./roster.js";
 
 export const DETAIL_READS = {
   "/box-score": {
-    parameters: GAME_PARAMETERS,
+    parameters: [...GAME_PARAMETERS, "season"],
     read: (services, url) => services.boxScore.serveBoxScore(url, services.docs.read),
     nameKey: (url) => nameGameDetailsKey(url.searchParams.get("id")),
     field: "boxScore",
@@ -50,7 +50,7 @@ export function createReadDetail({ docs, fetchImpl, now, storage, countLeagueRea
   const services = {
     docs,
     rosters,
-    boxScore: createBoxScoreServer({ fetchImpl, espnGames }),
+    boxScore: createBoxScoreServer({ fetchImpl, now, espnGames }),
     highlights: createHighlightsServer({ fetchImpl, espnGames }),
     lead: createLeadServer({ fetchImpl, espnGames }),
     player: createPlayerServer({ fetchImpl, now, loadRoster: rosters.loadRoster }),

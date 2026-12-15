@@ -4,14 +4,14 @@ import {
   validateSportsData,
 } from "../../../../../shared/worker/sports-schema.js";
 import { namePlayerIndexKey } from "#shared/page-search.js";
-import { readAnyGameSeason, readStrictGameState } from "./wnba.js";
+import { readStrictGameState } from "./wnba.js";
 import { describeEspnBoxScore, isFromEspn } from "./espn-box-score.js";
 import { createEspnGameReader } from "./lead.js";
 
 import { fetchWnbaJson, LIVE_CACHE_SECONDS } from "../wnba.js";
 
 /** @typedef {import("../../../../../shared/worker/store-reads.js").ReadDoc} ReadDoc */
-/** @typedef {NonNullable<ReturnType<typeof import("./lead.js").readGame>>} Game */
+/** @typedef {NonNullable<ReturnType<typeof import("./lead.js").readGame>> & { season: number, isCupFinal: boolean }} Game */
 
 // The league's CDN has no box score for a game that hasn't started, and says so with a 403.
 export const NOT_YET_STATUSES = [403, 404];
@@ -112,9 +112,8 @@ export function createBoxScoreReader({
   async function readEspnBoxScore(game, readDoc, readSummary) {
     const summary = await readSummary();
     if (!summary) return null;
-    const season = readAnyGameSeason(game.id);
-    const index = season && (await readDoc(namePlayerIndexKey(season)));
-    return describeEspnBoxScore(summary, game.id, index);
+    const index = await readDoc(namePlayerIndexKey(game.season));
+    return describeEspnBoxScore(summary, game, index);
   }
 
   /**

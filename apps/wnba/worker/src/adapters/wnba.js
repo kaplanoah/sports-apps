@@ -1,6 +1,6 @@
 // WNBA's scoreboard, schedule, bracket, and standings adapted to app-owned records.
 // ESPN supplies channels and unset starts, and stands in for a failed scoreboard or games left live.
-import { readGameFacts } from "./game-facts.js";
+import { GAME_PREFIXES, readGameFacts } from "./game-facts.js";
 
 import {
   BasketballSnapshot,
@@ -33,7 +33,6 @@ import { REGULATION_PERIODS } from "../../../page/js/periods.js";
 import {
   SNAPSHOT_VERSION,
   countWinsNeeded,
-  GAME_PREFIXES,
   ROUNDS,
   nameSeries,
 } from "../../../page/js/snapshot.js";
@@ -100,21 +99,16 @@ function readGameSeason(id) {
   return SEASON_GAME_ID.test(String(id)) ? (readGameFacts(id).season ?? null) : null;
 }
 
-// The Games view leaves out the preseason, but a preseason game is still one of its season's.
-/** @param {string} id */
-export function readAnyGameSeason(id) {
-  return readGameFacts(id).season ?? null;
-}
-
 /**
- * Whether the schedule lists any of a season's games, its preseason's too.
+ * Whether the schedule lists any of a season's games, its preseason's too, since the Games view
+ * leaves out the preseason but a preseason game is still one of its season's.
  * @param {any} schedule
  * @param {number} season
  */
 const listsSeasonGames = (schedule, season) =>
   (schedule?.leagueSchedule?.gameDates ?? [])
     .flatMap((day) => day.games)
-    .some((game) => readAnyGameSeason(game.gameId) === season);
+    .some((game) => readGameFacts(game.gameId).season === season);
 
 const GAME_STATES = { 1: "pre", 2: "live", 3: "final" };
 

@@ -12,6 +12,7 @@ import {
   renderHeadline,
 } from "../page/js/games-view.js";
 import { renderScoreboard } from "../page/js/scoreboard.js";
+import { readSearchGame } from "../page/js/search-terms.js";
 import { describeSeriesStanding, isFieldSet, isPlayoffsOver } from "../page/js/series.js";
 import { buildSnapshot } from "../worker/src/adapters/wnba.js";
 import { buildSeasonWithLeaders } from "./player-fixtures.js";
@@ -268,6 +269,30 @@ test("the Commissioner's Cup final's row names it, as the All-Star Game's does, 
       cupFinal,
       /class="game-open" aria-label="Game details: Aces at Liberty, Cup Final"/,
     );
+  }));
+
+test("a game reads as the Cup Final by its stored fact, whatever its id says", () =>
+  inEastern(() => {
+    const cupFinal = WHOLE_SCHEDULE.games.find((each) => each.id === "1052600001");
+    const regular = WHOLE_SCHEDULE.games.find((each) => each.id === "1022600092");
+    const opaque = { ...cupFinal, id: "game-a" };
+    const misleading = { ...regular, id: "1052600092" };
+    assert.equal(nameGame(opaque), "Cup Final");
+    assert.equal(readSearchGame(opaque, null)?.kind, "cup");
+    assert.notEqual(nameGame(misleading), "Cup Final");
+    assert.equal(readSearchGame(misleading, null)?.kind, "regular");
+    const games = WHOLE_SCHEDULE.games.map((game) =>
+      game === cupFinal ? opaque : game === regular ? misleading : game,
+    );
+    const { days } = listDays(WHOLE_SEASON, { schedule: { ...WHOLE_SCHEDULE, games } });
+    const markup = days.map((day) => day.markup.text).join("");
+    const readRow = (/** @type {string} */ id) =>
+      readText({
+        text: markup.match(new RegExp(`<li[^>]*data-game="${id}"[\\s\\S]*?</li>`))?.[0] ?? "",
+      });
+    assert.match(readRow("game-a"), /Cup Final/);
+    assert.match(readRow("1052600092"), /\d+ \d+ Final/);
+    assert.doesNotMatch(readRow("1052600092"), /Cup Final/);
   }));
 
 test("a game the league plays away from its home team's arena names the city in its label, and one at home names nothing", () =>

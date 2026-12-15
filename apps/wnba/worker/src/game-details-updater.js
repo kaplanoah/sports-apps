@@ -82,7 +82,7 @@ async function readDetails(context, game, stored) {
   const summary = espnGames.fetchSummary({ id: game.id, ...teams }, context.docs.read);
   const [boxScore, lead] = await Promise.allSettled([
     readBoxScore(
-      { id: game.id, ...teams },
+      { id: game.id, season: game.season, isCupFinal: game.isCupFinal, ...teams },
       (key) => context.docs.read(key),
       () => summary,
     ),

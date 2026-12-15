@@ -16,18 +16,6 @@ export const ROUNDS = {
 /** @param {number} round */
 export const countWinsNeeded = (round) => Math.ceil(ROUNDS[round].bestOf / 2);
 
-// Legacy vendor IDs put a competition prefix before the season's last two digits and game suffix.
-export const GAME_PREFIXES = {
-  preseason: "101",
-  regularSeason: "102",
-  allStar: "103",
-  playoffs: "104",
-  cupFinal: "105",
-};
-
-/** Whether a game is the Commissioner's Cup final. @param {{ id: string }} game */
-export const isCupFinal = (game) => game.id.startsWith(GAME_PREFIXES.cupFinal);
-
 export const nameSeries = (round, series) => `${round}-${series}`;
 
 /** @param {string} id */
