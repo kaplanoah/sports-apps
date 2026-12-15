@@ -116,15 +116,11 @@ export function createFeedKeeper({ feeds, now, storage = createMemoryStorage() }
   async function rejectFeed(name, key, error) {
     const storageKey = await nameFeedKey(name, key);
     const record = await readRecord(storageKey);
-    await saveRecord(
-      storageKey,
-      {
-        failedAt:
-          record?.failedAt !== undefined && now() < findRetryAt(record) ? record.failedAt : now(),
-        reason: describeError(error),
-      },
-      `feed ${name}`,
-    );
+    const isWaiting = record?.failedAt !== undefined && now() < findRetryAt(record);
+    const failed = isWaiting
+      ? { failedAt: record.failedAt, reason: record.reason }
+      : { failedAt: now(), reason: describeError(error) };
+    await saveRecord(storageKey, failed, `feed ${name}`);
   }
 
   /**
@@ -221,13 +217,13 @@ export function createFeedKeeper({ feeds, now, storage = createMemoryStorage() }
         hasCheckedAnswer = true;
         try {
           await validate(answer.data);
-        } catch (error) {
+        } catch {
           answer = undefined;
           // Only a read that failed waits to be asked again, so a check alone leaves none to wait.
           const kept =
             record?.failedAt === undefined
               ? {}
-              : { failedAt: record.failedAt, reason: describeError(error) };
+              : { failedAt: record.failedAt, reason: record.reason };
           await saveRecord(storageKey, kept, what);
         }
       }

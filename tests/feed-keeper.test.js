@@ -414,6 +414,35 @@ test("rejected normalization retries only its own feed after the normal wait acr
   }
 });
 
+test("a stand-in rejected during a failed read's wait still reports that read's failure", async () => {
+  let time = 0;
+  let isDown = false;
+  const failures = [];
+  const keeper = createFeedKeeper({
+    feeds: { people: { maxAgeMs: 1, changesWithGames: false } },
+    now: () => time,
+  });
+  const read = () =>
+    keeper.readFeed(
+      "people",
+      "/people",
+      async () => {
+        if (isDown) throw new Error("Access Denied");
+        return 1;
+      },
+      { onFailure: (reason) => failures.push(reason) },
+    );
+  assert.equal(await read(), 1);
+  isDown = true;
+  time += 2;
+  assert.equal(await read(), 1);
+  failures.length = 0;
+
+  await keeper.rejectFeed("people", "/people", new Error("Invalid sports data"));
+  await assert.rejects(read(), /Access Denied/);
+  assert.deepEqual(failures, ["Access Denied"]);
+});
+
 test("feed validation rejects newly used cached rows and malformed refreshes preserve a valid stand-in", async () => {
   let time = 0;
   let value = 1;
@@ -496,6 +525,7 @@ test("a stand-in its check turns away waits out a failed read's wait before it's
   let reads = 0;
   let isDown = false;
   let needsPositive = false;
+  const failures = [];
   const keeper = createFeedKeeper({
     feeds: { people: { maxAgeMs: 1, changesWithGames: false } },
     now: () => time,
@@ -513,6 +543,7 @@ test("a stand-in its check turns away waits out a failed read's wait before it's
         validate: (answer) => {
           if (needsPositive && answer < 0) throw new Error("Invalid sports data");
         },
+        onFailure: (reason) => failures.push(reason),
       },
     );
   assert.equal(await read(), -1);
@@ -523,7 +554,10 @@ test("a stand-in its check turns away waits out a failed read's wait before it's
   isDown = false;
   needsPositive = true;
 
-  await assert.rejects(read(), /Invalid sports data/);
+  failures.length = 0;
+  await assert.rejects(read(), /Access Denied/);
+  await assert.rejects(read(), /Access Denied/);
+  assert.deepEqual(failures, ["Access Denied", "Access Denied"]);
   assert.equal(reads, 2);
   time += FAILED_FEED_WAIT_MS;
   assert.equal(await read(), 2);
