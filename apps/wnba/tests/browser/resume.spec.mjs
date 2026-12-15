@@ -321,6 +321,7 @@ test("a page that has reloaded as often as it may for a missing file stays as it
   });
   await page.addInitScript(() => sessionStorage.setItem("releaseReloads", "15"));
   await openApp(page);
+  await expect(findFinalWinner(page)).toContainText("Liberty");
   await markPage(page);
 
   await page.clock.runFor(10_000);
