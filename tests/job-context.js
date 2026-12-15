@@ -2,6 +2,7 @@
 // its documents and its own storage. Each copies what goes in and comes out, as the store does.
 import { isSameJson } from "../shared/page/compare.js";
 import { describePartOrigins, recordPartOrigins } from "../shared/worker/part-provenance.js";
+import { mergeDocument } from "../shared/worker/source-merge.js";
 
 /**
  * A job's own storage, starting with `initial`.
@@ -23,7 +24,7 @@ export function createJobStorage(initial = {}) {
 
 /**
  * The store's documents, starting with `initial`, keeping the key of each write and removal and the
- * collection of each list in order.
+ * collection of each list in order, and each merged document's provenance.
  * @param {Record<string, any>} [initial]
  */
 export function createDocs(initial = {}) {
@@ -46,6 +47,7 @@ export function createDocs(initial = {}) {
   let updating = Promise.resolve();
   return {
     stored,
+    provenances,
     writes,
     removals,
     lists,
@@ -61,16 +63,27 @@ export function createDocs(initial = {}) {
       /** @type {string} */ key,
       /** @type {any} */ previous,
       /** @type {any} */ doc,
-      /** @type {import("../shared/worker/season-store.js").ReplaceOptions} */ { origins } = {},
     ) => {
-      const changes = origins && (await describePartOrigins(origins.parts, origins.at));
       if (!isSameJson(stored.get(key), previous)) return false;
       save(key, doc);
-      if (changes) provenances.set(key, recordPartOrigins(provenances.get(key) ?? null, changes));
       return true;
     },
-    readProvenance: async (/** @type {string} */ key) =>
-      structuredClone(provenances.get(key)) ?? null,
+    merge: async (
+      /** @type {string} */ key,
+      /** @type {import("../shared/worker/source-merge.js").DocumentMerge} */ merge,
+    ) => {
+      const saved = structuredClone(stored.get(key)) ?? null;
+      const merged = await mergeDocument(merge, saved, provenances.get(key) ?? null);
+      if (!merged.document) return false;
+      const changes = await describePartOrigins(
+        merge.readParts(merged.document),
+        merged.sources,
+        merge.at,
+      );
+      if (!isSameJson(saved, merged.document)) save(key, merged.document);
+      provenances.set(key, recordPartOrigins(provenances.get(key) ?? null, changes));
+      return true;
+    },
     update: (/** @type {string} */ key, /** @type {(doc: any) => any} */ change) => {
       const run = updating.then(() => {
         const doc = change(structuredClone(stored.get(key)) ?? null);
