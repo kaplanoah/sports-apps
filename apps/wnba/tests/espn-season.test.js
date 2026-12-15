@@ -9,6 +9,7 @@ import {
   REQUESTS,
 } from "../worker/src/adapters/wnba.js";
 import { nameGamePart, readEspnSeason } from "../worker/src/adapters/espn-season.js";
+import { nameSummaryRequest } from "../worker/src/adapters/lead.js";
 import { createSnapshotLoader } from "../worker/src/snapshot.js";
 import { SeasonStore } from "../worker/src/store.js";
 import { createDurableObjectContext } from "../../../tests/durable-object-context.js";
@@ -27,6 +28,7 @@ const ESPN_SEASON = readFixture("2026-12-15-espn-season.json");
 const SEASON = AFTERNOON.season;
 const MORNING = Date.parse("2026-10-01T14:00:00Z");
 const TONIGHT_ID = "1042600132";
+const TONIGHT_ESPN_ID = "401918019";
 
 const LEAGUE_FEEDS = new Map([
   [REQUESTS.scoreboard, "scoreboard"],
@@ -229,6 +231,83 @@ for (const outage of LEAGUE_OUTAGES)
       readSeriesWins(series),
     );
   });
+
+/**
+ * ESPN's answers at `time` on the night of Sep 30, with its first game in its last half minute.
+ * @param {number} time
+ */
+function readTonightLiveAnswers(time) {
+  const answers = structuredClone(readNextDayAnswers(time));
+  const live = {
+    period: 4,
+    displayClock: "0:30",
+    type: { state: "in", shortDetail: "0:30 - 4th" },
+  };
+  for (const answer of answers.values())
+    for (const event of answer.events ?? [])
+      if (event.id === TONIGHT_ESPN_ID)
+        for (const holder of [event, ...event.competitions]) holder.status = structuredClone(live);
+  return answers;
+}
+
+const LAST_PLAY = { type: { text: "End Game" }, wallclock: "2026-10-01T01:11:27Z" };
+
+/**
+ * A store that saw tonight's first game under way from ESPN while the league refused it.
+ */
+async function createStoreWatchingTonight() {
+  const created = createStore();
+  const { store, clock, refusing, answers } = created;
+  await store.updateSeason();
+  refusing.league = true;
+  for (const time of ["2026-10-01T01:05:00Z", "2026-10-01T01:10:00Z"]) {
+    clock.now = Date.parse(time);
+    answers.espn = readTonightLiveAnswers(clock.now);
+    await store.updateSeason();
+  }
+  assert.equal(findGame((await readSeason(store)).record.games, TONIGHT_ID).state, "live");
+  return created;
+}
+
+/**
+ * ESPN's answers at `time` once tonight's first game is final, its summary logging `plays`.
+ * @param {number} time
+ * @param {any[]} plays
+ */
+const readTonightFinalAnswers = (time, plays) =>
+  new Map([...readNextDayAnswers(time), [nameSummaryRequest(TONIGHT_ESPN_ID), { plays }]]);
+
+test("with the league refusing, a final ESPN saw under way takes the time of its last play from ESPN", async () => {
+  const { store, clock, answers } = await createStoreWatchingTonight();
+
+  clock.now = Date.parse("2026-10-01T01:20:00Z");
+  answers.espn = readTonightFinalAnswers(clock.now, [LAST_PLAY]);
+  await store.updateSeason();
+
+  const final = findGame((await readSeason(store)).record.games, TONIGHT_ID);
+  assert.equal(final.state, "final");
+  assert.equal(final.end, LAST_PLAY.wallclock);
+});
+
+test("with the league refusing, a final takes ESPN's last play once ESPN logs it after the game reads final", async () => {
+  const { store, clock, answers } = await createStoreWatchingTonight();
+
+  clock.now = Date.parse("2026-10-01T01:20:00Z");
+  answers.espn = readTonightFinalAnswers(clock.now, []);
+  await store.updateSeason();
+  const final = findGame((await readSeason(store)).record.games, TONIGHT_ID);
+  assert.equal(final.state, "final");
+  assert.notEqual(final.end, LAST_PLAY.wallclock);
+
+  clock.now = Date.parse("2026-10-01T01:23:00Z");
+  answers.espn = readTonightFinalAnswers(clock.now, [LAST_PLAY]);
+  await store.updateSeason();
+
+  assert.equal(
+    findGame((await readSeason(store)).record.games, TONIGHT_ID).end,
+    LAST_PLAY.wallclock,
+  );
+});
 
 const LEFT_LIVE_ID = "1042600112";
 
