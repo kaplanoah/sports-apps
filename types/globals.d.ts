@@ -30,7 +30,7 @@ declare function forgetWelcomeClosed(): void;
 declare function isMovingToPageHost(): boolean;
 declare function isOldAddress(href: string): boolean;
 declare function takeCarriedChoices(now?: number): "light" | "dark" | null;
-declare function readPageMove(): object | null;
+declare function readPageMove(): { reAdd: boolean } | null;
 declare function readPageMoveIcon(): "light" | "dark" | null;
 declare function keepPageMoveIcon(icon: "light" | "dark"): void;
 declare function forgetPageMove(): void;
@@ -40,6 +40,7 @@ declare function requestPageMove(extras?: {
   notifications?: boolean;
   fromApp?: boolean;
 }): Promise<URL | null>;
+declare function requestReAdd(extras: { notifications: boolean }): Promise<URL>;
 declare function leaveOldAddress(): Promise<void>;
 declare const START_AFTER_AWAY_MS: number;
 declare function isAwayLong(awayMs: number): boolean;

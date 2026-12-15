@@ -7,6 +7,9 @@ import {
   MOVE_TEXT,
   MOVE_TITLE,
   NOTIFICATIONS_TITLE,
+  RE_ADD_BUTTON,
+  RE_ADD_TEXT,
+  RE_ADD_TITLE,
   renderMoveCard,
   TURN_ON_BUTTON,
   writeNotificationsText,
@@ -19,9 +22,13 @@ const AT_OLD_ADDRESS = {
   isCardDismissed: false,
   isAskKept: false,
   canAsk: false,
+  isBlurredUnderStatusBar: false,
+  isReAddDismissed: false,
 };
 
 const AT_NEW_APP = { ...AT_OLD_ADDRESS, isOldAddress: false, isAskKept: true, canAsk: true };
+
+const IN_BLURRED_APP = { ...AT_OLD_ADDRESS, isMoving: false, isBlurredUnderStatusBar: true };
 
 test("the move's card shows only at the old address of an app that's moving, until it's dismissed", () => {
   assert.equal(chooseMoveCard(AT_OLD_ADDRESS), "move");
@@ -37,9 +44,23 @@ test("the notifications ask shows on the new app's first open, only where it can
   assert.equal(chooseMoveCard({ ...AT_NEW_APP, isMoving: false }), "notifications");
 });
 
+test("the re-add card shows in an app iOS blurs under its status bar, until it's dismissed", () => {
+  assert.equal(chooseMoveCard(IN_BLURRED_APP), "reAdd");
+  assert.equal(chooseMoveCard({ ...IN_BLURRED_APP, isBlurredUnderStatusBar: false }), null);
+  assert.equal(chooseMoveCard({ ...IN_BLURRED_APP, isReAddDismissed: true }), null);
+});
+
+test("the move's card and the notifications ask come before the re-add card", () => {
+  assert.equal(chooseMoveCard({ ...IN_BLURRED_APP, isMoving: true }), "move");
+  assert.equal(
+    chooseMoveCard({ ...IN_BLURRED_APP, isAskKept: true, canAsk: true }),
+    "notifications",
+  );
+});
+
 /**
  * Each text the card shows, in order.
- * @param {"move" | "notifications"} card
+ * @param {"move" | "reAdd" | "notifications"} card
  * @param {boolean} [isOnIos]
  */
 const readTexts = (card, isOnIos = true) =>
@@ -61,6 +82,20 @@ test("the move's card asks the fan to add the new site, with the theme's icon", 
   assert.match(markup, /id="dismissMoveCard"/);
 });
 
+test("the re-add card says why the top blurs and asks the fan to re-add the site, with the theme's icon", () => {
+  assert.deepEqual(readTexts("reAdd"), [RE_ADD_TITLE, RE_ADD_TEXT, RE_ADD_BUTTON]);
+  assert.equal(RE_ADD_TITLE, "Fix the blurry top");
+  assert.equal(
+    RE_ADD_TEXT,
+    "An iOS update changed how home screen apps draw the top of the screen, which blurs it in this one. Re-add the site to your home screen to fix it. Your settings come with you.",
+  );
+  assert.equal(RE_ADD_BUTTON, "Re-add site");
+  const markup = renderMoveCard("reAdd", true).text;
+  assert.match(markup, /class="appearance-icon[^"]*move-card-icon"/);
+  assert.match(markup, /id="reAddSite"/);
+  assert.match(markup, /id="dismissReAddCard"/);
+});
+
 test("the notifications ask offers to leave them off or turn them on, with no icon", () => {
   assert.deepEqual(readTexts("notifications"), [
     NOTIFICATIONS_TITLE,
@@ -71,7 +106,7 @@ test("the notifications ask offers to leave them off or turn them on, with no ic
   assert.equal(NOTIFICATIONS_TITLE, "Keep notifications on?");
   assert.equal(
     writeNotificationsText(true),
-    "You had notifications turned on from the old site. Apple requires approving notifications again for a new site. You can always configure notifications in settings.",
+    "You had notifications turned on in the old app. Apple requires approving notifications again for a new app. You can always configure notifications in settings.",
   );
   assert.equal(LEAVE_OFF_BUTTON, "Leave off");
   assert.equal(TURN_ON_BUTTON, "Turn on");
@@ -85,6 +120,6 @@ test("the notifications ask names Apple only on an iPhone or iPad", () => {
   assert.equal(readTexts("notifications", false)[1], writeNotificationsText(false));
   assert.equal(
     writeNotificationsText(false),
-    "You had notifications turned on from the old site. Your phone requires approving notifications again for a new site. You can always configure notifications in settings.",
+    "You had notifications turned on in the old app. Your phone requires approving notifications again for a new app. You can always configure notifications in settings.",
   );
 });

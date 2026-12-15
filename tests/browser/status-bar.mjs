@@ -1,23 +1,28 @@
-// iOS blurs the top of a Home Screen app's screen, under its status bar, unless the first fixed or
-// held box 4px down at the screen's middle spans at least 90% of its width less 8px, in an opaque
-// color it fills the status bar with instead (WebKit's fixedContainerEdges), whatever the box's
-// pointer-events. A browser draws no status bar, so the page is given a phone's inset at the top
-// before the check.
+// iOS blurs the top of a Home Screen app's screen unless the first fixed or held box 4px down at
+// the screen's middle is more than 10px tall and spans at least 90% of the screen's width less 8px,
+// in an opaque color it fills the status bar with instead (WebKit's fixedContainerEdges), whatever
+// the box's pointer-events. An app added while the page drew under the status bar still does, and a
+// browser draws no status bar, so the page is given that app's inset at the top before the check.
 
-const PHONE_STATUS_BAR_HEIGHT = 62;
+export const DRAWN_UNDER_STATUS_BAR = 62;
 const TOP_POINT_DOWN = 4;
 
-/** @param {import("@playwright/test").Page} page */
-export async function showStatusBar(page) {
+/**
+ * Has the page draw `inset` down from the top under the status bar, as an app added while the page
+ * asked to draw under it does, or not at all, as one added since does.
+ * @param {import("@playwright/test").Page} page
+ * @param {number} [inset]
+ */
+export async function showStatusBar(page, inset = DRAWN_UNDER_STATUS_BAR) {
   const session = await page.context().newCDPSession(page);
   await session.send("Emulation.setSafeAreaInsetsOverride", {
-    insets: { top: PHONE_STATUS_BAR_HEIGHT, topMax: PHONE_STATUS_BAR_HEIGHT },
+    insets: { top: inset, topMax: inset },
   });
 }
 
 /**
- * The first fixed or held box 4px down at the screen's middle: its name, whether it spans the
- * screen as iOS asks, and its background as [red, green, blue, alpha], or null when there's none.
+ * The first fixed or held box 4px down at the screen's middle: its name, whether it is as tall and
+ * wide as iOS asks, and its background as [red, green, blue, alpha], or null when there's none.
  * @param {import("@playwright/test").Page} page
  */
 const readTopBox = (page) =>
@@ -42,12 +47,29 @@ const readTopBox = (page) =>
     const context = /** @type {CanvasRenderingContext2D} */ (canvas.getContext("2d"));
     context.fillStyle = getComputedStyle(box).backgroundColor;
     context.fillRect(0, 0, 1, 1);
+    const { width, height } = box.getBoundingClientRect();
     return {
       name: `${box.tagName.toLowerCase()}.${[...box.classList].join(".")}`,
-      isWide: box.getBoundingClientRect().width >= 0.9 * (screenWidth - 8),
+      isWide: width >= 0.9 * (screenWidth - 8),
+      isTall: height > 10,
       background: [...context.getImageData(0, 0, 1, 1).data],
     };
   }, TOP_POINT_DOWN);
+
+/**
+ * How far down the status bar's fill reaches (status-bar.css), as tall as the status bar where the
+ * page draws under it.
+ * @param {import("@playwright/test").Page} page
+ */
+const readFillHeight = (page) =>
+  page.evaluate(() => {
+    const probe = document.createElement("div");
+    probe.style.height = "var(--status-bar-fill-height)";
+    document.body.append(probe);
+    const { height } = probe.getBoundingClientRect();
+    probe.remove();
+    return height;
+  });
 
 /**
  * The color the page shows at a point, as [red, green, blue].
@@ -77,12 +99,13 @@ export async function findStatusBarProblem(page) {
   const box = await readTopBox(page);
   if (!box) return "no fixed or held box at the top";
   if (!box.isWide) return `${box.name} at the top is narrower than the screen`;
+  if (!box.isTall) return `${box.name} at the top is 10px tall or less`;
   const [red, green, blue, alpha] = box.background;
   if (alpha < 255) return `${box.name} at the top lets what's under it show through`;
   const fill = `rgb(${red}, ${green}, ${blue})`;
   const [shownRed, shownGreen, shownBlue] = await readShownColor(page, {
     x: 2,
-    y: PHONE_STATUS_BAR_HEIGHT + 4,
+    y: Math.ceil(await readFillHeight(page)) + TOP_POINT_DOWN,
   });
   const shown = `rgb(${shownRed}, ${shownGreen}, ${shownBlue})`;
   if (fill !== shown) return `${box.name} fills the status bar in ${fill} over a page in ${shown}`;
@@ -98,3 +121,16 @@ export const isTopTouchTakenByFill = (page) =>
     const touched = document.elementFromPoint(document.documentElement.clientWidth / 2, pointDown);
     return Boolean(touched?.closest(".status-bar-fill"));
   }, TOP_POINT_DOWN);
+
+/**
+ * How far the bar of the season tab's pill, held, reaches up under the status bar's fill, which
+ * hides that much of it.
+ * @param {import("@playwright/test").Page} page
+ */
+export const readHeldPillUnderFill = (page) =>
+  page.evaluate(() => {
+    const fill = /** @type {Element} */ (document.querySelector(".status-bar-fill"));
+    const pill = /** @type {Element} */ (document.getElementById("bracketStandingsPill"));
+    const bar = /** @type {Element} */ (pill.closest(".pager-bar"));
+    return Math.max(0, fill.getBoundingClientRect().bottom - bar.getBoundingClientRect().top);
+  });

@@ -8,8 +8,9 @@
 // welcome's own taps from then on, so they work while the modules still load. home-screen.js runs
 // Chrome's Install in both, and slides the welcome closed as settings closes. While a move from
 // the Home Screen app is being finished (page-move.js), the welcome's steps finish it instead: pick
-// the new app's icon, add it, and delete the old one. It opens until it's closed, even where the
-// welcome was closed before, and closing it draws the welcome's own steps again, for settings.
+// the new app's icon, add it, and delete the old one, as they do for a Home Screen app adding its
+// own site again. It opens until it's closed, even where the welcome was closed before, and closing
+// it draws the welcome's own steps again, for settings.
 
 /* global isOnHomeScreen, WELCOME_CLOSED_KEY -- from pick-theme.js */
 /* global checkPickedChoice, keepPickedAppearance, readPickedAppearance -- from pick-theme.js */
@@ -83,6 +84,8 @@ const writeTipSteps = (isOnIos) =>
 
 const isFinishingMove = () => readPageMove() !== null;
 
+const isReAdding = () => readPageMove()?.reAdd === true;
+
 /** @param {string} name */
 function copyChoices(name) {
   const choices = /** @type {HTMLElement} */ (
@@ -109,8 +112,13 @@ function copyIconChoices() {
 }
 
 /** @param {string} appName */
-const writeTitle = (appName) =>
-  isFinishingMove() ? `Finish moving ${appName}` : `Add ${appName} to your home screen`;
+function writeTitle(appName) {
+  if (isReAdding()) return `Re-add ${appName}`;
+  return isFinishingMove() ? `Finish moving ${appName}` : `Add ${appName} to your home screen`;
+}
+
+/** @param {string} appName */
+const nameOldApp = (appName) => (isReAdding() ? `old ${appName} app` : `old ${appName} Site`);
 
 /**
  * @param {boolean} isOnIos
@@ -127,7 +135,7 @@ function writeSteps(isOnIos, appName) {
       <li><span class="welcome-step">${shareStep}</span></li>
       <li><span class="welcome-step">${addStep}</span></li>
       <li>
-        <span class="welcome-step">Delete the old ${appName} Site</span>
+        <span class="welcome-step">Delete the ${nameOldApp(appName)}</span>
         <span class="welcome-note">${writeDeleteNote(isOnIos)}</span>
       </li>`;
   return `<li>

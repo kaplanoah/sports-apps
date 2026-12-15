@@ -5,6 +5,9 @@ import {
   MOVE_TEXT,
   MOVE_TITLE,
   NOTIFICATIONS_TITLE,
+  RE_ADD_BUTTON,
+  RE_ADD_TEXT,
+  RE_ADD_TITLE,
   TURN_ON_BUTTON,
   writeNotificationsText,
 } from "../../shared/page/move-cards.js";
@@ -20,6 +23,7 @@ import { openSeasonPart } from "./season-tab.mjs";
 import { listStrayPeriods } from "./stray-periods.mjs";
 import { listTapsOffButtons } from "./tap-states.mjs";
 import { openSettings } from "./settings.mjs";
+import { DRAWN_UNDER_STATUS_BAR, showStatusBar } from "./status-bar.mjs";
 import { listTextOffRoles, readRole } from "./type-roles.mjs";
 import { tapUpdatesButton } from "./updates-box.mjs";
 import { THEMES } from "./theme-layout.mjs";
@@ -575,6 +579,96 @@ export async function checkMoveCarriesNotifications(app) {
   await tapUpdatesButton(page, MOVE_BUTTON);
   await releaseServiceWorker(page);
   expect(unpack((await handoff).searchParams.get("carried")).notifications).toBe(true);
+}
+
+/**
+ * Opens an iPhone's Home Screen app at the new site, signed in, as one added while the page drew
+ * `inset` down under the status bar.
+ * @param {Pick<MovingApp, "page" | "serve" | "pageHost">} app
+ * @param {number} inset
+ */
+async function openHomeScreenAppDrawnUnder({ page, serve, pageHost }, inset) {
+  await page.addInitScript(markOnHomeScreen);
+  await serve(page, { accessCode: ACCESS_CODE, pageHost });
+  await showStatusBar(page, inset);
+  await signIn(page, findNewAddress(pageHost));
+  await page.goto(findNewAddress(pageHost));
+}
+
+/**
+ * An iPhone's Home Screen app that draws under the status bar, which iOS blurs there, offers to add
+ * the site again in its Updates box, in each look, and one that draws below it offers nothing.
+ * @param {MovingApp} app
+ */
+export async function checkReAddCard(app) {
+  const { page } = app;
+  await openHomeScreenAppDrawnUnder(app, DRAWN_UNDER_STATUS_BAR);
+  const updates = findUpdates(page);
+  await expect(updates).toBeVisible();
+  await expect(updates.locator(".move-card-title")).toHaveText(RE_ADD_TITLE);
+  await expect(updates.locator(".move-card-text")).toHaveText(RE_ADD_TEXT);
+  await expect(updates.locator(".move-card-icon")).toBeVisible();
+  await expect(updates.getByRole("button", { name: RE_ADD_BUTTON })).toBeVisible();
+  await expect(updates.getByRole("button", { name: "Dismiss re-adding the site" })).toBeVisible();
+  await checkCardRoles(page);
+  await checkCardInEachLook(page);
+
+  await showStatusBar(page, 0);
+  await page.reload();
+  await waitForLoadToSettle(page);
+  await expect(page.locator(".move-card-title")).toHaveCount(0);
+}
+
+/**
+ * The re-add card's X takes it away for good, across a reload.
+ * @param {MovingApp} app
+ */
+export async function checkReAddCardDismissal(app) {
+  const { page } = app;
+  await openHomeScreenAppDrawnUnder(app, DRAWN_UNDER_STATUS_BAR);
+  const updates = findUpdates(page);
+  await tapUpdatesButton(page, "Dismiss re-adding the site");
+  await expect(updates).toBeHidden();
+  await page.reload();
+  await expect(page.locator("#loadNote")).toHaveCount(0);
+  await expect(updates).toBeHidden();
+}
+
+/**
+ * Re-add site, in a Home Screen app on a phone set to dark, opens the site in Safari, signed in,
+ * with the app's choices, where the welcome's steps add it again and delete the old app.
+ * @param {MovingApp} app
+ */
+export async function checkReAddWelcome(app) {
+  const { page, appName, looks } = app;
+  await page.emulateMedia({ colorScheme: "dark" });
+  await openHomeScreenAppDrawnUnder(app, DRAWN_UNDER_STATUS_BAR);
+  const [opened] = await Promise.all([
+    page.waitForRequest((request) => request.url().startsWith("x-safari-")),
+    tapUpdatesButton(page, RE_ADD_BUTTON),
+  ]);
+  const handoff = new URL(opened.url().replace("x-safari-", ""));
+  expect(`${handoff.origin}${handoff.pathname}`).toBe(
+    `${findNewAddress(app.pageHost)}access/handoff`,
+  );
+  expect(unpack(handoff.searchParams.get("carried"))).toMatchObject({
+    icon: "dark",
+    fromApp: true,
+    reAdd: true,
+  });
+
+  const safariPage = await openInBrowser(app, { handoff, colorScheme: "dark" });
+  const welcome = safariPage.locator(WELCOME);
+  await expect(welcome).toBeVisible();
+  await expect(welcome.getByRole("heading")).toHaveText(`Re-add ${appName}`);
+  await expect(welcome.locator(".welcome-steps > li")).toHaveCount(4);
+  await expect(welcome.locator(".welcome-steps > li").last().locator(".welcome-step")).toHaveText(
+    `Delete the old ${appName} app`,
+  );
+  await expect(welcome.getByRole("radio", { name: looks.dark, exact: true })).toBeChecked();
+  await expect(safariPage.getByRole("textbox", { name: "Access code" })).toHaveCount(0);
+  await checkCardReads(safariPage);
+  await safariPage.context().close();
 }
 
 /**
