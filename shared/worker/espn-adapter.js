@@ -700,14 +700,17 @@ export function describeEspnBoxScore(summary, id, index, findTeam) {
   });
 }
 
-// ESPN's standings give each number as text too, with "-" for a leader's games back.
+// ESPN's standings give each number as text too, with "-" where a team has none.
 /** @param {unknown} text */
 function readStandingsNumber(text) {
-  if (typeof text !== "string" || text.trim() === "") return null;
-  if (text === "-") return 0;
+  if (typeof text !== "string" || text.trim() === "" || text === "-") return null;
   const value = Number(text);
   return Number.isFinite(value) ? value : null;
 }
+
+// ESPN writes a leader's games back as "-".
+/** @param {unknown} text */
+const readGamesBack = (text) => (text === "-" ? 0 : readStandingsNumber(text));
 
 // ESPN writes "-" where a team has nothing, like a clinch it hasn't made.
 /** @param {unknown} text */
@@ -725,7 +728,7 @@ const STANDINGS_FIELDS = [
   ["seed", "playoffSeed", readStandingsNumber],
   ["wins", "wins", readStandingsNumber],
   ["losses", "losses", readStandingsNumber],
-  ["gamesBack", "gamesBehind", readStandingsNumber],
+  ["gamesBack", "gamesBehind", readGamesBack],
   ["clincher", "clincher", readStandingsText],
   ["streak", "streak", readStreak],
   ["lastTen", "Last Ten Games", readStandingsText],

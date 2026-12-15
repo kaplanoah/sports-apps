@@ -22,6 +22,7 @@ import { NETWORKS_MS, createSnapshotLoader, describeFailures } from "../worker/s
 import { trimNetworkAnswer } from "../../../shared/worker/espn-adapter.js";
 import { ESPN, readAfternoonEspn, SEP_30 } from "./espn-fixtures.js";
 import { moveScheduleToNextSeason } from "./next-season-fixtures.js";
+import { nameScheduleKey } from "../page/js/snapshot.js";
 import {
   createMemoryStorage,
   FAILED_FEED_WAIT_MS,
@@ -697,10 +698,14 @@ test("the store's status says why each feed that didn't answer failed", async ()
 });
 
 test("ESPN's standings are asked for while the league's fail, but not before any game of the season has started", async () => {
-  /** @param {number} season @param {any} schedule */
-  const countEspnStandingsReads = async (season, schedule) => {
+  /** @param {number} season @param {any} schedule @param {any} [savedSchedule] */
+  const countEspnStandingsReads = async (season, schedule, savedSchedule = null) => {
     const league = createLeague({ refuse: { standings: "error" }, answers: { schedule } });
-    const loader = createSnapshotLoader({ fetchImpl: league.fetchImpl, now: () => NOW });
+    const loader = createSnapshotLoader({
+      fetchImpl: league.fetchImpl,
+      now: () => NOW,
+      readDoc: async (key) => (key === nameScheduleKey(season) ? savedSchedule : null),
+    });
     await loader.loadSnapshot(season);
     const requests = [
       ESPN_STANDINGS_REQUEST(season),
@@ -710,10 +715,11 @@ test("ESPN's standings are asked for while the league's fail, but not before any
   };
 
   assert.notEqual(await countEspnStandingsReads(2026, RESPONSES.schedule), 0);
-  assert.equal(
-    await countEspnStandingsReads(2027, moveScheduleToNextSeason(GAMES.preview.schedule)),
-    0,
-  );
+  const nextSeasonsOnly = moveScheduleToNextSeason(GAMES.preview.schedule);
+  assert.equal(await countEspnStandingsReads(2027, nextSeasonsOnly), 0);
+  assert.equal(await countEspnStandingsReads(2028, nextSeasonsOnly), 0);
+  const begun = { games: [{ state: "final" }] };
+  assert.notEqual(await countEspnStandingsReads(2028, nextSeasonsOnly, begun), 0);
 });
 
 test("the store's status gives no reasons while every feed answers", async () => {

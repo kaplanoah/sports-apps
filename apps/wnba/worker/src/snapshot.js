@@ -108,6 +108,17 @@ function describeCoverageGap({ scoreboard, backup }, snapshot) {
 const countFinals = (scoreboard) =>
   (scoreboard?.scoreboard?.games ?? []).filter((game) => game.gameStatus === 3).length;
 
+// Whether any of the season's games has started, by the league's schedule while it lists the
+// season, and otherwise by the saved one, which a season the league hasn't listed yet lacks.
+/**
+ * @param {{ listsSeason: boolean, isBeforeSeason: boolean }} snapshot
+ * @param {{ games?: { state: string }[] } | null} savedSchedule
+ */
+const hasSeasonBegun = (snapshot, savedSchedule) =>
+  snapshot.listsSeason
+    ? !snapshot.isBeforeSeason
+    : (savedSchedule?.games ?? []).some((game) => game.state !== "pre");
+
 // Reads the league for the store, and reads moments apart share one trip to it.
 /**
  * @param {object} [options]
@@ -364,12 +375,12 @@ export function createSnapshotLoader({
    * @param {number} season
    * @param {any} responses
    * @param {{ record: any, schedule: any }} saved
-   * @param {{ isBeforeSeason?: boolean }} snapshot
+   * @param {{ listsSeason: boolean, isBeforeSeason: boolean }} snapshot
    * @param {ReturnType<typeof createFeedReadStatus>} status
    */
   async function readEspnCopy(season, responses, saved, snapshot, status) {
     const espnStandings =
-      "standings" in status.failures && !snapshot.isBeforeSeason
+      "standings" in status.failures && hasSeasonBegun(snapshot, saved.schedule)
         ? await readEspnStandingsTables(season, {
             onFailure: status.noteFailure("espnStandings"),
             onNextRead: status.noteNextRead,

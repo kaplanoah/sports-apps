@@ -457,7 +457,7 @@ test("ESPN changes the record's games, and which are each team's nearest, only a
   assert.ok(unheld.scheduleParts[nameGamePart(TONIGHT_ID)]);
 });
 
-test("ESPN's standings stand in only while its tables list every team once", async () => {
+test("ESPN's standings stand in only while its tables list every team once, each with its place", async () => {
   const { reads } = await readMorningSeason();
   const [leader, ...rest] = reads.record.standings;
   const record = { ...reads.record, standings: [{ ...leader, wins: leader.wins - 1 }, ...rest] };
@@ -491,4 +491,21 @@ test("ESPN's standings stand in only while its tables list every team once", asy
     null,
   );
   assert.equal(listedTwice.recordParts.standings, undefined);
+
+  const [unplaced, ...placed] = structuredClone(east.standings.entries);
+  unplaced.stats = unplaced.stats.filter((/** @type {any} */ stat) => stat.name !== "playoffSeed");
+  const withoutPlace = await readEspnSeason(
+    {
+      ...reads,
+      record,
+      standings: {
+        ...reads.standings,
+        conferences: {
+          children: [{ ...east, standings: { entries: [unplaced, ...placed] } }, west],
+        },
+      },
+    },
+    null,
+  );
+  assert.equal(withoutPlace.recordParts.standings, undefined);
 });

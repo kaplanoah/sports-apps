@@ -40,7 +40,7 @@ export function readGamePart(game) {
 /**
  * @typedef {object} EspnSeasonReads
  * @property {any[]} months ESPN's scoreboards of the season's months, as the store keeps them
- * @property {any[]} days ESPN's scoreboards of yesterday and today, read now
+ * @property {any[]} days ESPN's day scoreboards, read now while the league's scoreboard isn't answering or a game is left live
  * @property {{ league: any, conferences: any } | null} standings ESPN's league-wide and conference
  *   standings, or null when not read
  * @property {any} record the season's record as saved, or null
@@ -172,7 +172,8 @@ export const countGamesPlayed = (standings) =>
   (standings ?? []).reduce((total, row) => total + row.wins + row.losses, 0);
 
 // A table missing a team would drop that team's row from the standings the store saves, so ESPN's
-// counts only when its league and conference tables each list every team once, the saved ones too.
+// counts only when its league and conference tables each list every team once, the saved ones too,
+// each with its place.
 /**
  * @param {any[]} leagueRows
  * @param {any[]} conferenceRows
@@ -181,7 +182,9 @@ export const countGamesPlayed = (standings) =>
 function isWholeTable(leagueRows, conferenceRows, savedStandings) {
   const teams = new Set(leagueRows.map((row) => row.team));
   const conferenceTeams = new Set(
-    conferenceRows.filter((row) => CONFERENCES[row.group]).map((row) => row.team),
+    conferenceRows
+      .filter((row) => CONFERENCES[row.group] && row.seed !== null)
+      .map((row) => row.team),
   );
   return (
     leagueRows.length > 0 &&

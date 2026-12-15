@@ -339,12 +339,17 @@ test('a standings stat ESPN leaves blank, writes as "-", or gives no text for re
   setStat("streak", " ");
   setStat("Home", undefined);
   setStat("avgPointsFor", null);
+  setStat("avgPointsAgainst", " ");
+  setStat("playoffSeed", "-");
   const team = findTeamCodeByEspnId(String(entry.team.id));
   const row = readEspnStandings(answer, findTeamCodeByEspnId).rows.find(
     (read) => read.team === team,
   );
   assert.ok(row);
-  assert.deepEqual([row.clincher, row.streak, row.home, row.pointsFor], [null, null, null, null]);
+  assert.deepEqual(
+    [row.clincher, row.streak, row.home, row.pointsFor, row.pointsAgainst, row.seed],
+    [null, null, null, null, null, null],
+  );
   assert.equal(row.gamesBack, 0);
 });
 
