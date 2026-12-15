@@ -309,6 +309,25 @@ test("with the league refusing, a final takes ESPN's last play once ESPN logs it
   );
 });
 
+test("with the league refusing, a final takes ESPN's last play after a read that couldn't confirm the schedule left the game out", async () => {
+  const { store, clock, answers } = await createStoreWatchingTonight();
+
+  clock.now = Date.parse("2026-10-01T01:12:00Z");
+  answers.espn = readTonightLiveAnswers(clock.now);
+  const day = answers.espn.get(ESPN_DAY_REQUEST("20260930"));
+  day.events = day.events.filter((/** @type {any} */ event) => event.id === TONIGHT_ESPN_ID);
+  await store.verifyReminderGames();
+
+  clock.now = Date.parse("2026-10-01T01:20:00Z");
+  answers.espn = readTonightFinalAnswers(clock.now, [LAST_PLAY]);
+  await store.updateSeason();
+
+  assert.equal(
+    findGame((await readSeason(store)).record.games, TONIGHT_ID).end,
+    LAST_PLAY.wallclock,
+  );
+});
+
 const LEFT_LIVE_ID = "1042600112";
 
 /**

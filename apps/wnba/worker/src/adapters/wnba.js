@@ -291,6 +291,9 @@ export const compareStarts = (first, second) =>
 
 const sortByStart = (games) => games.sort(compareStarts);
 
+/** @param {any[] | null | undefined} games */
+export const mapById = (games) => new Map((games ?? []).map((game) => [game.id, game]));
+
 const listScheduleGames = (schedule, season) =>
   listSeasonGames(
     (schedule?.leagueSchedule?.gameDates ?? []).flatMap((day) => day.games),
@@ -302,7 +305,7 @@ const listScheduleGames = (schedule, season) =>
 function mergeGames(schedule, scoreboard, season) {
   const scheduled = listScheduleGames(schedule, season).map(normalizeGame);
   const today = listSeasonGames(scoreboard?.scoreboard?.games ?? [], season).map(normalizeGame);
-  const byId = new Map(scheduled.map((game) => [game.id, game]));
+  const byId = mapById(scheduled);
   for (const game of today) byId.set(game.id, { ...byId.get(game.id), ...game });
   return sortByStart([...byId.values()]);
 }
@@ -718,8 +721,8 @@ function listBehindGames(games, seriesById, responses, season, now) {
 }
 
 // While the scoreboard answers, a game it no longer lists is over, and the feed keeper reads the
-// schedule again until the schedule catches up. While it doesn't, a game past its start that ESPN
-// hasn't started, or doesn't answer for, is followed as about to tip off.
+// schedule again until the schedule catches up. While it doesn't, a game ESPN doesn't answer for
+// is followed as the schedule has it: under way, or about to tip off once past its start.
 /**
  * Each game the league's feeds may be behind on as the next update follows it: as ESPN's day
  * scoreboards just read have it, and otherwise, without the scoreboard, as the schedule has it.

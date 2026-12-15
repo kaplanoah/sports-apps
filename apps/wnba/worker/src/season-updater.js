@@ -15,7 +15,7 @@ import {
   readGamePart,
   STATE_ORDER,
 } from "./adapters/espn-season.js";
-import { compareStarts } from "./adapters/wnba.js";
+import { compareStarts, mapById } from "./adapters/wnba.js";
 import { nameMeetingsKey } from "./adapters/preview.js";
 import { describeFailures } from "./snapshot.js";
 import { nameSeasonPath } from "../../../../shared/page/store-path.js";
@@ -61,9 +61,6 @@ const readEnd = (game, saved, asOf) =>
  */
 const readFinalAt = (saved, asOf) =>
   saved?.finalAt ?? (saved && saved.state !== "final" ? asOf : null);
-
-/** @param {any[] | undefined} games */
-const mapById = (games) => new Map((games ?? []).map((game) => [game.id, game]));
 
 /**
  * A final with what `readTimes` adds to it from its saved copy.

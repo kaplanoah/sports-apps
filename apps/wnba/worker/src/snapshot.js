@@ -120,9 +120,6 @@ const hasSeasonBegun = (snapshot, savedSchedule) =>
     ? !snapshot.isBeforeSeason
     : (savedSchedule?.games ?? []).some((game) => game.state !== "pre");
 
-/** @param {any[]} games */
-const mapById = (games) => new Map(games.map((game) => [game.id, game]));
-
 /** @param {Map<string, string>} ends */
 const addEnd = (ends) => (/** @type {any} */ game) =>
   ends.has(game.id) ? { ...game, end: ends.get(game.id) } : game;
@@ -401,18 +398,23 @@ export function createSnapshotLoader({
     };
   }
 
-  // A game the league's feeds may be behind on is watched as the store has it from ESPN, as ESPN
-  // moves it now or else as saved, so it ends by ESPN's word as a game the league follows ends by
-  // the league's. A game can be both a playoff game and a team's nearest, and is watched once.
+  // A game the league's feeds may be behind on, or don't list in this update, is watched as the
+  // store has it from ESPN, as ESPN moves it now or else as saved, so it ends by ESPN's word as a
+  // game the league follows ends by the league's. A game can be both a playoff game and a team's
+  // nearest, and is watched once.
   /**
    * @param {{ games: any[], nearestGames: any[], behindGames: string[] }} snapshot
    * @param {import("./adapters/espn-season.js").EspnSeasonReads | null} reads
    */
   function listWatchedGames(snapshot, reads) {
     const behind = new Set(snapshot.behindGames);
-    const storedById = mapById(reads ? listEspnWatchedGames(reads) : []);
-    const games = mapById([...snapshot.games, ...snapshot.nearestGames]).values();
-    return [...games].map((game) => (behind.has(game.id) && storedById.get(game.id)) || game);
+    const storedById = WNBASnapshot.mapById(reads && listEspnWatchedGames(reads));
+    const listedById = WNBASnapshot.mapById([...snapshot.games, ...snapshot.nearestGames]);
+    const listed = [...listedById.values()].map(
+      (game) => (behind.has(game.id) && storedById.get(game.id)) || game,
+    );
+    const unlisted = [...storedById.values()].filter((game) => !listedById.has(game.id));
+    return [...listed, ...unlisted];
   }
 
   /**
