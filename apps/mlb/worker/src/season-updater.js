@@ -5,9 +5,8 @@ import {
   nameScheduleKey,
 } from "../../page/js/snapshot.js";
 import { isSameJson } from "#shared/compare.js";
-import { readEasternDay } from "#shared/days.js";
+import { addDays, readEasternDay } from "#shared/days.js";
 import * as Readings from "./readings.js";
-import { guessSeasonYear, hasSpringStarted } from "../../page/js/session.js";
 import { sortInScheduleOrder } from "../../page/js/schedule-order.js";
 import * as MLBSnapshot from "./adapters/mlb.js";
 
@@ -15,28 +14,36 @@ import * as MLBSnapshot from "./adapters/mlb.js";
 // `docs` reads and writes the store's documents: read(key), list(collection), write(key, doc),
 // and remove(key).
 
-// Before April the new season starts on the day MLB says spring training does.
+// A season is over once the day after its World Series ended has passed, so the update that sees
+// the clincher saves and sends it, the clincher's highlights are read over the hours after, and
+// fans find the champion the morning after.
+/** @param {any} snapshot @param {number} now */
+function isSeasonOver(snapshot, now) {
+  const clinch = snapshot.log.find(
+    (/** @type {any} */ entry) => entry.kind === "clinch" && entry.series === "WS",
+  );
+  // A clinch MLB gives no time for can't say which day the season ended, so it isn't over yet.
+  const clinchedAt = Date.parse(clinch?.at ?? "");
+  if (Number.isNaN(clinchedAt)) return false;
+  const lastDay = addDays(readEasternDay(clinchedAt).date, 1);
+  return readEasternDay(now).date > lastDay;
+}
+
+// A season is current once MLB releases its schedule and the season before is over, so a
+// schedule out in the summer waits for the World Series. Until then the last one's stays
+// current, its bracket and all.
 export async function loadCurrentSnapshot(loadSnapshot, now) {
-  const guess = guessSeasonYear(now);
   const { year } = readEasternDay(now);
-  if (year !== guess) {
-    const upcoming = await loadSnapshot(year);
-    if (hasSpringStarted(upcoming.springStart, now)) return upcoming;
-  }
-  return loadSnapshot(guess);
+  const thisYear = await loadSnapshot(year);
+  if (!thisYear.listsSeason) return loadSnapshot(year - 1);
+  if (!isSeasonOver(thisYear, now)) return thisYear;
+  const nextYear = await loadSnapshot(year + 1);
+  return nextYear.listsSeason ? nextYear : thisYear;
 }
 
 const nameSeasonKey = (year) => `seasons/${year}`;
 
-const SAVED_FIELDS = [
-  "version",
-  "teams",
-  "series",
-  "projected",
-  "springStart",
-  "standings",
-  "slate",
-];
+const SAVED_FIELDS = ["version", "teams", "series", "projected", "standings", "slate"];
 
 // A field is saved only when the feed it comes from answered, so a partial read leaves it as the
 // last full one had it.
@@ -47,7 +54,6 @@ function listAnsweredFields(snapshot) {
     teams: hasField,
     series: hasField,
     projected: hasField,
-    springStart: !!snapshot.springStart,
     standings: !!snapshot.standings,
     slate: !!snapshot.slate,
   };

@@ -104,14 +104,10 @@ test("a malformed live answer leaves the schedule's coherent game state and name
 test("recorded season dates and starters reject malformed fields before slow-feed caching", () => {
   const season = structuredClone(RESPONSES.season);
   assert.equal(MLBSnapshot.validateFeedResponse("season", season), season);
-  season.seasons[0].springStartDate = "invalid";
+  season.seasons[0].regularSeasonEndDate = "invalid";
   assert.throws(
     () => MLBSnapshot.validateFeedResponse("season", season),
-    /Invalid sports data at springStart/,
-  );
-  assert.throws(
-    () => MLBSnapshot.buildSnapshot({ ...RESPONSES, season }, { season: 2026, now: NOW }),
-    /Invalid sports data at springStart/,
+    /Invalid sports data at regularSeasonEnd/,
   );
   const pitchers = structuredClone(PLAYOFFS.responses.pitchers);
   assert.equal(MLBSnapshot.validateFeedResponse("pitchers", pitchers), pitchers);
@@ -371,6 +367,27 @@ test("a loader that starts over on the same storage keeps what the last one read
   now += 30 * 1000;
   await createLoaderOnStorage().loadSnapshot(2026);
   assert.deepEqual(["schedule", ...SLOW_REQUESTS].map(mlb.countCalls), [2, 1, 1, 1, 1]);
+});
+
+/** @param {string} time */
+async function countSecondReadCalls(time) {
+  const mlb = createFakeMlb();
+  let now = Date.parse(time);
+  const loader = createSnapshotLoader({ fetchImpl: mlb.fetchImpl, now: () => now });
+  const first = await loader.loadSnapshot(2026);
+  assert.deepEqual(first.missing, []);
+  const before = mlb.calls.length;
+  now += 2 * 24 * HOUR_MS;
+  await loader.loadSnapshot(2026);
+  return mlb.calls.length - before;
+}
+
+test("once the calendar's year is past it, a season read whole is kept and never read again", async () => {
+  assert.equal(await countSecondReadCalls("2027-01-15T17:00:00Z"), 0);
+});
+
+test("in the calendar's own year, a season is read again once its feeds are old, even once next year's is current", async () => {
+  assert.ok((await countSecondReadCalls("2026-11-10T17:00:00Z")) > 0);
 });
 
 test("reminder verification refreshes game facts without rereading every league feed", async () => {

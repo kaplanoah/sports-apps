@@ -1,7 +1,7 @@
 import { isSameJson } from "#shared/compare.js";
 import { readEasternDay } from "#shared/days.js";
 import { nameScheduleKey } from "../../page/js/snapshot.js";
-import { nameTeam } from "../../page/js/series.js";
+import { hasPlayedGames, nameTeam } from "../../page/js/series.js";
 import { describeResult, describeWin, isPlayoffFinal } from "../../page/js/win-text.js";
 import {
   capNotifications,
@@ -20,17 +20,16 @@ const RECENT_MS = 12 * 60 * 60 * 1000;
 
 /** @param {number} year */
 export const nameSeasonKey = (year) => `seasons/${year}`;
-// The new year's season starts on the day of its first game, preseason included, as MLB's starts
-// with spring training, or once its standings have games played. Until then the last one's stays
-// current, its bracket and all, though the schedule already lists the new one's games.
-const hasSeasonStarted = (snapshot, now) =>
-  (!!snapshot.openingDay && readEasternDay(now).date >= snapshot.openingDay) ||
-  snapshot.standings.some((row) => row.wins + row.losses > 0);
+// A season is current once the league releases its schedule, which can come before the new year,
+// or once its standings have games played, should the schedule not answer. Until then the last
+// one's stays current, its bracket and all.
+const isSeasonReleased = (snapshot) => snapshot.listsSeason || hasPlayedGames(snapshot.standings);
 
 export async function loadCurrentSnapshot(loadSnapshot, now) {
   const { year } = readEasternDay(now);
-  const upcoming = await loadSnapshot(year);
-  return hasSeasonStarted(upcoming, now) ? upcoming : loadSnapshot(year - 1);
+  const thisYear = await loadSnapshot(year);
+  if (thisYear.listsNextSeason) return loadSnapshot(year + 1);
+  return isSeasonReleased(thisYear) ? thisYear : loadSnapshot(year - 1);
 }
 
 const STATE_ORDER = { pre: 0, live: 1, final: 2 };
@@ -165,12 +164,12 @@ async function saveSchedule(docs, snapshot) {
 
 // The league's schedule holds one season at a time, so once it lists the next season's games, the
 // season before has no games in it and keeps the ones it saved.
-/** @param {{ missing: string[], standIn?: string | null, hasNoScoreboardGame?: boolean, openingDay: string | null }} snapshot */
+/** @param {{ missing: string[], standIn?: string | null, hasNoScoreboardGame?: boolean, listsSeason: boolean }} snapshot */
 function readGameFeeds(snapshot) {
   const missing = new Set(snapshot.missing);
   const isStandIn = missing.has("scoreboard") && !!snapshot.standIn;
   const hasScores = !missing.has("scoreboard") || isStandIn || !!snapshot.hasNoScoreboardGame;
-  const hasSchedule = !missing.has("schedule") && !!snapshot.openingDay;
+  const hasSchedule = !missing.has("schedule") && snapshot.listsSeason;
   return { missing, isStandIn, hasGames: hasScores && hasSchedule };
 }
 
@@ -215,16 +214,28 @@ export const readUpdates = (docs, year) => docs.read(nameSeasonKey(year));
 
 export const readSchedule = (docs, year) => docs.read(nameScheduleKey(year));
 
-// A feed with nothing to send is idle, like the scoreboard before a game is due, which the league
-// may not send at all, so the page doesn't warn of it. Nor does it warn of the scoreboard while ESPN
-// covers it, before ESPN's scores stand in for a game it has started.
+const SEASON_FEEDS = ["bracket", "standings"];
+
+// A feed with nothing to send is idle, which the league may not send at all: the scoreboard before
+// a game is due, and the bracket and standings once the schedule lists a season none of whose
+// games has started.
+/**
+ * @param {{ hasScoreDue: boolean, isBeforeSeason?: boolean }} snapshot
+ * @param {string} feed
+ */
+const isIdleFeed = (snapshot, feed) =>
+  feed === "scoreboard"
+    ? !snapshot.hasScoreDue
+    : SEASON_FEEDS.includes(feed) && !!snapshot.isBeforeSeason;
+
+// The page doesn't warn of an idle feed, nor of the scoreboard while ESPN covers it, before ESPN's
+// scores stand in for a game it has started.
 export function describeSnapshotStatus(snapshot) {
   const missing = snapshot.missing || [];
-  const isIdle = (feed) => feed === "scoreboard" && !snapshot.hasScoreDue;
   return {
     error: missing.length ? "wnba_feeds_missing" : "",
     detail: missing.join(", "),
-    idle: missing.filter(isIdle).join(", "),
+    idle: missing.filter((feed) => isIdleFeed(snapshot, feed)).join(", "),
     standIn: snapshot.standIn || snapshot.scoreboardCover || "",
     reasons: describeFailures(snapshot.failures ?? {}),
   };
@@ -235,12 +246,12 @@ export const STATUS_FIELDS = { idle: "", standIn: "", reasons: "" };
 // An idle feed's failure, like the scoreboard's in the offseason, is no reason to look.
 /**
  * Why each feed that failed while a snapshot was read did, but for an idle one.
- * @param {{ failures?: Record<string, string>, hasScoreDue: boolean }} snapshot
+ * @param {{ failures?: Record<string, string>, hasScoreDue: boolean, isBeforeSeason?: boolean }} snapshot
  * @returns {Record<string, string>}
  */
-export const listFeedFailures = ({ failures = {}, hasScoreDue }) =>
+export const listFeedFailures = (snapshot) =>
   Object.fromEntries(
-    Object.entries(failures).filter(([feed]) => feed !== "scoreboard" || hasScoreDue),
+    Object.entries(snapshot.failures ?? {}).filter(([feed]) => !isIdleFeed(snapshot, feed)),
   );
 
 // A playoff final reads as the Updates box says it, and any other final as its result.

@@ -735,6 +735,62 @@ test("a store saves which season is current, and saves it again only when it cha
   );
 });
 
+test("a store never steps back from the season it says is current, as when a feed fails for an update", async () => {
+  const context = createDurableObjectContext();
+  let season = 2027;
+  const loaded = [];
+  const SeasonStore = createSeasonStore({
+    ...QUIET_LEAGUE,
+    loadCurrentSnapshot: (load) => load(season),
+  });
+  const clock = { now: NOW };
+  const store = new SeasonStore(
+    context.ctx,
+    {},
+    {
+      now: () => clock.now,
+      createLoadSnapshot: () => async (year) => {
+        loaded.push(year);
+        return { season: year };
+      },
+    },
+  );
+
+  await store.alarm();
+  season = 2026;
+  await fireNextAlarm(store, context, clock);
+
+  assert.deepEqual(await context.ctx.storage.get("live/current"), { season: 2027 });
+  assert.deepEqual(loaded, [2027, 2026, 2027]);
+});
+
+for (const kept of [2028, 2029])
+  test(`a store kept on ${kept}, more than a year ahead of the calendar, steps back to the season its league names`, async () => {
+    const context = createDurableObjectContext();
+    await context.ctx.storage.put("live/current", { season: kept });
+    const loaded = [];
+    const SeasonStore = createSeasonStore({
+      ...QUIET_LEAGUE,
+      loadCurrentSnapshot: (load) => load(2026),
+    });
+    const store = new SeasonStore(
+      context.ctx,
+      {},
+      {
+        now: () => NOW,
+        createLoadSnapshot: () => async (year) => {
+          loaded.push(year);
+          return { season: year };
+        },
+      },
+    );
+
+    await store.alarm();
+
+    assert.deepEqual(await context.ctx.storage.get("live/current"), { season: 2026 });
+    assert.deepEqual(loaded, [2026]);
+  });
+
 test("a league reads through the fetch it's handed, and keeps what it reads in the store's storage, under keys its paths can't name", async () => {
   const context = createDurableObjectContext();
   const SeasonStore = createSeasonStore({

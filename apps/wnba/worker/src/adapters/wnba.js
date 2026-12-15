@@ -100,27 +100,21 @@ function readGameSeason(id) {
   return SEASON_GAME_ID.test(String(id)) ? (readGameFacts(id).season ?? null) : null;
 }
 
-// The Games view leaves out the preseason, but the season starts with its first game.
+// The Games view leaves out the preseason, but a preseason game is still one of its season's.
 /** @param {string} id */
 export function readAnyGameSeason(id) {
   return readGameFacts(id).season ?? null;
 }
 
 /**
- * The league's day of the season's first game, its preseason's first when it has one, or null
- * while the schedule lists none of its games.
+ * Whether the schedule lists any of a season's games, its preseason's too.
  * @param {any} schedule
  * @param {number} season
- * @returns {string | null}
  */
-function readOpeningDay(schedule, season) {
-  const starts = (schedule?.leagueSchedule?.gameDates ?? [])
+const listsSeasonGames = (schedule, season) =>
+  (schedule?.leagueSchedule?.gameDates ?? [])
     .flatMap((day) => day.games)
-    .filter((game) => readAnyGameSeason(game.gameId) === season)
-    .map((game) => Date.parse(game.gameDateTimeUTC))
-    .filter(Number.isFinite);
-  return starts.length ? readEasternDay(Math.min(...starts)).date : null;
-}
+    .some((game) => readAnyGameSeason(game.gameId) === season);
 
 const GAME_STATES = { 1: "pre", 2: "live", 3: "final" };
 
@@ -244,7 +238,8 @@ function readStandingsRows(response) {
     .sort((first, second) => first.place - second.place);
 }
 
-// The schedule and the scoreboard hold the last season's games until the league starts the next.
+// The schedule holds the last season's games until the league releases the next one's, and the
+// scoreboard holds them until the next one starts.
 const listSeasonGames = (games, season) =>
   games.filter((game) => readGameSeason(game.gameId) === season);
 
@@ -692,6 +687,7 @@ export function buildSnapshot(responses, { season, now = Date.now() }) {
     isIfNeeded: isStillIfNeeded(game, seriesById),
   }));
   const games = seasonGames.filter(isPlayoffGame);
+  const listsSeason = listsSeasonGames(responses.schedule, season);
   return validateSportsData(BasketballSnapshot, {
     version: SNAPSHOT_VERSION,
     season,
@@ -711,7 +707,10 @@ export function buildSnapshot(responses, { season, now = Date.now() }) {
     // Without the schedule, which says when each game starts, a score may be due.
     hasScoreDue:
       !responses.schedule || seasonGames.some((game) => isScoreDue(game, seriesById, now)),
-    openingDay: readOpeningDay(responses.schedule, season),
+    // The stats site has no bracket or standings for a season before its first game.
+    isBeforeSeason: listsSeason && seasonGames.every((game) => game.state === "pre"),
+    listsSeason,
+    listsNextSeason: listsSeasonGames(responses.schedule, season + 1),
   });
 }
 

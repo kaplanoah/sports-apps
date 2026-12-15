@@ -286,27 +286,23 @@ function nameMlbFeed(url) {
   return searchParams.has("gameType") ? "seasonGames" : "schedule";
 }
 
-function createQuietMlbStore(time = "2026-10-30T12:00:00Z") {
-  const fixture = JSON.parse(
-    readFileSync(new URL("./fixtures/2026-09-24-evening.json", import.meta.url), "utf8"),
-  );
-  fixture.responses.schedule = { dates: [] };
-  fixture.responses.postseason = { dates: [] };
-  fixture.responses.seasonGames = JSON.parse(
-    readFileSync(new URL("./fixtures/2026-10-09-season.json", import.meta.url), "utf8"),
-  ).responses.seasonGames;
+const readFixtureResponses = (name) =>
+  JSON.parse(readFileSync(new URL(`./fixtures/${name}.json`, import.meta.url), "utf8")).responses;
+
+/**
+ * A store whose MLB answers each feed as `answerFeed` says, by its name and address.
+ * @param {string} time
+ * @param {(name: string, url: URL) => unknown} answerFeed
+ */
+function createMlbStore(time, answerFeed) {
   const clock = { now: Date.parse(time) };
   const downFeeds = new Set();
   const reads = new Map();
   const fetchImpl = async (url) => {
     const name = nameMlbFeed(url);
     reads.set(name, (reads.get(name) ?? 0) + 1);
-    if (
-      downFeeds.has(name) ||
-      (downFeeds.has("upcoming") && new URL(url).pathname.includes("/seasons/2027"))
-    )
-      return new Response("", { status: 503 });
-    return Response.json(fixture.responses[name]);
+    if (downFeeds.has(name)) return new Response("", { status: 503 });
+    return Response.json(answerFeed(name, new URL(url)));
   };
   const { ctx, stored } = createDurableObjectContext();
   const storage = createMemoryStorage();
@@ -323,10 +319,43 @@ function createQuietMlbStore(time = "2026-10-30T12:00:00Z") {
   return { clock, downFeeds, reads, stored, restartStore };
 }
 
+// MLB has yet to list the next season's games, so the last one stays current into the new year.
+function createQuietMlbStore(time = "2026-10-30T12:00:00Z") {
+  const responses = {
+    ...readFixtureResponses("2026-09-24-evening"),
+    schedule: { dates: [] },
+    postseason: { dates: [] },
+    seasonGames: readFixtureResponses("2026-10-09-season").seasonGames,
+  };
+  return createMlbStore(time, (name, url) =>
+    name === "seasonGames" && url.searchParams.get("season") === "2027"
+      ? { dates: [] }
+      : responses[name],
+  );
+}
+
+// The last season's World Series is over and the next season's games are listed, so the next
+// season is current while the last one, read first, holds its finals.
+function createNovemberMlbStore() {
+  const lastSeason = readFixtureResponses("2025-final");
+  const nextSeason = readFixtureResponses("2026-09-24-evening");
+  const { seasonGames } = readFixtureResponses("2026-10-09-season");
+  return createMlbStore("2025-11-10T17:00:00Z", (name, url) => {
+    const isLastSeason =
+      url.pathname.includes("/seasons/2025") || url.searchParams.get("season") === "2025";
+    if (name === "schedule")
+      return {
+        dates: url.searchParams.get("startDate") < "2025-11" ? lastSeason.postseason.dates : [],
+      };
+    if (name === "seasonGames") return seasonGames;
+    if (name === "postseason") return isLastSeason ? lastSeason.postseason : { dates: [] };
+    return isLastSeason && lastSeason[name] ? lastSeason[name] : nextSeason[name];
+  });
+}
+
 for (const time of ["2026-10-30T12:00:00Z", "2027-01-10T12:00:00Z"]) {
   test(`a quiet MLB day keeps its regular request budget at ${time}`, async () => {
-    const { clock, reads, downFeeds, stored, restartStore } = createQuietMlbStore(time);
-    downFeeds.add("upcoming");
+    const { clock, reads, stored, restartStore } = createQuietMlbStore(time);
     const dayMs = 24 * 60 * 60_000;
     const firstAt = clock.now;
     assert.equal(await restartStore().updateSeasonWhenDue(clock.now), firstAt + dayMs);
@@ -344,6 +373,20 @@ for (const time of ["2026-10-30T12:00:00Z", "2027-01-10T12:00:00Z"]) {
       assert.equal(reads.get(name), 2 * firstReads.get(name));
   });
 }
+
+test("once the World Series is over and the next season is current, a quiet day keeps its regular request budget, with the last season's finals no reason to read again", async () => {
+  const { clock, reads, stored, restartStore } = createNovemberMlbStore();
+  const dayMs = 24 * 60 * 60_000;
+  const firstAt = clock.now;
+  assert.equal(await restartStore().updateSeasonWhenDue(clock.now), firstAt + dayMs);
+  assert.equal(stored.get("live/current").season, 2026);
+  assert.deepEqual(stored.get("live/feeds")?.failing ?? {}, {});
+  const firstReads = new Map(reads);
+  clock.now = firstAt + dayMs;
+  assert.equal(await restartStore().updateSeasonWhenDue(clock.now), clock.now + dayMs);
+  for (const name of ["standings", "pitchers"])
+    assert.equal(reads.get(name) ?? 0, 2 * (firstReads.get(name) ?? 0), name);
+});
 
 test("MLB slow-feed failures schedule retries and retain saved data through restarts", async (t) => {
   for (const failedFeed of ["season", "seasonGames", "standings", "postseason"]) {

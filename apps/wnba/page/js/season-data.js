@@ -1,4 +1,3 @@
-import { readEasternDay } from "#shared/days.js";
 import { listSeasonYears } from "#shared/season-picker.js";
 import { createSeasonPicks, createSeasonReader, isReadableSeason } from "#shared/season-reader.js";
 import { namePlayerIndexKey, readPlayerIndex } from "#shared/page-search.js";
@@ -76,7 +75,6 @@ export function startSeasonData({ showChange, showStamp, showCurrentYear, showUn
     readPick: () => session.pickedYear,
     version: SNAPSHOT_VERSION,
     showUnreadable,
-    guessYear: (now) => readEasternDay(now).year,
     keepSeason: (year, season) => {
       if (year !== session.year) session.schedule = null;
       Object.assign(session, { year, pickedYear: year, season, problem: "" });

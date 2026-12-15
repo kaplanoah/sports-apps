@@ -12,6 +12,7 @@ import {
 import { listFailureReasons, noteFeedFailures } from "./feed-failures.js";
 import { createGameReminders } from "./game-reminders.js";
 import { isSameJson } from "../page/compare.js";
+import { readEasternDay } from "../page/days.js";
 import { isStoreDocumentPath, isStoreName } from "../page/store-path.js";
 import { createPushService } from "./push.js";
 import { describeError, respondError, respondJson, respondMethodNotAllowed } from "./responses.js";
@@ -121,6 +122,10 @@ const MAX_LISTED = 100;
 const STATUS_KEY = "live/status";
 // Which season the league's updates are for, so pages never go by their own clocks.
 const CURRENT_SEASON_KEY = "live/current";
+// No season is current more than a year ahead of the calendar, so a store kept on a later one by
+// mistake steps back to the one its league names.
+const isPossiblyCurrent = (/** @type {number} */ season, /** @type {number} */ now) =>
+  season <= readEasternDay(now).year + 1;
 const FEEDS_KEY = "live/feeds";
 // The whole league failing to load counts as a feed of its own beside the ones a snapshot names.
 const LEAGUE_FEED = "league";
@@ -586,12 +591,14 @@ export function createSeasonStore(league) {
       if (alarmAt === null || dueAt < alarmAt) await this.ctx.storage.setAlarm(dueAt);
     }
 
+    // A season once current stays current, since a league tells its next one from its feeds, and
+    // one that fails for an update would hand pages the season before.
     /** @param {{ verify?: boolean }} [options] */
-    loadCurrentSnapshot({ verify = false } = {}) {
-      return league.loadCurrentSnapshot(
-        (season) => this.loadSnapshot(season, { verify }),
-        this.now(),
-      );
+    async loadCurrentSnapshot({ verify = false } = {}) {
+      const load = (/** @type {number} */ season) => this.loadSnapshot(season, { verify });
+      const snapshot = await league.loadCurrentSnapshot(load, this.now());
+      const kept = (await this.docs.read(CURRENT_SEASON_KEY))?.season ?? snapshot.season;
+      return kept > snapshot.season && isPossiblyCurrent(kept, this.now()) ? load(kept) : snapshot;
     }
 
     // A schedule saved before it had a due time reads as due, as does one an earlier release saved,

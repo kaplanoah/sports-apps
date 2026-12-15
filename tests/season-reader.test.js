@@ -1,4 +1,4 @@
-import test from "node:test";
+import test, { afterEach, mock } from "node:test";
 import assert from "node:assert/strict";
 import { createSeasonPicks, createSeasonReader } from "../shared/page/season-reader.js";
 import { createFakeStore } from "./fake-store.js";
@@ -6,8 +6,13 @@ import { settle } from "./settle.js";
 
 const SEASON_2026 = { year: 2026, games: ["opener"] };
 const SEASON_2027 = { year: 2027, games: ["next opener"] };
+const IN_2026 = Date.parse("2026-12-14T17:00:00Z");
+const IN_2027 = Date.parse("2027-01-15T17:00:00Z");
+
+afterEach(() => mock.restoreAll());
 
 function startReader(documents, options = {}) {
+  mock.method(Date, "now", () => options.now ?? IN_2026);
   const { store, deliver, holdReads } = createFakeStore(documents, options);
   const shown = {
     year: null,
@@ -23,7 +28,6 @@ function startReader(documents, options = {}) {
     readPick: options.readPick,
     version: 1,
     showUnreadable: () => shown.unreadable++,
-    guessYear: () => options.guessedYear ?? 2026,
     keepSeason: (year, season) => Object.assign(shown, { year, season }),
     showChange: () => shown.changes++,
     showStatus: (status) => {
@@ -47,10 +51,10 @@ test("the page loads the season the store says is current, without redrawing for
   assert.deepEqual([shown.year, shown.season, shown.changes], [2026, SEASON_2026, 0]);
 });
 
-test("until the store says which season is current, the clock's guess is, once it has a record", async () => {
+test("until the store says which season is current, the calendar's is, once it has a record", async () => {
   const { reader, shown } = startReader(
     { "seasons/2027": SEASON_2027, "seasons/2026": SEASON_2026 },
-    { guessedYear: 2027 },
+    { now: IN_2027 },
   );
 
   await reader.loadSeason();
@@ -58,8 +62,8 @@ test("until the store says which season is current, the clock's guess is, once i
   assert.equal(shown.year, 2027);
 });
 
-test("a guess the store has no record for falls back to the season before", async () => {
-  const { reader, shown } = startReader({ "seasons/2026": SEASON_2026 }, { guessedYear: 2027 });
+test("a calendar year the store has no record for falls back to the season before", async () => {
+  const { reader, shown } = startReader({ "seasons/2026": SEASON_2026 }, { now: IN_2027 });
 
   await reader.loadSeason();
 
