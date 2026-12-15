@@ -1,5 +1,5 @@
 // The store hands documents back with their keys sorted, so key order must not count as a change.
-function serializeCanonically(value) {
+export function serializeCanonically(value) {
   if (Array.isArray(value)) return `[${value.map(serializeCanonically).join(",")}]`;
   if (value && typeof value === "object") {
     const entries = Object.keys(value)

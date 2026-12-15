@@ -13,25 +13,43 @@ const PREVIEW_REUSE_MS = 10 * 60 * 1000;
 // Highlights post over hours, so a sheet opened again in the next minute reuses them.
 const HIGHLIGHTS_REUSE_MS = 60 * 1000;
 
-/** @typedef {{ id: string, away: string, home: string, start: string }} GameRead */
+/** @typedef {import("./games-view.js").Game} Game */
 
 /**
- * The query that names a game to the Worker's reads of it.
- * @param {GameRead} game
+ * A game's teams, as the Worker's reads name them.
+ * @param {Game} game
  */
-const nameGameQuery = ({ id, away, home, start }) => new URLSearchParams({ id, away, home, start });
+const nameTeams = (game) => ({
+  away: /** @type {string} */ (game.away.team),
+  home: /** @type {string} */ (game.home.team),
+});
 
-/** @param {GameRead} game */
+/**
+ * The query that names a game to the Worker's reads of it, by its id, teams, and start.
+ * @param {Game} game
+ */
+const nameGameQuery = (game) =>
+  new URLSearchParams({
+    id: game.id,
+    ...nameTeams(game),
+    start: /** @type {string} */ (game.start),
+  });
+
+/** @param {Game} game */
 export function fetchBoxScore(game) {
-  return fetchFromWorker(`box-score?${nameGameQuery(game)}`, {
+  const query = nameGameQuery(game);
+  query.set("season", String(game.season));
+  return fetchFromWorker(`box-score?${query}`, {
     reuseMs: BOX_SCORE_REUSE_MS,
     timeoutMs: SHEET_FETCH_TIMEOUT_MS,
     isExpected: (body) => body.id === game.id,
   });
 }
 
-/** @param {{ season: number, away: string, home: string }} game */
-export function fetchPreview({ season, away, home }) {
+/** @param {Game} game */
+export function fetchPreview(game) {
+  const { season } = game;
+  const { away, home } = nameTeams(game);
   const query = new URLSearchParams({ season: String(season), away, home });
   return fetchFromWorker(`preview?${query}`, {
     reuseMs: PREVIEW_REUSE_MS,
@@ -40,17 +58,18 @@ export function fetchPreview({ season, away, home }) {
   });
 }
 
-/** @param {GameRead} game */
+/** @param {Game} game */
 export function fetchLead(game) {
   const { away, home, start } = game;
   return fetchFromWorker(`lead?${nameGameQuery(game)}`, {
     reuseMs: BOX_SCORE_REUSE_MS,
     timeoutMs: SHEET_FETCH_TIMEOUT_MS,
-    isExpected: (body) => body.away === away && body.home === home && body.start === start,
+    isExpected: (body) =>
+      body.away === away.team && body.home === home.team && body.start === start,
   });
 }
 
-/** @param {GameRead} game */
+/** @param {Game} game */
 export function fetchHighlights(game) {
   return fetchFromWorker(`highlights?${nameGameQuery(game)}`, {
     reuseMs: HIGHLIGHTS_REUSE_MS,

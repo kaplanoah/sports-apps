@@ -128,11 +128,15 @@ test("a regular-season game on the scoreboard is a team's game now, with its clo
   );
 });
 
+// Games that start together go by id, so every list of the season orders them alike.
+const isListedAfter = (earlier, later) =>
+  earlier.start < later.start || (earlier.start === later.start && earlier.id < later.id);
+
 test("the schedule lists every game of the season in order, with only a final's score and status, and a game under way as before it started", () => {
   const { schedule } = buildWithWholeSeason(addToScoreboard(SEATTLE_AT_CHICAGO));
   assert.ok(schedule.length > 300);
   assert.ok(
-    schedule.every((game, index) => index === 0 || game.start >= schedule[index - 1].start),
+    schedule.every((game, index) => index === 0 || isListedAfter(schedule[index - 1], game)),
   );
   assert.ok(schedule.every((game) => !/^101/.test(game.id)));
   const seattle = schedule.find((game) => game.id === "1022600325");
@@ -434,6 +438,15 @@ test("polling follows a team's game now as closely as a playoff game", () => {
   const snapshot = buildWithWholeSeason(addToScoreboard(SEATTLE_AT_CHICAGO));
   assert.ok(snapshot.games.every((game) => game.state !== "live"));
   assert.equal(WNBASnapshot.choosePollDelay(snapshot, now), 15 * 1000);
+});
+
+test("polling follows a game ESPN has under way as closely as one the league's feeds say is", () => {
+  const now = Date.parse(AFTERNOON.now);
+  const snapshot = buildAfternoon();
+  const lateGame = snapshot.games.find((game) => game.id === "1042600132");
+  assert.ok(snapshot.games.every((game) => game.state !== "live"));
+  const espn = { games: [{ ...lateGame, state: "live" }] };
+  assert.equal(WNBASnapshot.choosePollDelay({ ...snapshot, espn }, now), 15 * 1000);
 });
 
 test("the scheduled starts take in each team's nearest games as well as the playoffs'", () => {

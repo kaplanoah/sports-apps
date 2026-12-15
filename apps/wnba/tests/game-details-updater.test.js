@@ -31,6 +31,8 @@ const STATUS_KEY = "games/status";
 const listDetailWrites = (docs) => docs.writes.filter((key) => key !== STATUS_KEY);
 const VALKYRIES_AT_WINGS = {
   id: "1042600112",
+  season: 2026,
+  isCupFinal: false,
   state: "final",
   start: LEAD.game.start,
   away: { team: "GSV" },
@@ -38,6 +40,8 @@ const VALKYRIES_AT_WINGS = {
 };
 const ACES_AT_FEVER = {
   id: "1042600122",
+  season: 2026,
+  isCupFinal: false,
   state: "final",
   start: "2026-09-29T22:30:00Z",
   away: { team: "LVA" },
@@ -154,9 +158,17 @@ test("a final's box score and lead from the store are the ones the league and ES
   await runJob();
 
   for (const game of [VALKYRIES_AT_WINGS, ACES_AT_FEVER]) {
-    const params = { id: game.id, away: game.away.team, home: game.home.team, start: game.start };
+    const params = {
+      id: game.id,
+      away: game.away.team,
+      home: game.home.team,
+      start: game.start,
+      season: String(game.season),
+    };
     const fromStore = await askWorker("box-score", params, docs);
-    const fromLeague = await askWorker("box-score", params);
+    const fromLeague = await askWorker("box-score", params, {
+      read: (/** @type {string} */ key) => (key.startsWith("games/") ? null : docs.read(key)),
+    });
     assert.equal(fromStore.status, 200);
     assert.deepEqual(fromStore.body, fromLeague.body);
     assert.deepEqual(fromStore.requests, []);
@@ -249,6 +261,7 @@ const listFinals = (year, count) =>
   Array.from({ length: count }, (_, index) => ({
     ...ACES_AT_FEVER,
     id: `10${year % 100}${String(index).padStart(6, "0")}`,
+    season: year,
     start: `${year}-09-${String(index + 10).padStart(2, "0")}T23:00:00Z`,
   }));
 
@@ -301,6 +314,20 @@ test("each team's last game is kept too, from the regular season as from the pla
     nameBoxScoreRequest(seattlesLast.id),
   ]);
   assert.ok(docs.stored.has(`games/${seattlesLast.id}`));
+});
+
+test("a game the season's games hold as final keeps its box score while a team's nearest still hold it as live", async () => {
+  const { docs, runJob } = createRun({
+    seasons: { 2026: [ACES_AT_FEVER] },
+    nearest: { 2026: [{ ...ACES_AT_FEVER, state: "live" }] },
+    answer: (url) =>
+      url.includes("/boxscore/") ? GAMES.boxScores[ACES_AT_FEVER.id] : { events: [] },
+  });
+
+  await runJob();
+
+  const saved = await docs.read(`games/${ACES_AT_FEVER.id}`);
+  assert.equal(saved?.boxScore?.state, "final");
 });
 
 test("a read that fails keeps what was saved, and is tried again every ten minutes for two hours", async () => {
@@ -380,6 +407,23 @@ test("a final's box score is kept from ESPN's while the league refuses it, with 
   wait(10);
   await runJob();
   assert.deepEqual(takeRequests(), []);
+});
+
+test("a final kept from ESPN's takes its Cup Final from the game as stored", async () => {
+  const { eventId, scoreboard, summary } = ESPN.games[ACES_AT_FEVER.id];
+  for (const isCupFinal of [true, false]) {
+    const { docs, runJob } = createRun({
+      seasons: { 2026: [{ ...ACES_AT_FEVER, isCupFinal }] },
+      answer: (url) =>
+        ({
+          [nameScoreboardRequest(ACES_AT_FEVER.start)]: scoreboard,
+          [nameSummaryRequest(eventId)]: summary,
+        })[url],
+    });
+    await runJob();
+    const saved = await docs.read(`games/${ACES_AT_FEVER.id}`);
+    assert.deepEqual([saved.boxScore.source, saved.boxScore.isCupFinal], ["espn", isCupFinal]);
+  }
 });
 
 test("a final kept from ESPN's is read every ten minutes for two hours and then every hour while the league refuses it, until the league's replaces it", async () => {
@@ -525,4 +569,49 @@ test("each run saves its status: when it ran, how many requests it made, and a r
   assert.equal(read.ranAt, new Date(NOW + 10 * MINUTE_MS).toISOString());
   assert.equal(read.requests, 2);
   assert.deepEqual(read.lastFailure, failed.lastFailure);
+});
+
+test("a final's read keeps a lead saved while it ran beside the box score it read, and is read again", async () => {
+  const key = `games/${VALKYRIES_AT_WINGS.id}`;
+  const { docs, runJob, wait, takeRequests } = createRun({
+    kept: { [key]: { boxScore: null, lead: null } },
+    seasons: { 2026: [{ ...VALKYRIES_AT_WINGS, end: new Date(END).toISOString() }] },
+  });
+  const readDoc = docs.read;
+  let isSaved = false;
+  docs.read = async (readKey) => {
+    const value = await readDoc(readKey);
+    if (readKey === key && !isSaved) {
+      isSaved = true;
+      await docs.update(key, (latest) => ({ ...latest, lead: "newer" }));
+    }
+    return value;
+  };
+
+  await runJob();
+
+  const kept = docs.stored.get(key);
+  assert.equal(kept.lead, "newer");
+  assert.ok(kept.boxScore, "the box score it read lands beside the newer lead");
+  takeRequests();
+  wait(10);
+  await runJob();
+  assert.ok(takeRequests().length, "a read that lost its lead is read again");
+});
+
+test("a final whose stored details carry the store's own facts counts as read whole", async () => {
+  const key = `games/${VALKYRIES_AT_WINGS.id}`;
+  const { runJob, wait, takeRequests } = createRun({
+    kept: { [key]: { boxScore: null, lead: null, season: 2026, isCupFinal: false } },
+    seasons: { 2026: [{ ...VALKYRIES_AT_WINGS, end: new Date(END).toISOString() }] },
+  });
+  await runJob();
+  wait(5);
+  await runJob();
+  wait(10);
+  await runJob();
+  takeRequests();
+  wait(10);
+  await runJob();
+  assert.deepEqual(takeRequests(), []);
 });

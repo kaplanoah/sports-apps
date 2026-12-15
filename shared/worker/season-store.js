@@ -1,4 +1,5 @@
 import { countClaudeCalls } from "./claude.js";
+import { mergeReadDetails } from "./detail-merge.js";
 import { DETAIL_ANSWER_PREFIX } from "./detail-reads.js";
 import { nameStoredFeedKey } from "./feed-keeper.js";
 import { createIdentityDocuments } from "./identity-documents.js";
@@ -10,8 +11,17 @@ import {
 } from "./request-budget.js";
 import { listFailureReasons, noteFeedFailures } from "./feed-failures.js";
 import { createGameReminders } from "./game-reminders.js";
+import { describePartOrigins, nameProvenanceKey, recordPartOrigins } from "./part-provenance.js";
+import { mergeDocument } from "./source-merge.js";
+import { PartOriginChanges, validateSportsData } from "./sports-schema.js";
 import { isSameJson } from "../page/compare.js";
-import { isStoreDocumentPath, isStoreName } from "../page/store-path.js";
+import { readEasternDay } from "../page/days.js";
+import {
+  CURRENT_SEASON_PATH,
+  STATUS_PATH,
+  isStoreDocumentPath,
+  isStoreName,
+} from "../page/store-path.js";
 import { createPushService } from "./push.js";
 import { describeError, respondError, respondJson, respondMethodNotAllowed } from "./responses.js";
 
@@ -78,8 +88,16 @@ import { describeError, respondError, respondJson, respondMethodNotAllowed } fro
  * @property {(collection: string) => Promise<any[]>} list
  * @property {(key: string, document: object) => Promise<void>} write
  * @property {(key: string, change: (document: any) => object | null) => Promise<void>} update
- * @property {(key: string, previous: object, document: object, options?: { identityGuards: import("./identity.js").IdentityGuard[] }) => Promise<boolean>} replaceIfUnchanged
+ * @property {(key: string, previous: object, document: object, options?: ReplaceOptions) => Promise<boolean>} replaceIfUnchanged
+ * @property {(key: string, merge: import("./source-merge.js").DocumentMerge) => Promise<boolean>} merge
+ *   saves the sources' fresh answers onto the document, and answers whether it holds them
  * @property {(key: string) => Promise<void>} remove
+ */
+
+/**
+ * A guarded replacement validates its identity guards in the transaction that saves the document.
+ * @typedef {object} ReplaceOptions
+ * @property {import("./identity.js").IdentityGuard[]} [identityGuards]
  */
 
 /**
@@ -104,6 +122,8 @@ import { describeError, respondError, respondJson, respondMethodNotAllowed } fro
  * @property {(change: { before: Updates, after: Updates, snapshot: Snapshot, now: number }) => object[]} listNotifications
  * @property {(snapshot: Snapshot) => ReturnType<typeof import("../page/reminder-games.js").listTimedReminderGames>} [listReminderGames]
  * @property {string} [detailsCollection] where the details of the games pages have open are kept
+ * @property {string[]} [detailFields] the fields of those details that a read settles on its own;
+ *   without them a game's details are one whole
  * @property {(options: { fetchImpl: typeof fetch }) => (id: string, snapshot: Snapshot, stored: any, readDoc: SeasonDocuments["read"]) => Promise<object | null>} [createLoadDetails]
  *   reads a game's details, or answers null while it needs none
  * @property {(context: DetailContext) => (url: URL) => Promise<Response | null>} [createReadDetail]
@@ -115,9 +135,11 @@ import { describeError, respondError, respondJson, respondMethodNotAllowed } fro
 
 export const LEAGUE_READS_COUNT = "leagueReads";
 const MAX_LISTED = 100;
-const STATUS_KEY = "live/status";
-// Which season the league's updates are for, so pages never go by their own clocks.
-const CURRENT_SEASON_KEY = "live/current";
+const MERGE_ATTEMPTS = 3;
+// No season is current more than a year ahead of the calendar, so a store kept on a later one by
+// mistake steps back to the one its league names.
+const isPossiblyCurrent = (/** @type {number} */ season, /** @type {number} */ now) =>
+  season <= readEasternDay(now).year + 1;
 const FEEDS_KEY = "live/feeds";
 // The whole league failing to load counts as a feed of its own beside the ones a snapshot names.
 const LEAGUE_FEED = "league";
@@ -153,6 +175,15 @@ function sortKeys(value) {
       .sort()
       .map((key) => [key, sortKeys(value[key])]),
   );
+}
+
+async function savePartOrigins(transaction, key, changes) {
+  const provenanceKey = nameProvenanceKey(key);
+  const saved = (await transaction.get(provenanceKey)) ?? null;
+  const provenance = sortKeys(recordPartOrigins(saved, changes));
+  if (isSameJson(saved, provenance)) return;
+  if (Object.keys(provenance.parts).length) await transaction.put(provenanceKey, provenance);
+  else await transaction.delete(provenanceKey);
 }
 
 function readPath(pathname) {
@@ -322,6 +353,7 @@ export function createSeasonStore(league) {
         update: (key, change) => this.updateDoc(key, change),
         replaceIfUnchanged: (key, previous, document, options) =>
           this.replaceDocIfUnchanged(key, previous, document, options),
+        merge: (key, merge) => this.mergeDoc(key, merge),
         remove: (key) => this.deleteDoc(key),
       };
       this.readDetail = league.createReadDetail?.({
@@ -447,27 +479,46 @@ export function createSeasonStore(league) {
      * @param {(doc: any) => any} change
      */
     updateDoc(key, change) {
-      const updating = (this.docUpdates.get(key) ?? Promise.resolve()).then(async () => {
+      return this.queueDocChange(key, async () => {
         const doc = change((await this.ctx.storage.get(key)) ?? null);
         if (doc) await this.putDoc(key, doc);
       });
-      this.docUpdates.set(
-        key,
-        updating.catch(() => {}),
-      );
-      return updating;
     }
 
-    async replaceDocIfUnchanged(key, previous, document, options = undefined) {
+    /**
+     * @template T
+     * @param {string} key
+     * @param {() => Promise<T>} step
+     * @returns {Promise<T>}
+     */
+    queueDocChange(key, step) {
+      const queued = (this.docUpdates.get(key) ?? Promise.resolve()).then(step);
+      this.docUpdates.set(
+        key,
+        queued.then(
+          () => {},
+          () => {},
+        ),
+      );
+      return queued;
+    }
+
+    /**
+     * @param {string} key
+     * @param {object} previous
+     * @param {object} document
+     * @param {ReplaceOptions} [options]
+     */
+    async replaceDocIfUnchanged(key, previous, document, options = {}) {
       const data = sortKeys(document);
       let changed = false;
-      const replacing = (this.docUpdates.get(key) ?? Promise.resolve()).then(() =>
+      const matched = await this.queueDocChange(key, () =>
         this.ctx.storage.transaction(async (transaction) => {
           const latest = await transaction.get(key);
           if (!isSameJson(latest, previous)) return false;
           if (
-            options !== undefined &&
-            !(await this.identities?.lookup.validateGuards(transaction, options?.identityGuards))
+            Object.hasOwn(options, "identityGuards") &&
+            !(await this.identities?.lookup.validateGuards(transaction, options.identityGuards))
           )
             return false;
           if (!isSameJson(latest, data)) {
@@ -477,20 +528,114 @@ export function createSeasonStore(league) {
           return true;
         }),
       );
-      this.docUpdates.set(
-        key,
-        replacing.then(
-          () => {},
-          () => {},
-        ),
-      );
-      const matched = await replacing;
       if (changed) this.announceChange(key, data);
       return matched;
     }
 
+    /**
+     * @param {string} key
+     * @param {import("./source-merge.js").DocumentMerge} merge
+     */
+    mergeDoc(key, merge) {
+      return this.queueDocChange(key, () => this.saveMerge(key, merge));
+    }
+
+    // A part whose guards stopped holding is refused and the merge tried again without it, which
+    // ends since each refusal rules out one source's answer for one part. A write landing between
+    // the merge's read and its save has it read again, a few times at most.
+    /**
+     * @param {string} key
+     * @param {import("./source-merge.js").DocumentMerge} merge
+     */
+    async saveMerge(key, merge) {
+      /** @type {import("./source-merge.js").RefusedPart[]} */
+      const refused = [];
+      let conflicts = 0;
+      while (conflicts < MERGE_ATTEMPTS) {
+        const outcome = await this.commitMerge(key, merge, refused);
+        if (outcome === "conflict") conflicts += 1;
+        else if (outcome !== "refused") return outcome === "saved";
+      }
+      return false;
+    }
+
+    /**
+     * @param {string} key
+     * @param {import("./source-merge.js").DocumentMerge} merge
+     * @param {import("./source-merge.js").RefusedPart[]} refused
+     * @returns {Promise<"saved" | "empty" | "conflict" | "refused">}
+     */
+    async commitMerge(key, merge, refused) {
+      const saved = (await this.ctx.storage.get(key)) ?? null;
+      const provenance = (await this.ctx.storage.get(nameProvenanceKey(key))) ?? null;
+      const identities = this.identities;
+      const merged = await mergeDocument(merge, saved, provenance, {
+        refused,
+        prepare: identities && ((document) => identities.addDocumentFacts(key, document)),
+      });
+      if (!merged.document) return "empty";
+      if (await this.refuseStaleParts(this.ctx.storage, merged, refused)) return "refused";
+      const prepared = identities
+        ? await identities.prepareDocumentWrite(key, merged.document, saved ?? undefined)
+        : { document: merged.document, failure: null };
+      const data = sortKeys(prepared.document);
+      const origins = validateSportsData(
+        PartOriginChanges,
+        await describePartOrigins(merge.readParts(data), merged.sources, merge.at),
+      );
+      /** @type {"saved" | "conflict" | "refused"} */
+      let outcome = "saved";
+      const condition = {
+        admits: async (/** @type {any} */ transaction, /** @type {any} */ current) => {
+          if (!isSameJson(current ?? null, saved)) outcome = "conflict";
+          else if (await this.refuseStaleParts(transaction, merged, refused)) outcome = "refused";
+          else outcome = "saved";
+          return outcome === "saved";
+        },
+        saveBeside: (/** @type {any} */ transaction) => savePartOrigins(transaction, key, origins),
+      };
+      const changed = identities
+        ? await identities.publishDocument(
+            key,
+            data,
+            merged.document,
+            saved ?? undefined,
+            prepared.failure,
+            condition,
+          )
+        : await this.ctx.storage.transaction(async (transaction) => {
+            const current = await transaction.get(key);
+            if (!(await condition.admits(transaction, current))) return false;
+            const isChanging = !isSameJson(current, data);
+            if (isChanging) await transaction.put(key, data);
+            await condition.saveBeside(transaction);
+            return isChanging;
+          });
+      if (changed) this.announceChange(key, data);
+      return outcome;
+    }
+
+    /**
+     * Adds to `refused` each part whose source's guards no longer hold, and says whether any did.
+     * A store without identities can check no guard, so every guarded part is refused.
+     * @param {any} reader storage or a transaction
+     * @param {{ sources: Record<string, string | null>, guards: Record<string, import("./identity.js").IdentityGuard[]> }} merged
+     * @param {import("./source-merge.js").RefusedPart[]} refused
+     */
+    async refuseStaleParts(reader, merged, refused) {
+      let isAnyStale = false;
+      for (const [name, guards] of Object.entries(merged.guards)) {
+        if (await this.identities?.lookup.validateGuards(reader, guards)) continue;
+        refused.push({ name, source: /** @type {string} */ (merged.sources[name]) });
+        isAnyStale = true;
+      }
+      return isAnyStale;
+    }
+
+    // The document and its parts' origins go together, after any change already queued for it, so
+    // a queued write can't leave origins behind for a document that's gone.
     async deleteDoc(key) {
-      await this.ctx.storage.delete(key);
+      await this.queueDocChange(key, () => this.ctx.storage.delete([nameProvenanceKey(key), key]));
       await this.identities?.forgetSource(key).catch(() => {});
       this.announceChange(key, null);
     }
@@ -583,12 +728,14 @@ export function createSeasonStore(league) {
       if (alarmAt === null || dueAt < alarmAt) await this.ctx.storage.setAlarm(dueAt);
     }
 
+    // A season once current stays current, since a league tells its next one from its feeds, and
+    // one that fails for an update would hand pages the season before.
     /** @param {{ verify?: boolean }} [options] */
-    loadCurrentSnapshot({ verify = false } = {}) {
-      return league.loadCurrentSnapshot(
-        (season) => this.loadSnapshot(season, { verify }),
-        this.now(),
-      );
+    async loadCurrentSnapshot({ verify = false } = {}) {
+      const load = (/** @type {number} */ season) => this.loadSnapshot(season, { verify });
+      const snapshot = await league.loadCurrentSnapshot(load, this.now());
+      const kept = (await this.docs.read(CURRENT_SEASON_PATH))?.season ?? snapshot.season;
+      return kept > snapshot.season && isPossiblyCurrent(kept, this.now()) ? load(kept) : snapshot;
     }
 
     // A schedule saved before it had a due time reads as due, as does one an earlier release saved,
@@ -849,15 +996,18 @@ export function createSeasonStore(league) {
       try {
         const stored = await this.docs.read(key);
         const details = await this.loadDetails(id, snapshot, stored, this.docs.read);
-        if (details && !isSameJson(stored, details)) await this.putDoc(key, details);
+        if (details)
+          await this.updateDoc(key, (latest) =>
+            mergeReadDetails(stored, details, latest, league.detailFields),
+          );
       } catch (error) {
         console.error(`Reading ${key} failed: ${describeError(error)}`);
       }
     }
 
     async saveCurrentSeason(season) {
-      const stored = await this.docs.read(CURRENT_SEASON_KEY);
-      if (stored?.season !== season) await this.docs.write(CURRENT_SEASON_KEY, { season });
+      const stored = await this.docs.read(CURRENT_SEASON_PATH);
+      if (stored?.season !== season) await this.docs.write(CURRENT_SEASON_PATH, { season });
     }
 
     // A failed notification never holds up the next update.
@@ -889,9 +1039,9 @@ export function createSeasonStore(league) {
     async saveStatus(status) {
       const savedAt = this.now();
       const current = { ...BLANK_STATUS, ...league.statusFields, ...status };
-      const stored = await this.docs.read(STATUS_KEY);
+      const stored = await this.docs.read(STATUS_PATH);
       if (!isSameStatus(stored, current))
-        await this.docs.write(STATUS_KEY, { ...current, at: new Date(savedAt).toISOString() });
+        await this.docs.write(STATUS_PATH, { ...current, at: new Date(savedAt).toISOString() });
     }
 
     announceChange(path, data) {

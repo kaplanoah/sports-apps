@@ -66,7 +66,7 @@ import {
 } from "./season-data.js";
 import { isPastSeason, session } from "./session.js";
 import { SNAPSHOT_VERSION } from "./snapshot.js";
-import { isFieldSet, isPlayoffsOver } from "./series.js";
+import { hasPlayedGames, isFieldSet, isPlayoffsOver } from "./series.js";
 import { describeStampProblem, renderStampLines } from "./stamp.js";
 import { drawStandings, showStandingsList } from "./standings-view.js";
 import { listSearchPages } from "./search-pages.js";
@@ -97,7 +97,11 @@ function drawNews() {
 function renderTitleYear() {
   const { year: shownYear, currentYear } = session;
   const isSeasonOver = isPlayoffsOver(session.season?.series ?? []);
-  showTitleYear(chooseTitleYear({ shownYear, currentYear, isSeasonOver }), LEAGUE_WORDS);
+  const hasSeasonStarted = session.season ? hasPlayedGames(session.season.standings ?? []) : null;
+  showTitleYear(
+    chooseTitleYear({ shownYear, currentYear, hasSeasonStarted, isSeasonOver }),
+    LEAGUE_WORDS,
+  );
 }
 
 function renderAll() {

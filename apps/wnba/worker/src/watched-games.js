@@ -22,7 +22,11 @@ export function createWatchedGameLoader({ fetchImpl = (input, init) => fetch(inp
     const teams = { away: game.away.team, home: game.home.team, start: game.start };
     const summary = espnGames.fetchSummary({ id: game.id, ...teams }, readDoc);
     const [boxScore, lead] = await Promise.all([
-      readBoxScore({ id, ...teams }, readDoc, () => summary).catch(() => stored?.boxScore ?? null),
+      readBoxScore(
+        { id, season: game.season, isCupFinal: game.isCupFinal, ...teams },
+        readDoc,
+        () => summary,
+      ).catch(() => stored?.boxScore ?? null),
       summary.then((read) => describeGameLead(teams, read)).catch(() => stored?.lead ?? null),
     ]);
     return boxScore || lead ? { boxScore, lead } : null;

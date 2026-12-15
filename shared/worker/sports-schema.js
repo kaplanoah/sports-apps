@@ -6,10 +6,8 @@ z.config({ jitless: true });
 const Identifier = z.string().min(1);
 const Count = z.number().int().nonnegative();
 const NullableCount = Count.nullable();
-const Start = z
-  .string()
-  .refine((value) => Number.isFinite(Date.parse(value)))
-  .nullable();
+const Time = z.string().refine((value) => Number.isFinite(Date.parse(value)));
+const Start = Time.nullable();
 const BasketballState = z.enum(["pre", "live", "final"]);
 const GameState = z.enum(["pre", "live", "final", "off"]);
 const BaseballRound = z.enum(["WC", "DS", "CS", "WS"]);
@@ -65,6 +63,13 @@ export const VendorGameIdentities = z.array(
     gameNumber: Count.positive().optional(),
   }),
 );
+export const PartOriginChanges = z.strictObject({
+  at: Time,
+  parts: z.record(
+    Identifier,
+    z.strictObject({ source: Identifier, digest: z.string().regex(/^[0-9a-f]{16}$/) }).nullable(),
+  ),
+});
 
 const BasketballSide = z.looseObject({
   team: Identifier.nullable(),
@@ -140,7 +145,7 @@ const BaseballDay = z.looseObject({ games: z.array(BaseballGame) });
 export const BaseballStandings = z.looseObject({
   divisions: z.record(z.string(), z.array(z.looseObject({ id: Identifier, w: Count, l: Count }))),
 });
-export const BaseballSeasonDates = z.object({ springStart: Start, regularSeasonEnd: Start });
+export const BaseballSeasonDates = z.object({ regularSeasonEnd: Start });
 export const StartingPitchers = z.array(
   z.looseObject({
     id: z.union([Count, Identifier]),
@@ -158,14 +163,48 @@ export const BaseballLiveState = z.object({
 });
 
 const EspnSide = z.looseObject({ team: Identifier.nullable() });
+const EspnScoredSide = EspnSide.extend({ score: NullableCount, seriesWins: NullableCount });
 export const EspnGameState = z.object({
   start: Start.optional(),
   state: BasketballState,
   status: z.string(),
   period: NullableCount,
   clock: z.string().nullable(),
-  home: EspnSide.extend({ score: NullableCount }).optional(),
-  away: EspnSide.extend({ score: NullableCount }).optional(),
+  home: EspnScoredSide.optional(),
+  away: EspnScoredSide.optional(),
+});
+export const EspnSeasonGame = EspnGameState.extend({
+  id: Identifier,
+  start: Start,
+  isTimeSet: z.boolean(),
+  home: EspnScoredSide,
+  away: EspnScoredSide,
+  arena: z.object({ name: z.string(), city: z.string(), state: z.string() }).nullable(),
+  isNeutral: z.boolean(),
+});
+const RecordText = z
+  .string()
+  .regex(/^\d+-\d+$/)
+  .nullable();
+const Average = z.number().finite().nullable();
+export const EspnStandingsRow = z.object({
+  team: Identifier,
+  group: z.string().nullable(),
+  seed: NullableCount,
+  wins: Count,
+  losses: Count,
+  gamesBack: z.number().nonnegative().nullable(),
+  clincher: z.string().nullable(),
+  streak: z
+    .string()
+    .regex(/^[WL] \d+$/)
+    .nullable(),
+  lastTen: RecordText,
+  pointsFor: Average,
+  pointsAgainst: Average,
+  pointDifferential: z.number().int().nullable(),
+  home: RecordText,
+  road: RecordText,
 });
 export const GameListing = z.object({
   start: Start.optional(),
@@ -177,7 +216,7 @@ export const GameListing = z.object({
 
 export const BaseballSnapshot = z.looseObject({
   ...Season,
-  springStart: Start,
+  listsSeason: z.boolean(),
   teams: z.record(z.string(), z.looseObject({ league: Identifier, seed: Count })),
   series: z.record(
     z.string(),
@@ -696,6 +735,7 @@ export const ReportedPlayers = z.record(
   ),
 );
 
+/** @typedef {z.infer<typeof PartOriginChanges>} PartOriginChangesRecord */
 /** @typedef {z.infer<typeof BasketballGame>} BasketballGameRecord */
 /** @typedef {z.infer<typeof BaseballGame>} BaseballGameRecord */
 /** @typedef {z.infer<typeof ReportedPlayers>[string][number]} ReportedPlayerRecord */

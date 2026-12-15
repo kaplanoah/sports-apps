@@ -5,10 +5,7 @@ import { readSeasonDocs } from "../../../../shared/worker/store-reads.js";
 import { SEASON_PARAM } from "./mlb.js";
 /** @typedef {import("../../../../shared/worker/store-reads.js").ReadDoc} ReadDoc */
 
-export function createHighlightsServer({
-  fetchImpl = (input, init) => fetch(input, init),
-  now = () => Date.now(),
-} = {}) {
+export function createHighlightsServer({ fetchImpl = (input, init) => fetch(input, init) } = {}) {
   /**
    * @param {URL} url
    * @param {ReadDoc} readDoc the store's documents
@@ -18,11 +15,8 @@ export function createHighlightsServer({
     if (!GAME_ID.test(id))
       return respondError(400, "invalid_argument", "id must be an MLB game id");
     try {
-      const season = url.searchParams.has("season")
-        ? SEASON_PARAM.readSeason(url.searchParams, now())
-        : null;
-      if (url.searchParams.has("season") && season == null)
-        return respondError(400, "invalid_argument", SEASON_PARAM.rule);
+      const season = SEASON_PARAM.readNamedSeason(url.searchParams);
+      if (season === null) return respondError(400, "invalid_argument", SEASON_PARAM.rule);
       const {
         docs: [kept],
         unavailable,

@@ -47,6 +47,12 @@ export function describeSeriesStanding(series) {
 const FINALS_ROUND = 3;
 
 /**
+ * Whether any team in these standings has played a game.
+ * @param {{ wins: number, losses: number }[]} standings
+ */
+export const hasPlayedGames = (standings) => standings.some((row) => row.wins + row.losses > 0);
+
+/**
  * Whether the playoffs are over, with the Finals won.
  * @param {Series[]} allSeries
  */

@@ -195,7 +195,7 @@ test("recorded ESPN box scores reject malformed team counts and shooting before 
     const summary = structuredClone(game.summary);
     summary.boxscore.teams[0].statistics.find((stat) => stat.name === key).displayValue = "bad";
     assert.throws(
-      () => describeEspnBoxScore(summary, id, null),
+      () => describeEspnBoxScore(summary, { id, season: 2026, isCupFinal: false }, null),
       /Invalid sports data at (away|home).stats/,
     );
   }

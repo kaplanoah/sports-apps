@@ -8,6 +8,26 @@ export const SNAPSHOT_VERSION = 1;
 /** @param {number} year */
 export const nameScheduleKey = (year) => `schedules/${year}`;
 
+/** @typedef {import("./games-view.js").Game} Game */
+
+/** @param {Game} game */
+const readStart = (game) => Date.parse(game.start ?? "");
+
+/**
+ * Every game of the season, each once and in order of its start, from the store's list of them,
+ * with its teams' nearest games' copies and then the season's own, which carry a game while it's
+ * played, over it. The page and the Worker both find a game here, so a sheet and its reads agree.
+ * @param {{ games?: Game[], nearestGames?: Game[] } | null} season
+ * @param {{ games?: Game[] } | null} schedule
+ * @returns {Game[]}
+ */
+export function listSeasonGames(season, schedule) {
+  const byId = new Map((schedule?.games ?? []).map((game) => [game.id, game]));
+  for (const game of [...(season?.nearestGames ?? []), ...(season?.games ?? [])])
+    byId.set(game.id, { ...byId.get(game.id), ...game });
+  return [...byId.values()].sort((first, second) => readStart(first) - readStart(second));
+}
+
 export const ROUNDS = {
   1: { name: "First Round", shortName: "1st Rd", bestOf: 3 },
   2: { name: "Semifinals", shortName: "Semis", bestOf: 5 },
@@ -15,18 +35,6 @@ export const ROUNDS = {
 };
 /** @param {number} round */
 export const countWinsNeeded = (round) => Math.ceil(ROUNDS[round].bestOf / 2);
-
-// Legacy vendor IDs put a competition prefix before the season's last two digits and game suffix.
-export const GAME_PREFIXES = {
-  preseason: "101",
-  regularSeason: "102",
-  allStar: "103",
-  playoffs: "104",
-  cupFinal: "105",
-};
-
-/** Whether a game is the Commissioner's Cup final. @param {{ id: string }} game */
-export const isCupFinal = (game) => game.id.startsWith(GAME_PREFIXES.cupFinal);
 
 export const nameSeries = (round, series) => `${round}-${series}`;
 

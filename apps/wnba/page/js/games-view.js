@@ -10,11 +10,11 @@ import { describeSeriesAfterWin } from "#shared/series-text.js";
 import { nameTeam } from "./series.js";
 import { LEAGUE_WORDS } from "./league-words.js";
 import { isCalledOff, mapSeriesById } from "./nearest-games.js";
-import { countWinsNeeded, isCupFinal, ROUNDS } from "./snapshot.js";
+import { countWinsNeeded, listSeasonGames, ROUNDS } from "./snapshot.js";
 
 /** @typedef {import("./series.js").Series} Series */
 /** @typedef {{ team: string | null, seed: number | null, score: number | null, isInBonus: boolean }} GameSide */
-/** @typedef {{ id: string, round: number | null, series: string | null, number: number | null, start: string | null, state: string, status: string, isTimeSet: boolean, period: number | null, clock: string | null, isIfNeeded: boolean, away: GameSide, home: GameSide, end?: string, finalAt?: string, networks?: string[], allStar?: { away: string, home: string }, arena?: { name: string, city: string, state: string }, isNeutral?: boolean }} Game */
+/** @typedef {{ id: string, season: number, isCupFinal: boolean, round: number | null, series: string | null, number: number | null, start: string | null, state: string, status: string, isTimeSet: boolean, period: number | null, clock: string | null, isIfNeeded: boolean, away: GameSide, home: GameSide, end?: string, finalAt?: string, networks?: string[], allStar?: { away: string, home: string }, arena?: { name: string, city: string, state: string }, isNeutral?: boolean }} Game */
 
 /**
  * The side that lost a finished game, as its row or its box score has it, or null before it's
@@ -129,7 +129,7 @@ const CUP_FINAL = "Cup Final";
  */
 function renderSeriesLabel(game, games) {
   if (game.allStar) return html`<span class="series-label">${LEAGUE_WORDS.allStar}</span>`;
-  if (isCupFinal(game)) return html`<span class="series-label">${CUP_FINAL}</span>`;
+  if (game.isCupFinal) return html`<span class="series-label">${CUP_FINAL}</span>`;
   if (!game.round) return renderElsewhereLabel(game);
   const round = ROUNDS[game.round];
   if (!game.away.team || !game.home.team)
@@ -178,7 +178,7 @@ function renderSideClub(game, place) {
 
 /** @param {Game} game */
 export function nameGame(game) {
-  if (isCupFinal(game)) return CUP_FINAL;
+  if (game.isCupFinal) return CUP_FINAL;
   return game.round ? `${ROUNDS[game.round].name} Game ${game.number}` : "Game";
 }
 
@@ -240,22 +240,6 @@ function groupByDay(games) {
     days.get(key).games.push(game);
   }
   return [...days.values()];
-}
-
-/** @param {Game} game */
-const readStart = (game) => Date.parse(game.start ?? "");
-
-/**
- * Every game of the season, from the store's list of them, with the season's own copies, which
- * carry a game while it's played, over it. A season the store has no list for has its own games.
- * @param {{ games?: Game[], nearestGames?: Game[] } | null} season
- * @param {{ games?: Game[] } | null} schedule
- */
-export function listSeasonGames(season, schedule) {
-  const byId = new Map((schedule?.games ?? []).map((game) => [game.id, game]));
-  for (const game of [...(season?.nearestGames ?? []), ...(season?.games ?? [])])
-    byId.set(game.id, { ...byId.get(game.id), ...game });
-  return [...byId.values()].sort((first, second) => readStart(first) - readStart(second));
 }
 
 /**

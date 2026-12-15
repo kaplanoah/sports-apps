@@ -712,7 +712,7 @@ test("a recreated source keeps its rejection and native demand until it is actua
     let recreate = true;
     ctx.storage.delete = async (asked) => {
       const removed = await remove(asked);
-      if (asked === key && recreate) {
+      if ([asked].flat().includes(key) && recreate) {
         recreate = false;
         await write({ id: "p_other_missing", firstName: "Other", lastName: "Player" });
       }
@@ -1241,7 +1241,7 @@ test("deletion cleanup preserves a recreated source's failed-publication evidenc
     let recreated = false;
     ctx.storage.delete = async (asked) => {
       const removed = await remove(asked);
-      if (asked === key && !recreated) {
+      if ([asked].flat().includes(key) && !recreated) {
         recreated = true;
         const transaction = ctx.storage.transaction;
         ctx.storage.transaction = (change) =>

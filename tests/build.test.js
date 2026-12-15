@@ -12,6 +12,7 @@ import {
   listBundledFiles,
   readRelease,
 } from "../worker/build.mjs";
+import { loadWorkerConfig } from "../worker/deploy.mjs";
 import { createServiceRoots } from "./service-roots.js";
 
 const BUILT_AT = new Date("2026-10-07T12:00:00Z");
@@ -56,6 +57,40 @@ test("a beta page names itself beta on the Home Screen, and production's doesn't
     assert.equal(readHomeScreenTitle(beta, "index.html"), `${name} beta`, app);
     assert.equal(readHomeScreenTitle(beta, "gate.html"), `${name} beta`, app);
   }
+});
+
+const TITLE_PAGE = (head) => ({
+  "index.html": {
+    contentType: "text/html",
+    text: `<!doctype html><html><head>${head}</head></html>`,
+  },
+});
+const readLabeledPage = (head) => labelChannelFiles(TITLE_PAGE(head), "beta")["index.html"].text;
+
+test("beta labels the Home Screen title however its tag is written", () => {
+  const tags = [
+    '<META NAME="apple-mobile-web-app-title" CONTENT="Ball">',
+    '<meta content="Ball" name="apple-mobile-web-app-title">',
+    "<meta name='apple-mobile-web-app-title' content='Ball'>",
+    "<meta name=apple-mobile-web-app-title content=Ball>",
+  ];
+  for (const tag of tags) assert.match(readLabeledPage(tag), /content="Ball beta"/i, tag);
+});
+
+test("beta labels only the real title tag, not one in a comment or raw text", () => {
+  const lookalike = '<meta name="apple-mobile-web-app-title" content="Fake">';
+  const page = readLabeledPage(
+    `<!-- ${lookalike} --><script>const tag = '${lookalike}';</script>` +
+      '<meta name="apple-mobile-web-app-title" content="Ball &amp; Co">',
+  );
+  assert.ok(page.includes(`<!-- ${lookalike} -->`));
+  assert.ok(page.includes(`const tag = '${lookalike}';`));
+  assert.ok(page.includes('content="Ball &amp; Co beta"'));
+});
+
+test("beta leaves a page with no Home Screen title as it was", () => {
+  const head = '<meta name="viewport" content="width=device-width">';
+  assert.equal(readLabeledPage(head), TITLE_PAGE(head)["index.html"].text);
 });
 
 test("labeling leaves every other file as it was", () => {
@@ -224,6 +259,32 @@ test("a service's Worker loads its packages as a Worker resolves them, importing
     const worker = await loadForbiddingGlobalWork(service);
     assert.equal(typeof worker.default, "function", service);
   }
+});
+
+/**
+ * Whether Cloudflare finds an event handler in a Worker's module: a `fetch` on its default
+ * export, or the Durable Object class its upload declares. RPC methods alone don't count.
+ * @param {Record<string, unknown>} worker
+ * @param {string | null} storeClass
+ */
+function hasEventHandler(worker, storeClass) {
+  const entrypoint = /** @type {{ prototype?: { fetch?: unknown } }} */ (worker.default);
+  if (typeof entrypoint?.prototype?.fetch === "function") return true;
+  return storeClass !== null && typeof worker[storeClass] === "function";
+}
+
+test("each service's Worker registers an event handler, without which Cloudflare refuses it", async () => {
+  for (const service of listServices()) {
+    const worker = await loadForbiddingGlobalWork(service);
+    const { storeClass } = loadWorkerConfig(service);
+    assert.ok(hasEventHandler(worker, storeClass), service);
+  }
+});
+
+test("the claude service answers a fetch with a 404, since only the apps' bindings reach it", async () => {
+  const worker = await loadForbiddingGlobalWork("claude");
+  const response = await new worker.default().fetch();
+  assert.equal(response.status, 404);
 });
 
 test("a beta release with no version to count from still says beta", () => {

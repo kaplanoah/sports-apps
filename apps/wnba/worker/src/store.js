@@ -10,7 +10,7 @@ import { createHighlightsUpdater } from "./highlights-updater.js";
 import { createWnbaNewsJob } from "./news-updater.js";
 import { PLAYER_JOB, createPlayerJob } from "./player-updater.js";
 import { createSnapshotLoader } from "./snapshot.js";
-import { GAME_DETAILS_COLLECTION } from "./store-docs.js";
+import { GAME_DETAIL_FIELDS, GAME_DETAILS_COLLECTION } from "./store-docs.js";
 import { createWatchedGameLoader } from "./watched-games.js";
 
 export { forwardToStore, readStoreHealth } from "../../../../shared/worker/season-store.js";
@@ -24,8 +24,8 @@ export { forwardToStore, readStoreHealth } from "../../../../shared/worker/seaso
 const league = {
   identity: identityPolicy,
   release: readReleaseCommit(PAGE_FILES),
-  createLoadSnapshot: (storage, fetchImpl, readDoc) =>
-    createSnapshotLoader({ storage, fetchImpl, readDoc }).loadSnapshot,
+  createLoadSnapshot: (storage, fetchImpl, readDoc, identityLookup) =>
+    createSnapshotLoader({ storage, fetchImpl, readDoc, identityLookup }).loadSnapshot,
   loadCurrentSnapshot: SeasonUpdater.loadCurrentSnapshot,
   readUpdates: SeasonUpdater.readUpdates,
   saveSnapshot: SeasonUpdater.saveSnapshot,
@@ -36,6 +36,7 @@ const league = {
   listNotifications: SeasonUpdater.listNotifications,
   listReminderGames,
   detailsCollection: GAME_DETAILS_COLLECTION,
+  detailFields: GAME_DETAIL_FIELDS,
   createLoadDetails: (options) => createWatchedGameLoader(options),
   createReadDetail,
   backgroundJobs: {

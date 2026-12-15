@@ -1,10 +1,11 @@
 import { readFileSync } from "node:fs";
-import { buildSnapshot, REQUESTS } from "../worker/src/adapters/wnba.js";
+import { buildSnapshot, ESPN_STANDINGS_REQUEST, REQUESTS } from "../worker/src/adapters/wnba.js";
 import test from "node:test";
 import assert from "node:assert/strict";
 import { BACKGROUND_JOBS } from "../page/js/background-jobs.js";
 import { createSnapshotLoader } from "../worker/src/snapshot.js";
 import { SeasonStore } from "../worker/src/store.js";
+import { createDeferred } from "../../../tests/deferred.js";
 import { createDurableObjectContext } from "../../../tests/durable-object-context.js";
 import { createMemoryStorage, FAILED_FEED_WAIT_MS } from "../../../shared/worker/feed-keeper.js";
 import { readAfternoonEspn } from "./espn-fixtures.js";
@@ -105,9 +106,10 @@ test("the real league store keeps what its last update saved when a reminder ver
 /**
  * A league store over the afternoon fixture's feeds, read through the real snapshot loader, with
  * each feed named in `downFeeds` answering a page instead, and ESPN answering `espn` by URL.
- * @param {{ espn?: Record<string, unknown> }} [options]
+ * @param {{ espn?: Record<string, unknown>, loadDetails?: (...args: any[]) => Promise<any> }} [options]
+ *   `loadDetails` stands in for the watched game loader
  */
-function createLeagueStore({ espn = {} } = {}) {
+function createLeagueStore({ espn = {}, loadDetails = undefined } = {}) {
   const fixture = JSON.parse(
     readFileSync(new URL("./fixtures/2026-09-30-afternoon.json", import.meta.url), "utf8"),
   );
@@ -133,7 +135,7 @@ function createLeagueStore({ espn = {} } = {}) {
   const store = new SeasonStore(
     ctx,
     {},
-    { now: () => now, createLoadSnapshot: () => loadSnapshot },
+    { now: () => now, createLoadSnapshot: () => loadSnapshot, loadDetails },
   );
   return { store, stored, downFeeds, now };
 }
@@ -175,6 +177,14 @@ function createOffseasonStore(time = "2026-10-30T12:00:00Z") {
       name,
     ]),
   );
+  const { standings: espnStandings } = JSON.parse(
+    readFileSync(new URL("./fixtures/2026-12-15-espn-season.json", import.meta.url), "utf8"),
+  );
+  const espnAnswers = new Map([
+    [ESPN_STANDINGS_REQUEST(fixture.season, { isLeagueWide: true }), espnStandings.league],
+    [ESPN_STANDINGS_REQUEST(fixture.season), espnStandings.conferences],
+  ]);
+  for (const url of espnAnswers.keys()) feeds.set(url, "espnStandings");
   const reads = new Map();
   const downFeeds = new Set();
   const fetchImpl = async (url) => {
@@ -190,7 +200,7 @@ function createOffseasonStore(time = "2026-10-30T12:00:00Z") {
       if (name === "standings") throw new Error("No answer in 8000 ms");
       return new Response("<title>WNBA.com - Official Site of the WNBA</title>");
     }
-    return Response.json(fixture.responses[name] ?? { events: [] });
+    return Response.json(espnAnswers.get(url) ?? fixture.responses[name] ?? { events: [] });
   };
   const { ctx, stored } = createDurableObjectContext();
   const storage = createMemoryStorage();
@@ -201,7 +211,12 @@ function createOffseasonStore(time = "2026-10-30T12:00:00Z") {
       {
         now: () => clock.now,
         createLoadSnapshot: () =>
-          createSnapshotLoader({ fetchImpl, storage, now: () => clock.now }).loadSnapshot,
+          createSnapshotLoader({
+            fetchImpl,
+            storage,
+            now: () => clock.now,
+            readDoc: (key) => ctx.storage.get(key),
+          }).loadSnapshot,
       },
     );
   return { clock, reads, downFeeds, stored, restartStore };
@@ -367,4 +382,27 @@ test("feed deadlines preserve faster live polling and do not turn unrelated fail
     );
     assert.equal(await store.updateSeason(), delay);
   }
+});
+
+test("a watched game's slow read keeps the box score it read and a lead saved while it ran", async () => {
+  const { promise: started, resolve: announceRead } = createDeferred();
+  const { promise: held, resolve: releaseRead } = createDeferred();
+  const { store, stored } = createLeagueStore({
+    loadDetails: async (id, snapshot, kept) => {
+      announceRead();
+      await held;
+      return { ...kept, boxScore: { state: "live 2" } };
+    },
+  });
+  const key = "games/1042600132";
+  await store.updateDoc(key, () => ({ boxScore: { state: "live" }, lead: { periods: 1 } }));
+
+  const refreshing = store.refreshDetails("1042600132", null);
+  await started;
+  await store.updateDoc(key, (latest) => ({ ...latest, lead: { periods: 2 } }));
+  releaseRead();
+  await refreshing;
+
+  assert.deepEqual(stored.get(key).boxScore, { state: "live 2" });
+  assert.deepEqual(stored.get(key).lead, { periods: 2 });
 });
