@@ -108,8 +108,9 @@ function describeCoverageGap({ scoreboard, backup }, snapshot) {
 const countFinals = (scoreboard) =>
   (scoreboard?.scoreboard?.games ?? []).filter((game) => game.gameStatus === 3).length;
 
-// Whether any of the season's games has started, by the league's schedule while it lists the
-// season, and otherwise by the saved one, which a season the league hasn't listed yet lacks.
+// Whether the season is under way: once a game has started by the league's schedule while it
+// lists the season, and otherwise once one is final by the saved one, which keeps a game under way
+// as not yet played. Standings change only with a final, so the saved one asks no sooner than needed.
 /**
  * @param {{ listsSeason: boolean, isBeforeSeason: boolean }} snapshot
  * @param {{ games?: { state: string }[] } | null} savedSchedule
