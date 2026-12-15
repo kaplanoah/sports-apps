@@ -215,23 +215,26 @@ export function createFeedKeeper({ feeds, now, storage = createMemoryStorage() }
       let record = await readRecord(storageKey);
       let answer = record?.answer;
       let hasCheckedAnswer = false;
-      /** Checks the kept answer once, and says whether the check turned it away. */
-      async function rejectInvalidKeptAnswer() {
-        if (hasCheckedAnswer || !answer) return false;
+      /** Checks the kept answer once, and drops it when the check turns it away. */
+      async function validateKeptAnswer() {
+        if (hasCheckedAnswer || !answer) return;
         hasCheckedAnswer = true;
         try {
           await validate(answer.data);
-          return false;
         } catch (error) {
           answer = undefined;
-          await rejectFeed(name, key, error);
-          return true;
+          // Only a read that failed waits to be asked again, so a check alone leaves none to wait.
+          const kept =
+            record?.failedAt === undefined
+              ? {}
+              : { failedAt: record.failedAt, reason: describeError(error) };
+          await saveRecord(storageKey, kept, what);
         }
       }
       // A due refresh starts before waiting for context needed only by a cached stand-in.
       const scheduledTimes = await findReadTimes(name, record, () => false);
-      // A kept answer its check turns away is read again at once, since no read has failed.
-      if (!readAgain && now() < scheduledTimes.dueAt && !(await rejectInvalidKeptAnswer())) {
+      if (!readAgain && now() < scheduledTimes.dueAt) {
+        await validateKeptAnswer();
         record = await readRecord(storageKey);
         const times = await findReadTimes(name, record, isBehind);
         if (now() < times.dueAt) {
@@ -249,7 +252,7 @@ export function createFeedKeeper({ feeds, now, storage = createMemoryStorage() }
         onNextRead((await findReadTimes(name, updated, isBehind)).nextReadAt);
         return data;
       } catch (error) {
-        await rejectInvalidKeptAnswer();
+        await validateKeptAnswer();
         if (error instanceof RequestBudgetExhausted) {
           if (answer) return answer.data;
           throw error;

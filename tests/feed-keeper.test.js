@@ -8,6 +8,7 @@ import {
   FAILED_FEED_WAIT_MS,
   isPlayerReadDue,
 } from "../shared/worker/feed-keeper.js";
+import { RequestBudgetExhausted } from "../shared/worker/request-budget.js";
 
 const MINUTE_MS = 60 * 1000;
 const HOUR_MS = 60 * MINUTE_MS;
@@ -487,6 +488,78 @@ test("a young kept answer its check turns away is read again at once, and waits 
   await assert.rejects(read(), /Invalid sports data/);
   assert.equal(reads, 2);
   await assert.rejects(read(), /Invalid sports data/);
+  assert.equal(reads, 2);
+});
+
+test("a stand-in its check turns away waits out a failed read's wait before it's read again", async () => {
+  let time = 0;
+  let reads = 0;
+  let isDown = false;
+  let needsPositive = false;
+  const keeper = createFeedKeeper({
+    feeds: { people: { maxAgeMs: 1, changesWithGames: false } },
+    now: () => time,
+  });
+  const read = () =>
+    keeper.readFeed(
+      "people",
+      "/people",
+      async () => {
+        reads += 1;
+        if (isDown) throw new Error("Access Denied");
+        return needsPositive ? 2 : -1;
+      },
+      {
+        validate: (answer) => {
+          if (needsPositive && answer < 0) throw new Error("Invalid sports data");
+        },
+      },
+    );
+  assert.equal(await read(), -1);
+  isDown = true;
+  time += 2;
+  assert.equal(await read(), -1);
+  assert.equal(reads, 2);
+  isDown = false;
+  needsPositive = true;
+
+  await assert.rejects(read(), /Invalid sports data/);
+  assert.equal(reads, 2);
+  time += FAILED_FEED_WAIT_MS;
+  assert.equal(await read(), 2);
+  assert.equal(reads, 3);
+});
+
+test("a kept answer its check turns away while the request budget is spent is read at the next chance", async () => {
+  let reads = 0;
+  let budget = Infinity;
+  let needsPositive = false;
+  const keeper = createFeedKeeper({
+    feeds: { people: { maxAgeMs: Infinity, changesWithGames: false } },
+    now: () => 0,
+  });
+  const read = () =>
+    keeper.readFeed(
+      "people",
+      "/people",
+      async () => {
+        if (budget <= 0) throw new RequestBudgetExhausted("No requests left");
+        reads += 1;
+        return needsPositive ? 2 : -1;
+      },
+      {
+        validate: (answer) => {
+          if (needsPositive && answer < 0) throw new Error("Invalid sports data");
+        },
+      },
+    );
+  assert.equal(await read(), -1);
+  needsPositive = true;
+  budget = 0;
+  await assert.rejects(read(), RequestBudgetExhausted);
+  budget = Infinity;
+
+  assert.equal(await read(), 2);
   assert.equal(reads, 2);
 });
 
