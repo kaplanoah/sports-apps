@@ -316,6 +316,20 @@ test("each team's last game is kept too, from the regular season as from the pla
   assert.ok(docs.stored.has(`games/${seattlesLast.id}`));
 });
 
+test("a game the season's games hold as final keeps its box score while a team's nearest still hold it as live", async () => {
+  const { docs, runJob } = createRun({
+    seasons: { 2026: [ACES_AT_FEVER] },
+    nearest: { 2026: [{ ...ACES_AT_FEVER, state: "live" }] },
+    answer: (url) =>
+      url.includes("/boxscore/") ? GAMES.boxScores[ACES_AT_FEVER.id] : { events: [] },
+  });
+
+  await runJob();
+
+  const saved = await docs.read(`games/${ACES_AT_FEVER.id}`);
+  assert.equal(saved?.boxScore?.state, "final");
+});
+
 test("a read that fails keeps what was saved, and is tried again every ten minutes for two hours", async () => {
   let isLeagueDown = false;
   const { docs, runJob, wait, takeRequests } = createRun({

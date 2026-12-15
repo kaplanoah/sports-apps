@@ -9,6 +9,7 @@ import { addDays, readEasternDay } from "#shared/days.js";
 import * as Readings from "./readings.js";
 import { sortInScheduleOrder } from "../../page/js/schedule-order.js";
 import * as MLBSnapshot from "./adapters/mlb.js";
+import { nameSeasonPath } from "../../../../shared/page/store-path.js";
 
 // Keeps the current season's saved data up to date from MLB, whether or not a page is open.
 // `docs` reads and writes the store's documents: read(key), list(collection), write(key, doc),
@@ -40,8 +41,6 @@ export async function loadCurrentSnapshot(loadSnapshot, now) {
   const nextYear = await loadSnapshot(year + 1);
   return nextYear.listsSeason ? nextYear : thisYear;
 }
-
-const nameSeasonKey = (year) => `seasons/${year}`;
 
 const SAVED_FIELDS = ["version", "teams", "series", "projected", "standings", "slate"];
 
@@ -105,12 +104,12 @@ function keepClubGames({ slate, isSeriesKnown }, saved) {
 // The season's one record, which the page reads whole: its field, standings, games, and updates,
 // rebuilt from the readings as each update saves them.
 async function saveSeason(docs, year, snapshot, parts) {
-  const doc = (await docs.read(nameSeasonKey(year))) ?? { year };
+  const doc = (await docs.read(nameSeasonPath(year))) ?? { year };
   const log = Readings.composeLog(doc.log ?? [], parts, snapshot.log);
   const shown = { ...snapshot, slate: keepClubGames(snapshot, doc.slate) };
   const fields = collectChangedFields(doc, shown, log);
   if (!Object.keys(fields).length) return;
-  await docs.write(nameSeasonKey(year), { ...doc, ...fields, updatedAt: snapshot.asOf });
+  await docs.write(nameSeasonPath(year), { ...doc, ...fields, updatedAt: snapshot.asOf });
 }
 
 // A snapshot without standings came from a partial answer, not a change in them.
@@ -250,7 +249,7 @@ function keepScheduledGames(snapshot, saved) {
 
 export async function saveSnapshot(docs, read) {
   const year = read.season;
-  const snapshot = keepScheduledGames(read, (await docs.read(nameSeasonKey(year)))?.standings);
+  const snapshot = keepScheduledGames(read, (await docs.read(nameSeasonPath(year)))?.standings);
   const parts = await saveReading(docs, year, snapshot);
   await saveSeason(docs, year, snapshot, parts);
   await saveSchedule(docs, snapshot);
@@ -277,7 +276,7 @@ export async function hasCurrentSchedule(docs, year) {
 
 // The updates the page lists, which the season's record keeps rebuilt from the readings.
 export async function readUpdates(docs, year) {
-  const doc = await docs.read(nameSeasonKey(year));
+  const doc = await docs.read(nameSeasonPath(year));
   return doc?.log ?? [];
 }
 

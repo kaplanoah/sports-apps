@@ -32,7 +32,6 @@ const TODAY = SNAPSHOT.slate.today.date;
 testSeasonUpdater({
   snapshot: SNAPSHOT,
   saveSnapshot,
-  nameSeasonKey: (season) => `seasons/${season}`,
   omitStandings: (snapshot) => ({ ...snapshot, standings: null }),
   advanceStandings: (snapshot) => ({
     ...snapshot,

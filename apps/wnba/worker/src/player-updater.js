@@ -38,7 +38,7 @@ import { nameOvertimesKey } from "../../page/js/search-pages.js";
 import { describeOvertimes } from "./overtimes.js";
 import { describeAveragesDoc, listLeaders, nameAveragesKey } from "./season-averages.js";
 import { indexRosters } from "./player-index.js";
-import { nameSeasonKey } from "./store-docs.js";
+import { nameSeasonPath } from "../../../../shared/page/store-path.js";
 import { readCurrentSeason } from "../../../../shared/worker/store-reads.js";
 import {
   describeRoster,
@@ -364,7 +364,7 @@ function createStoreUpdate(historyOnly = false) {
   async function saveLeaders({ docs, log }, season, averages) {
     const leaders = listLeaders(averages);
     let isChanged = false;
-    await docs.update(nameSeasonKey(season), (/** @type {any} */ record) => {
+    await docs.update(nameSeasonPath(season), (/** @type {any} */ record) => {
       isChanged = !!record && !isSameJson(record.leaders, leaders);
       return isChanged ? { ...record, leaders } : null;
     });
@@ -521,7 +521,7 @@ function createStoreUpdate(historyOnly = false) {
       await fillPastSeason(context, current);
       return;
     }
-    const savedSeason = await context.docs.read(nameSeasonKey(current));
+    const savedSeason = await context.docs.read(nameSeasonPath(current));
     await keeper.noteFinalCount(countFinals(await context.docs.read(nameScheduleKey(current))));
     await catchFailure(context.failures, `Keeping ${current}'s players`, () =>
       updateSeason(context, current, savedSeason?.series ?? []),

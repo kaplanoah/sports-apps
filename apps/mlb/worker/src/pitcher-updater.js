@@ -1,6 +1,7 @@
 import { addDays, readEasternDay } from "#shared/days.js";
 import { listStarterIds } from "./adapters/mlb.js";
 import { fetchMlbJson } from "./mlb.js";
+import { nameSeasonPath } from "../../../../shared/page/store-path.js";
 import { settleReads } from "../../../../shared/worker/upstream.js";
 import {
   describePitcher,
@@ -364,7 +365,7 @@ function createStoreUpdate() {
     });
     const current = await readCurrentSeason(context.docs.read);
     if (!Number.isInteger(current)) return;
-    const savedSeason = await context.docs.read(`seasons/${current}`);
+    const savedSeason = await context.docs.read(nameSeasonPath(current));
     await keeper.noteFinalCount(countSlateFinals(savedSeason));
     await catchFailure(context.failures, `Keeping ${current}'s pitchers`, () =>
       updateCurrentSeason(context, current, savedSeason),

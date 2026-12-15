@@ -16,7 +16,12 @@ import { mergeDocument } from "./source-merge.js";
 import { PartOriginChanges, validateSportsData } from "./sports-schema.js";
 import { isSameJson } from "../page/compare.js";
 import { readEasternDay } from "../page/days.js";
-import { CURRENT_SEASON_PATH, isStoreDocumentPath, isStoreName } from "../page/store-path.js";
+import {
+  CURRENT_SEASON_PATH,
+  STATUS_PATH,
+  isStoreDocumentPath,
+  isStoreName,
+} from "../page/store-path.js";
 import { createPushService } from "./push.js";
 import { describeError, respondError, respondJson, respondMethodNotAllowed } from "./responses.js";
 
@@ -131,7 +136,6 @@ import { describeError, respondError, respondJson, respondMethodNotAllowed } fro
 export const LEAGUE_READS_COUNT = "leagueReads";
 const MAX_LISTED = 100;
 const MERGE_ATTEMPTS = 3;
-const STATUS_KEY = "live/status";
 // No season is current more than a year ahead of the calendar, so a store kept on a later one by
 // mistake steps back to the one its league names.
 const isPossiblyCurrent = (/** @type {number} */ season, /** @type {number} */ now) =>
@@ -1035,9 +1039,9 @@ export function createSeasonStore(league) {
     async saveStatus(status) {
       const savedAt = this.now();
       const current = { ...BLANK_STATUS, ...league.statusFields, ...status };
-      const stored = await this.docs.read(STATUS_KEY);
+      const stored = await this.docs.read(STATUS_PATH);
       if (!isSameStatus(stored, current))
-        await this.docs.write(STATUS_KEY, { ...current, at: new Date(savedAt).toISOString() });
+        await this.docs.write(STATUS_PATH, { ...current, at: new Date(savedAt).toISOString() });
     }
 
     announceChange(path, data) {

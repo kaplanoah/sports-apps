@@ -1,6 +1,7 @@
 import { nameScheduleCollection } from "../../page/js/snapshot.js";
 import { listSlateGames } from "../../page/js/slate.js";
 import { fetchBoxScore, nameGameDetailsKey } from "./adapters/box-score.js";
+import { nameSeasonPath } from "../../../../shared/page/store-path.js";
 import { createGameDetailsJob } from "../../../../shared/worker/game-details-job.js";
 import { readCurrentSeason } from "../../../../shared/worker/store-reads.js";
 
@@ -48,7 +49,7 @@ const keepFirstOfEach = (games) => [...new Map(games.map((game) => [game.id, gam
  * @param {number} season
  */
 export async function listFinals(context, season) {
-  const slate = (await context.docs.read(`seasons/${season}`))?.slate;
+  const slate = (await context.docs.read(nameSeasonPath(season)))?.slate;
   return keepFirstOfEach([
     ...(slate ? listSlateFinals(slate) : []),
     ...(await listScheduledFinals(context.docs, season)),

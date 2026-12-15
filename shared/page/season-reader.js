@@ -1,6 +1,6 @@
 import { isSameJson } from "./compare.js";
 import { readEasternDay } from "./days.js";
-import { CURRENT_SEASON_PATH } from "./store-path.js";
+import { CURRENT_SEASON_PATH, STATUS_PATH, nameSeasonPath } from "./store-path.js";
 import { isEarlierSeason } from "./title-year.js";
 
 // Reads a league's season from the store, which says which season is current, so a page never goes
@@ -13,11 +13,6 @@ import { isEarlierSeason } from "./title-year.js";
 
 /** @typedef {{ year: number | null, kind: "loading" | "shown" | "loaded" | "unread" }} SeasonSelection */
 /** @typedef {"pick" | "current" | "past"} SelectionIntent */
-
-const STATUS_PATH = "live/status";
-
-/** @param {number} year */
-const nameSeasonPath = (year) => `seasons/${year}`;
 
 /**
  * Whether a page reads a season's record: one saved before records had a version, or one in the

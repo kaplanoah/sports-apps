@@ -2,7 +2,8 @@ import { createBoxScoreReader, isLeagueFinal } from "./adapters/box-score.js";
 import { isFromEspn } from "./adapters/espn-box-score.js";
 import { createEspnGameReader, describeGameLead } from "./adapters/lead.js";
 import { listSeasonGames } from "../../page/js/snapshot.js";
-import { GAME_DETAIL_FIELDS, nameGameDetailsKey, nameSeasonKey } from "./store-docs.js";
+import { nameSeasonPath } from "../../../../shared/page/store-path.js";
+import { GAME_DETAIL_FIELDS, nameGameDetailsKey } from "./store-docs.js";
 import { createGameDetailsJob, nameReadsKey } from "../../../../shared/worker/game-details-job.js";
 
 // Keeps each finished game's box score and lead, as the shared job reads each final
@@ -21,7 +22,7 @@ const OWN_READS_PREFIX = "reads:";
  * @param {number} year
  */
 async function listFinals(context, year) {
-  const season = await context.docs.read(nameSeasonKey(year));
+  const season = await context.docs.read(nameSeasonPath(year));
   if (!Array.isArray(season?.games)) return [];
   return listSeasonGames(season, null)
     .filter((/** @type {any} */ game) => game.state === "final")
