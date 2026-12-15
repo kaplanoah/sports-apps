@@ -5,6 +5,7 @@
 // before the check.
 
 const PHONE_STATUS_BAR_HEIGHT = 62;
+const TOP_POINT_DOWN = 4;
 
 /** @param {import("@playwright/test").Page} page */
 export async function showStatusBar(page) {
@@ -20,7 +21,7 @@ export async function showStatusBar(page) {
  * @param {import("@playwright/test").Page} page
  */
 const readTopBox = (page) =>
-  page.evaluate(() => {
+  page.evaluate((pointDown) => {
     const screenWidth = document.documentElement.clientWidth;
     const isFixedOrHeld = (/** @type {Element} */ element) =>
       ["fixed", "sticky"].includes(getComputedStyle(element).position);
@@ -31,7 +32,7 @@ const readTopBox = (page) =>
         inline: /** @type {HTMLElement} */ (element).style.pointerEvents,
       }));
     for (const { style } of untouchable) style.setProperty("pointer-events", "auto", "important");
-    let box = document.elementFromPoint(screenWidth / 2, 4);
+    let box = document.elementFromPoint(screenWidth / 2, pointDown);
     for (const { style, inline } of untouchable) style.pointerEvents = inline;
     while (box && !isFixedOrHeld(box)) box = box.parentElement;
     if (!box) return null;
@@ -46,7 +47,7 @@ const readTopBox = (page) =>
       isWide: box.getBoundingClientRect().width >= 0.9 * (screenWidth - 8),
       background: [...context.getImageData(0, 0, 1, 1).data],
     };
-  });
+  }, TOP_POINT_DOWN);
 
 /**
  * The color the page shows at a point, as [red, green, blue].
@@ -93,7 +94,7 @@ export async function findStatusBarProblem(page) {
  * @param {import("@playwright/test").Page} page
  */
 export const isTopTouchTakenByFill = (page) =>
-  page.evaluate(() => {
-    const touched = document.elementFromPoint(document.documentElement.clientWidth / 2, 4);
+  page.evaluate((pointDown) => {
+    const touched = document.elementFromPoint(document.documentElement.clientWidth / 2, pointDown);
     return Boolean(touched?.closest(".status-bar-fill"));
-  });
+  }, TOP_POINT_DOWN);
