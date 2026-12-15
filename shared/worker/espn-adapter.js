@@ -133,7 +133,7 @@ function readEspnGameState(status) {
   return BACKUP_STATES[status?.type?.state] ?? "pre";
 }
 
-// ESPN's scoreboard gives each score as text, and a stand-in game takes one only as a number.
+// ESPN's scoreboard gives each score as text, and a game takes one only as a number.
 /** @param {unknown} score */
 function readEspnScore(score) {
   const value = typeof score === "string" && score.trim() !== "" ? Number(score) : score;

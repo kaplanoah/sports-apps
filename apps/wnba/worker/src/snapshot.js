@@ -1,6 +1,7 @@
 import { nameNetworkMonthKey } from "./network-storage.js";
 import { nameScheduleKey } from "../../page/js/snapshot.js";
 import { findTeamCodeByEspnId } from "../../page/js/teams.js";
+import { mapById } from "../../page/js/nearest-games.js";
 import * as WNBASnapshot from "./adapters/wnba.js";
 import { createFeedKeeper, createMemoryStorage } from "../../../../shared/worker/feed-keeper.js";
 import { createFeedReadStatus } from "../../../../shared/worker/feed-failures.js";
@@ -13,7 +14,7 @@ import { describeError } from "../../../../shared/worker/responses.js";
 import { createReusedLoader } from "../../../../shared/worker/upstream.js";
 import { createBackupReader } from "./backup-probe.js";
 import { createGameEnds } from "./game-ends.js";
-import { readEspnSeason } from "./adapters/espn-season.js";
+import { listEspnWatchedGames, readEspnSeason } from "./adapters/espn-season.js";
 import { createEspnGameReader, readEndTime } from "./adapters/lead.js";
 import { listUpcomingMeetings } from "./adapters/preview.js";
 import { nameSeasonPath } from "../../../../shared/page/store-path.js";
@@ -119,6 +120,10 @@ const hasSeasonBegun = (snapshot, savedSchedule) =>
   snapshot.listsSeason
     ? !snapshot.isBeforeSeason
     : (savedSchedule?.games ?? []).some((game) => game.state !== "pre");
+
+/** @param {Map<string, string>} ends */
+const addEnd = (ends) => (/** @type {any} */ game) =>
+  ends.has(game.id) ? { ...game, end: ends.get(game.id) } : game;
 
 // Reads the league for the store, and reads moments apart share one trip to it.
 /**
@@ -357,9 +362,9 @@ export function createSnapshotLoader({
     if (failure) failures.backup = failure;
     const schedule = isScheduleConfirmed(backup) ? scheduleAnswer : null;
     throwIfNoneAnswered(schedule);
-    // While a league feed fails, ESPN answers for the saved season too, by the months its games
-    // are in.
-    const saved = hasLeagueFailure(failures) ? await readSavedSeason(season) : null;
+    // While a league feed fails or the schedule leaves a game under way, ESPN answers for the
+    // saved season too, by the months its games are in and the day scoreboards just read.
+    const saved = needsBackup || hasLeagueFailure(failures) ? await readSavedSeason(season) : null;
     // The networks are read only for a confirmed schedule, which may wait on ESPN's answer.
     const networks = await readNetworks(schedule, season, verify, failures, saved?.record);
     return {
@@ -369,9 +374,8 @@ export function createSnapshotLoader({
     };
   }
 
-  // ESPN's copy of the saved season, for its merge. A season none of whose games has started has
-  // no standings anywhere, so ESPN's aren't asked for, and a copy that can't be read leaves the
-  // league's answers to save on their own.
+  // ESPN's reads of the saved season. A season none of whose games has started has no standings
+  // anywhere, so ESPN's aren't asked for.
   /**
    * @param {number} season
    * @param {any} responses
@@ -379,22 +383,51 @@ export function createSnapshotLoader({
    * @param {{ listsSeason: boolean, isBeforeSeason: boolean }} snapshot
    * @param {ReturnType<typeof createFeedReadStatus>} status
    */
-  async function readEspnCopy(season, responses, saved, snapshot, status) {
-    const espnStandings =
+  async function readEspnSeasonReads(season, responses, saved, snapshot, status) {
+    const standings =
       "standings" in status.failures && hasSeasonBegun(snapshot, saved.schedule)
         ? await readEspnStandingsTables(season, {
             onFailure: status.noteFailure("espnStandings"),
             onNextRead: status.noteNextRead,
           }).catch(noteFailedRead(status, "espnStandings"))
         : null;
-    const reads = {
+    return {
       months: responses.networks ?? [],
       days: responses.backup?.answers ?? [],
-      standings: espnStandings,
+      standings,
       ...saved,
     };
+  }
+
+  // A game the league's feeds may be behind on, or don't list in this update, is watched as the
+  // store has it from ESPN, as ESPN moves it now or else as saved, so it ends by ESPN's word as a
+  // game the league follows ends by the league's. A game can be both a playoff game and a team's
+  // nearest, and is watched once.
+  /**
+   * @param {{ games: any[], nearestGames: any[], behindGames: string[] }} snapshot
+   * @param {import("./adapters/espn-season.js").EspnSeasonReads | null} reads
+   */
+  function listWatchedGames(snapshot, reads) {
+    const behind = new Set(snapshot.behindGames);
+    const storedById = mapById(reads && listEspnWatchedGames(reads));
+    const listedById = mapById([...snapshot.games, ...snapshot.nearestGames]);
+    const listed = [...listedById.values()].map(
+      (game) => (behind.has(game.id) && storedById.get(game.id)) || game,
+    );
+    const unlisted = [...storedById.values()].filter((game) => !listedById.has(game.id));
+    return [...listed, ...unlisted];
+  }
+
+  /**
+   * ESPN's copy of the saved season, for its merge, or null when it can't be read, which leaves
+   * the league's answers to save on their own.
+   * @param {import("./adapters/espn-season.js").EspnSeasonReads} reads
+   * @param {Map<string, string>} ends
+   * @param {ReturnType<typeof createFeedReadStatus>} status
+   */
+  async function readEspnCopy(reads, ends, status) {
     try {
-      const espn = await readEspnSeason(reads, identityLookup);
+      const espn = await readEspnSeason(reads, identityLookup, ends);
       if (espn.rejected)
         console.error(`ESPN's season answers had ${espn.rejected} rows the store couldn't read`);
       return espn;
@@ -410,18 +443,24 @@ export function createSnapshotLoader({
    */
   async function fetchSnapshot(season, requestedAt, verify = false) {
     const { responses, saved, status } = await fetchResponses(season, verify);
-    const snapshot = WNBASnapshot.buildSnapshot(responses, { season, now: requestedAt });
-    const espn = saved && (await readEspnCopy(season, responses, saved, snapshot, status));
+    const built = WNBASnapshot.buildSnapshot(responses, { season, now: requestedAt });
+    const reads = saved && (await readEspnSeasonReads(season, responses, saved, built, status));
+    const ends = await gameEnds.readEnds(listWatchedGames(built, reads));
+    const espn = reads && (await readEspnCopy(reads, ends, status));
+    const snapshot = {
+      ...built,
+      games: built.games.map(addEnd(ends)),
+      nearestGames: built.nearestGames.map(addEnd(ends)),
+    };
     const { failures, nextReadAt } = status.readStatus();
     const coverageGap = describeCoverageGap(responses, snapshot);
-    const ended = await addGameEnds(snapshot);
     const networkIdentities = readIdentityGames(responses.networks ?? [], findTeamCodeByEspnId);
     const backupIdentities = readIdentityGames(
       responses.backup?.answers ?? [],
       findTeamCodeByEspnId,
     );
     return {
-      ...ended,
+      ...snapshot,
       ...(espn && { espn }),
       identityRecords: {
         records: [...networkIdentities.records, ...backupIdentities.records],
@@ -429,24 +468,7 @@ export function createSnapshotLoader({
       },
       nextReadAt,
       failures: coverageGap ? { ...failures, backup: coverageGap } : failures,
-      meetings: listUpcomingMeetings(responses.schedule, ended),
-    };
-  }
-
-  // A game can be both a playoff game and a team's nearest, and is looked up once.
-  /**
-   * @template {{ games: any[], nearestGames: any[] }} Snapshot
-   * @param {Snapshot} snapshot
-   * @returns {Promise<Snapshot>}
-   */
-  async function addGameEnds(snapshot) {
-    const games = [...new Set([...snapshot.games, ...snapshot.nearestGames])];
-    const endedById = new Map((await gameEnds.addEnds(games)).map((game) => [game.id, game]));
-    const readEnded = (game) => endedById.get(game.id) ?? game;
-    return {
-      ...snapshot,
-      games: snapshot.games.map(readEnded),
-      nearestGames: snapshot.nearestGames.map(readEnded),
+      meetings: listUpcomingMeetings(responses.schedule, snapshot),
     };
   }
 

@@ -15,6 +15,7 @@ import {
 } from "../../../../../shared/worker/espn-adapter.js";
 import { listSeasonGames } from "../../../page/js/snapshot.js";
 import { findTeamCodeByEspnId } from "../../../page/js/teams.js";
+import { mapById } from "../../../page/js/nearest-games.js";
 import {
   addEspnListings,
   applyEspnGame,
@@ -63,9 +64,7 @@ export function readGamePart(game) {
 function listEspnGames(months, days) {
   const monthly = readEspnSeasonGames(months, findTeamCodeByEspnId);
   const daily = readEspnSeasonGames(days, findTeamCodeByEspnId);
-  const byId = new Map(
-    monthly.records.filter((game) => game.state !== "live").map((game) => [game.id, game]),
-  );
+  const byId = mapById(monthly.records.filter((game) => game.state !== "live"));
   for (const game of daily.records) byId.set(game.id, game);
   return {
     games: [...byId.values()].filter(hasBothTeams),
@@ -86,8 +85,8 @@ const isSideChanged = (side, espnSide) =>
 
 // ESPN tells a game's progress once it starts; before then the league's schedule says the rest.
 // The schedule leaves out a final's period, so only what a fan reads of a game tells it changed.
-/** @param {any} game @param {any} espnGame */
-const isFurtherOrNewer = (game, espnGame) =>
+/** @param {any} game @param {any} espnGame @param {any} copy ESPN's copy of the game */
+const isFurtherOrNewer = (game, espnGame, copy) =>
   espnGame.state !== "pre" &&
   isScored(espnGame.home) &&
   isScored(espnGame.away) &&
@@ -95,25 +94,53 @@ const isFurtherOrNewer = (game, espnGame) =>
   (espnGame.state !== game.state ||
     espnGame.status !== game.status ||
     espnGame.clock !== game.clock ||
+    copy.end !== game.end ||
     isSideChanged(game.home, espnGame.home) ||
     isSideChanged(game.away, espnGame.away));
+
+/**
+ * Each saved game ESPN moves further along, with ESPN's game and its copy of the saved one, which
+ * takes the time ESPN logged its last play from `ends`.
+ * @param {any[]} savedGames
+ * @param {any[]} espnGames
+ * @param {Map<string, string>} ends
+ */
+const listMovedGames = (savedGames, espnGames, ends) =>
+  savedGames.flatMap((game) => {
+    const espnGame = findSameDayEspnGame(game, espnGames);
+    if (!espnGame) return [];
+    const end = ends.get(game.id);
+    const copy = { ...applyEspnGame(game, espnGame), ...(end && { end }) };
+    return isFurtherOrNewer(game, espnGame, copy) ? [{ espnGame, copy }] : [];
+  });
+
+/**
+ * Each saved game as ESPN's answer would leave it before any guard, ESPN's copy where ESPN moves it
+ * further along and otherwise as saved: how the store watches a game the league's feeds may be
+ * behind on.
+ * @param {Pick<EspnSeasonReads, "months" | "days" | "record" | "schedule">} reads
+ */
+export function listEspnWatchedGames(reads) {
+  const savedGames = listSavedGames(reads.record, reads.schedule);
+  const espnGames = listEspnGames(reads.months, reads.days).games;
+  const moved = mapById(listMovedGames(savedGames, espnGames, new Map()).map(({ copy }) => copy));
+  return savedGames.map((game) => moved.get(game.id) ?? game);
+}
 
 /**
  * Each game ESPN moves further along than saved, with the guard of ESPN's association with it,
  * leaving out a game the store hasn't tied to ESPN's.
  * @param {any[]} savedGames
  * @param {any[]} espnGames
+ * @param {Map<string, string>} ends
  * @param {any} lookup the store's identity lookup, or null
  */
-async function listGuardedGames(savedGames, espnGames, lookup) {
+async function listGuardedGames(savedGames, espnGames, ends, lookup) {
   if (!lookup) return new Map();
   const guarded = new Map();
-  for (const game of savedGames) {
-    const espnGame = findSameDayEspnGame(game, espnGames);
-    if (!espnGame || !isFurtherOrNewer(game, espnGame)) continue;
+  for (const { espnGame, copy } of listMovedGames(savedGames, espnGames, ends)) {
     const guard = await lookup.readEligible("game", ESPN_VENDOR, espnGame.id);
-    if (guard?.internalId === game.id)
-      guarded.set(game.id, { game: applyEspnGame(game, espnGame), guard });
+    if (guard?.internalId === copy.id) guarded.set(copy.id, { game: copy, guard });
   }
   return guarded;
 }
@@ -232,12 +259,13 @@ const listGuardedParts = (games, guarded) =>
  * each team's nearest games those games give, and its standings, guarded as the store merges them.
  * @param {EspnSeasonReads} reads
  * @param {any} lookup the store's identity lookup, or null
+ * @param {Map<string, string>} [ends] when each game that ended while watched ended, by its id
  * @returns {Promise<EspnSeason>}
  */
-export async function readEspnSeason(reads, lookup) {
+export async function readEspnSeason(reads, lookup, ends = new Map()) {
   const espn = listEspnGames(reads.months, reads.days);
   const savedGames = listSavedGames(reads.record, reads.schedule);
-  const guarded = await listGuardedGames(savedGames, espn.games, lookup);
+  const guarded = await listGuardedGames(savedGames, espn.games, ends, lookup);
   const standings = readStandings(reads.standings, reads.record?.standings);
   /** @type {Record<string, any>} */
   const recordParts = {};

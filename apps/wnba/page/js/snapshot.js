@@ -1,4 +1,5 @@
 // The app-owned season format and playoff rules, shared with the Worker without DOM or globals.
+import { mapById } from "./nearest-games.js";
 
 // Raise the version when a page can no longer read the season record's shape.
 export const SNAPSHOT_VERSION = 1;
@@ -22,7 +23,7 @@ const readStart = (game) => Date.parse(game.start ?? "");
  * @returns {Game[]}
  */
 export function listSeasonGames(season, schedule) {
-  const byId = new Map((schedule?.games ?? []).map((game) => [game.id, game]));
+  const byId = mapById(schedule?.games);
   for (const game of [...(season?.nearestGames ?? []), ...(season?.games ?? [])])
     byId.set(game.id, { ...byId.get(game.id), ...game });
   return [...byId.values()].sort((first, second) => readStart(first) - readStart(second));

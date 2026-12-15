@@ -234,7 +234,7 @@ test("a feed that answers with a web page counts as missing, and the rest still 
   assert.equal(snapshot.games.length, 28);
 });
 
-test("while the scoreboard doesn't answer, ESPN stands in for the games it has started", async () => {
+test("while the scoreboard doesn't answer, ESPN's scores stay out of the league's games, and each game the scoreboard owes a score is one the league may be behind on", async () => {
   const league = createLeague({ refuse: { scoreboard: "page" }, espn: ESPN.answers });
   const loader = createSnapshotLoader({
     fetchImpl: league.fetchImpl,
@@ -243,14 +243,10 @@ test("while the scoreboard doesn't answer, ESPN stands in for the games it has s
 
   const snapshot = await loader.loadSnapshot(2026);
 
-  assert.deepEqual([snapshot.missing, snapshot.standIn], [["scoreboard"], "espn"]);
-  const describe = (id) => {
-    const game = snapshot.games.find((candidate) => candidate.id === id);
-    return [game.state, game.status, game.period, game.away.score, game.home.score];
-  };
-  assert.deepEqual(describe("1042600132"), ["final", "Final", 4, 93, 75]);
-  assert.deepEqual(describe("1042600112"), ["final", "Final/OT", 5, 100, 108]);
-  assert.deepEqual(describe("1042600123"), ["pre", "9:00 pm ET", null, 0, 0]);
+  assert.deepEqual([snapshot.missing, snapshot.scoreboardCover], [["scoreboard"], "espn"]);
+  const game = snapshot.games.find((candidate) => candidate.id === "1042600132");
+  assert.deepEqual([game.state, game.away.score, game.home.score], ["pre", 0, 0]);
+  assert.deepEqual(snapshot.behindGames.toSorted(), ["1042600112", "1042600132"]);
 });
 
 // What the store's status says of ESPN's backup, or null when it says nothing.
@@ -273,34 +269,6 @@ function leaveOutGames(...days) {
   for (const day of days) espn[day].events = [];
   return espn;
 }
-
-test("ESPN's backup takes a score it sends as a number, and leaves a game it gives no score for to the league", async () => {
-  const espn = structuredClone(ESPN.answers);
-  const [numbered, unscored] = espn[SEP_30].events.map((event) => event.competitions[0]);
-  for (const competitor of numbered.competitors) competitor.score = Number(competitor.score);
-  unscored.competitors.find((competitor) => competitor.homeAway === "home").score = "--";
-  const loadGames = async (answers) => {
-    const league = createLeague({ refuse: { scoreboard: "page" }, espn: answers });
-    const loader = createSnapshotLoader({
-      fetchImpl: league.fetchImpl,
-      now: () => Date.parse(ESPN.now),
-    });
-    return (await loader.loadSnapshot(2026)).games;
-  };
-
-  const [games, leagueGames] = await Promise.all([
-    loadGames(espn),
-    loadGames(leaveOutGames(SEP_30)),
-  ]);
-
-  const findGame = (list, id) => list.find((game) => game.id === id);
-  const numberedGame = findGame(games, "1042600132");
-  assert.deepEqual(
-    [numberedGame.state, numberedGame.away.score, numberedGame.home.score],
-    ["final", 93, 75],
-  );
-  assert.deepEqual(findGame(games, "1042600112"), findGame(leagueGames, "1042600112"));
-});
 
 /**
  * ESPN's answers with today's game as `changeToday` leaves it, and the same two teams' final the
@@ -333,16 +301,17 @@ const setToday = (state, score) => (espn) => {
 };
 
 for (const today of [
-  { name: "hasn't started", change: setToday("pre", "0") },
-  { name: "gives no score for", change: setToday("in", "--") },
+  { name: "hasn't started", change: setToday("pre", "0"), isAnswered: true },
+  { name: "gives no score for", change: setToday("in", "--"), isAnswered: false },
   {
     name: "leaves out",
     change: (espn) => {
       espn[OCT_1].events = [];
     },
+    isAnswered: false,
   },
 ]) {
-  test(`a game ESPN ${today.name} keeps the league's own word on it, not the same teams' final the night before`, async () => {
+  test(`ESPN answers for today's game it ${today.name} only by its own game of the day, never the same teams' final the night before`, async () => {
     const league = createLeague({
       refuse: { scoreboard: "page" },
       espn: addNightBeforeFinal(today.change),
@@ -354,8 +323,7 @@ for (const today of [
 
     const snapshot = await loader.loadSnapshot(2026);
 
-    const game = snapshot.games.find((candidate) => candidate.id === "1042600123");
-    assert.deepEqual([game.state, game.away.score, game.home.score], ["pre", 0, 0]);
+    assert.equal(snapshot.isTodayOnBackup, today.isAnswered);
   });
 }
 
@@ -372,7 +340,7 @@ test("while the scoreboard doesn't answer, ESPN covers nothing with a started ga
 
   const snapshot = await loader.loadSnapshot(2026);
 
-  assert.deepEqual([snapshot.standIn, snapshot.scoreboardCover], [null, null]);
+  assert.equal(snapshot.scoreboardCover, null);
   assert.equal(
     readBackupReason(snapshot),
     "ESPN gave a score for none of the league's games on 20260930 or 20261001, of 1 in all",
@@ -392,7 +360,7 @@ test("ESPN's backup reads only its site scoreboard of yesterday and today, which
   assert.deepEqual(espnReads.sort(), [SEP_30, OCT_1]);
 });
 
-test("the backup and the game sheet keep a day's ESPN scoreboard at the edge as long as the league's scoreboard, so the backup never reads older scores than those it stands in for", async () => {
+test("the backup and the game sheet keep a day's ESPN scoreboard at the edge as long as the league's scoreboard, so the backup never reads older scores than the scoreboard it covers for", async () => {
   const [game] = ESPN.answers[OCT_1].events;
   const league = createLeague({
     refuse: { scoreboard: "page" },
@@ -425,7 +393,7 @@ test("the backup and the game sheet keep a day's ESPN scoreboard at the edge as 
   assert.deepEqual(cacheTimes, [scoreboardRead.cacheSeconds, scoreboardRead.cacheSeconds]);
 });
 
-test("a day ESPN doesn't answer for doesn't keep the other's games from standing in", async () => {
+test("a day ESPN doesn't answer for doesn't keep the other's games from covering the scoreboard", async () => {
   const espn = structuredClone(ESPN.answers);
   delete espn[OCT_1];
   const league = createLeague({ refuse: { scoreboard: "page" }, espn });
@@ -436,16 +404,14 @@ test("a day ESPN doesn't answer for doesn't keep the other's games from standing
 
   const snapshot = await loader.loadSnapshot(2026);
 
-  assert.equal(snapshot.standIn, "espn");
-  const readState = (id) => snapshot.games.find((game) => game.id === id).state;
-  assert.deepEqual([readState("1042600132"), readState("1042600112")], ["final", "final"]);
+  assert.equal(snapshot.scoreboardCover, "espn");
   assert.equal(
     readBackupReason(snapshot),
     `ESPN didn't answer for 20261001: ESPN answered 404 for ${BACKUP_PATH}`,
   );
 });
 
-test("while the scoreboard doesn't answer, ESPN covers it before any of its games has started, and its scores stand in for none", async () => {
+test("while the scoreboard doesn't answer, ESPN covers it before any of its games has started", async () => {
   const league = createLeague({ refuse: { scoreboard: "page" }, espn: leaveOutGames(SEP_30) });
   const loader = createSnapshotLoader({
     fetchImpl: league.fetchImpl,
@@ -454,12 +420,8 @@ test("while the scoreboard doesn't answer, ESPN covers it before any of its game
 
   const snapshot = await loader.loadSnapshot(2026);
 
-  assert.deepEqual(
-    [snapshot.missing, snapshot.standIn, snapshot.scoreboardCover],
-    [["scoreboard"], null, "espn"],
-  );
+  assert.deepEqual([snapshot.missing, snapshot.scoreboardCover], [["scoreboard"], "espn"]);
   assert.equal(describeSnapshotStatus(snapshot).standIn, "espn");
-  assert.equal(snapshot.games.find((game) => game.id === "1042600132").state, "pre");
   assert.equal(readBackupReason(snapshot), null);
 });
 
@@ -475,7 +437,7 @@ test("while the scoreboard doesn't answer, ESPN's days without the league's game
 
   const snapshot = await loader.loadSnapshot(2026);
 
-  assert.deepEqual([snapshot.standIn, snapshot.scoreboardCover], [null, null]);
+  assert.equal(snapshot.scoreboardCover, null);
   assert.equal(
     readBackupReason(snapshot),
     "ESPN gave a score for none of the league's games on 20260930 or 20261001, of 0 in all",
@@ -517,7 +479,7 @@ test("while the scoreboard answers, ESPN's days without a game the schedule hold
 
   const snapshot = await loader.loadSnapshot(2026);
 
-  assert.deepEqual([snapshot.missing, snapshot.standIn], [[], null]);
+  assert.deepEqual([snapshot.missing, snapshot.scoreboardCover], [[], null]);
   assert.equal(readBackupReason(snapshot), null);
 });
 
@@ -530,10 +492,7 @@ test("while neither the scoreboard nor ESPN answers, nothing covers it", async (
 
   const snapshot = await loader.loadSnapshot(2026);
 
-  assert.deepEqual(
-    [snapshot.missing, snapshot.standIn, snapshot.scoreboardCover],
-    [["scoreboard"], null, null],
-  );
+  assert.deepEqual([snapshot.missing, snapshot.scoreboardCover], [["scoreboard"], null]);
   assert.equal(describeSnapshotStatus(snapshot).standIn, "");
   assert.equal(readBackupReason(snapshot), `ESPN answered 404 for ${BACKUP_PATH}`);
 });
@@ -545,7 +504,7 @@ test("while the scoreboard answers, ESPN's scores aren't read", async () => {
   const snapshot = await loader.loadSnapshot(2026);
 
   assert.equal(league.countReads("espn"), 0);
-  assert.equal(snapshot.standIn, null);
+  assert.equal(snapshot.scoreboardCover, null);
 });
 
 const MINUTE_MS = 60 * 1000;
@@ -641,7 +600,7 @@ function readNextMorning() {
   return { schedule, scoreboard };
 }
 
-test("ESPN stands in for a game the schedule holds as under way once the scoreboard has moved on", async () => {
+test("a game the schedule holds as under way once the scoreboard has moved on is one the league may be behind on, and keeps the schedule's word in the league's games", async () => {
   const league = createLeague({ answers: readNextMorning(), espn: ESPN.answers });
   const loader = createSnapshotLoader({
     fetchImpl: league.fetchImpl,
@@ -651,11 +610,8 @@ test("ESPN stands in for a game the schedule holds as under way once the scorebo
   const snapshot = await loader.loadSnapshot(2026);
 
   const game = snapshot.games.find((candidate) => candidate.id === "1042600112");
-  assert.deepEqual(
-    [game.state, game.status, game.period, game.away.score, game.home.score],
-    ["final", "Final/OT", 5, 100, 108],
-  );
-  assert.deepEqual([snapshot.missing, snapshot.standIn], [[], "espn"]);
+  assert.deepEqual([game.state, game.status], ["live", "1st OT"]);
+  assert.deepEqual([snapshot.missing, snapshot.behindGames], [[], ["1042600112"]]);
 });
 
 test("a schedule that holds a game as under way once the scoreboard has moved on is read again every five minutes until it catches up", async () => {

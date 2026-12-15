@@ -9,7 +9,7 @@ import { renderScoreboard } from "./scoreboard.js";
 import { describeSeriesAfterWin } from "#shared/series-text.js";
 import { nameTeam } from "./series.js";
 import { LEAGUE_WORDS } from "./league-words.js";
-import { isCalledOff, mapSeriesById } from "./nearest-games.js";
+import { isCalledOff, mapById } from "./nearest-games.js";
 import { countWinsNeeded, listSeasonGames, ROUNDS } from "./snapshot.js";
 
 /** @typedef {import("./series.js").Series} Series */
@@ -259,7 +259,7 @@ function findLiveDay(games) {
  * @param {{ games?: Game[] } | null} schedule
  */
 export function listListedGames(season, schedule) {
-  const seriesById = mapSeriesById(season?.series);
+  const seriesById = mapById(season?.series);
   return listSeasonGames(season, schedule).filter((game) => !isCalledOff(game, seriesById));
 }
 

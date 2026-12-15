@@ -4,7 +4,7 @@ import { readFileSync } from "node:fs";
 import { GAME_DAY_CHECK_MS } from "#shared/poll-schedule.js";
 import * as WNBASnapshot from "../worker/src/adapters/wnba.js";
 import { checkInTimeZone } from "../../../tests/time-zone.js";
-import { readAfternoonEspn } from "./espn-fixtures.js";
+import { ESPN, SEP_30, readAfternoonEspn } from "./espn-fixtures.js";
 
 const AFTERNOON = JSON.parse(
   readFileSync(`${import.meta.dirname}/fixtures/2026-09-30-afternoon.json`, "utf8"),
@@ -447,6 +447,67 @@ test("polling follows a game ESPN has under way as closely as one the league's f
   assert.ok(snapshot.games.every((game) => game.state !== "live"));
   const espn = { games: [{ ...lateGame, state: "live" }] };
   assert.equal(WNBASnapshot.choosePollDelay({ ...snapshot, espn }, now), 15 * 1000);
+});
+
+// Tonight's first game, and when the night's second game is first followed.
+const FIRST_GAME = "1042600132";
+const FIRST_GAME_ESPN_ID = "401918019";
+const BEFORE_SECOND_GAME = Date.parse("2026-10-01T00:45:00Z");
+
+/**
+ * ESPN's day scoreboards of Sep 30 that afternoon, with tonight's first game under way at `clock`
+ * in `period`.
+ * @param {number} period
+ * @param {string} clock
+ */
+function readFirstGameLive(period, clock) {
+  const answers = readAfternoonEspn((events) => {
+    for (const event of events.filter((event) => event.id === FIRST_GAME_ESPN_ID)) {
+      const live = { period, displayClock: clock, type: { state: "in", shortDetail: clock } };
+      for (const holder of [event, ...event.competitions]) holder.status = structuredClone(live);
+      for (const competitor of event.competitions[0].competitors) competitor.score = "40";
+    }
+    return events;
+  });
+  return { answers: Object.values(answers) };
+}
+
+const FIRST_GAME_FINAL = { answers: [structuredClone(ESPN.answers[SEP_30])] };
+
+test("without the league's scoreboard, a game it owes a score is followed as ESPN has it now, and as about to tip off until ESPN starts it", () => {
+  const now = Date.parse("2026-09-30T23:30:00Z");
+  /** @param {{ answers: any[] } | null} backup */
+  const computePollDelay = (backup) => {
+    const responses = { ...RESPONSES, scoreboard: null, backup };
+    const snapshot = WNBASnapshot.buildSnapshot(responses, { season: AFTERNOON.season, now });
+    assert.deepEqual(snapshot.behindGames, [FIRST_GAME]);
+    return WNBASnapshot.choosePollDelay({ ...snapshot, espn: { games: [] } }, now);
+  };
+  assert.equal(computePollDelay(null), 15 * 1000, "late, with no word from ESPN");
+  assert.equal(computePollDelay({ answers: Object.values(readAfternoonEspn()) }), 15 * 1000);
+  assert.equal(computePollDelay(readFirstGameLive(2, "4:12")), 15 * 1000);
+  assert.equal(computePollDelay(readFirstGameLive(4, "2:00")), 5 * 1000);
+  assert.equal(computePollDelay(FIRST_GAME_FINAL), BEFORE_SECOND_GAME - now);
+});
+
+test("a game the schedule leaves under way once the scoreboard moved on is followed by ESPN's word on it, and as over without one", () => {
+  const now = Date.parse("2026-10-01T00:00:00Z");
+  const schedule = structuredClone(RESPONSES.schedule);
+  for (const day of schedule.leagueSchedule.gameDates)
+    for (const game of day.games) if (game.gameId === FIRST_GAME) game.gameStatus = 2;
+  const scoreboard = withScoreboardGames(
+    SCOREBOARD_GAMES.filter((game) => game.gameId !== FIRST_GAME),
+  ).scoreboard;
+  /** @param {{ answers: any[] } | null} backup */
+  const computePollDelay = (backup) => {
+    const responses = { ...RESPONSES, schedule, scoreboard, backup };
+    const snapshot = WNBASnapshot.buildSnapshot(responses, { season: AFTERNOON.season, now });
+    assert.deepEqual(snapshot.behindGames, [FIRST_GAME]);
+    return WNBASnapshot.choosePollDelay(snapshot, now);
+  };
+  assert.equal(computePollDelay(readFirstGameLive(3, "5:00")), 15 * 1000);
+  assert.equal(computePollDelay(FIRST_GAME_FINAL), BEFORE_SECOND_GAME - now);
+  assert.equal(computePollDelay(null), BEFORE_SECOND_GAME - now);
 });
 
 test("the scheduled starts take in each team's nearest games as well as the playoffs'", () => {

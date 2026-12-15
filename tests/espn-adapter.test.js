@@ -228,6 +228,17 @@ test("ESPN's season scoreboards read each game's place, time, state, and series 
   assert.deepEqual([regular.home.seriesWins, regular.away.seriesWins], [null, null]);
 });
 
+test("a season game's score reads whether ESPN sends it as text or a number, and one it gives no score for reads as none", () => {
+  const month = structuredClone(SEASON.months["202610"]);
+  const [home, away] = findEvent(month, PLAYOFF_ID).competitions[0].competitors;
+  home.score = 94;
+  away.score = "--";
+  const game = readEspnSeasonGames([month], findTeamCodeByEspnId).records.find(
+    (record) => record.id === PLAYOFF_ID,
+  );
+  assert.deepEqual([game?.[home.homeAway].score, game?.[away.homeAway].score], [94, null]);
+});
+
 test("a season game ESPN moves to a neutral site, holds without a time, or plays nowhere named reads so", () => {
   const month = structuredClone(SEASON.months["202610"]);
   const [competition] = findEvent(month, PLAYOFF_ID).competitions;

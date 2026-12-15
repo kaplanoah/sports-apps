@@ -14,7 +14,7 @@ import { renderTitles } from "#shared/team-sheet.js";
 import { renderDot, renderTeamName } from "./clubs.js";
 import { readGameDay } from "./days.js";
 import { describeLiveClock, describeStartTime } from "./games-view.js";
-import { findTeamNearestGames, isToBePlayed, mapSeriesById } from "./nearest-games.js";
+import { findTeamNearestGames, isToBePlayed, mapById } from "./nearest-games.js";
 import { nameTeam, readPlayoffRuns } from "./series.js";
 import { formatMarkColors } from "./sheet-colors.js";
 import { renderPlayerTable } from "./sheet-parts.js";
@@ -115,7 +115,7 @@ const OTHER_PLACE = { home: "away", away: "home" };
  * @param {string} team
  */
 function listTeamGames(season, team) {
-  const seriesById = mapSeriesById(season.series);
+  const seriesById = mapById(season.series);
   const games = (season.games ?? []).filter((game) => findPlace(game, team));
   const finished = games.filter((game) => game.state === "final");
   const next = games.find((game) => game.state !== "final" && isToBePlayed(game, seriesById));
@@ -428,11 +428,7 @@ function renderPlayoffs(team, { finished, next }, chip, { isPlaying, field, team
  * @param {string} team
  */
 const readNearestGames = (season, team) =>
-  findTeamNearestGames(
-    season.nearestGames ?? season.games ?? [],
-    team,
-    mapSeriesById(season.series),
-  );
+  findTeamNearestGames(season.nearestGames ?? season.games ?? [], team, mapById(season.series));
 
 /**
  * @param {Game} game
