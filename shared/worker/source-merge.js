@@ -6,6 +6,7 @@
 // the one that gave it, so a source can correct itself and the league can correct a backup, but a
 // backup can't overwrite the league's final word.
 import { isSameJson } from "../page/compare.js";
+import { isGuardFor } from "./identity.js";
 import { readPartOrigin } from "./part-provenance.js";
 
 /** @typedef {import("./identity.js").IdentityGuard} IdentityGuard */
@@ -91,19 +92,28 @@ const sortByRank = (answers, order) =>
 // A part whose origin is missing, or names a value the part no longer holds, counts as the
 // league's own.
 /**
- * The rank of the source a saved part came from.
+ * The rank of the source a saved part came from, and when it took its value, if known.
  * @param {DocumentProvenance | null} provenance
  * @param {string} name
  * @param {unknown} saved
  * @param {MergeRules} rules
+ * @returns {Promise<{ rank: number, at: string | null }>}
  */
-async function readOriginRank(provenance, name, saved, rules) {
-  if (saved === undefined) return rules.order.length;
+async function readSavedOrigin(provenance, name, saved, rules) {
+  if (saved === undefined) return { rank: rules.order.length, at: null };
   const origin = await readPartOrigin(provenance, name, saved);
-  if (!origin) return 0;
+  if (!origin) return { rank: 0, at: null };
   const rank = rules.order.indexOf(origin.source);
-  return rank === -1 ? rules.order.length : rank;
+  return { rank: rank === -1 ? rules.order.length : rank, at: origin.at };
 }
+
+// Merges run in the order they were queued, not the order their reads finished, so an answer read
+// before the saved part took its value would put back what a later read replaced.
+/**
+ * @param {string} at when the answers were read
+ * @param {string | null} originAt when the saved part took its value
+ */
+const isReadBefore = (at, originAt) => originAt !== null && Date.parse(at) < Date.parse(originAt);
 
 /**
  * The rank a source needs to change a saved part: any while the part isn't settled, and once it
@@ -117,19 +127,15 @@ const readNeededRank = (saved, name, originRank, rules) =>
   saved !== undefined && rules.isSettled(name, saved) ? originRank : Infinity;
 
 /**
- * @param {IdentityGuard} guard
- * @param {PartEntity} entity
- */
-const isGuardFor = (guard, entity) => guard.type === entity.type && guard.internalId === entity.id;
-
-/**
- * Whether guards name exactly the entities a part names, each of them and none else.
+ * Whether guards of a source's own associations name exactly the entities a part names, each of
+ * them and none else.
  * @param {IdentityGuard[]} guards
  * @param {PartEntity[]} entities
+ * @param {string} source
  */
-const isGuardingEach = (guards, entities) =>
-  guards.every((guard) => entities.some((entity) => isGuardFor(guard, entity))) &&
-  entities.every((entity) => guards.some((guard) => isGuardFor(guard, entity)));
+const isGuardingEach = (guards, entities, source) =>
+  guards.every((guard) => entities.some((entity) => isGuardFor(guard, entity, source))) &&
+  entities.every((entity) => guards.some((guard) => isGuardFor(guard, entity, source)));
 
 /**
  * @param {SourceAnswer} answer
@@ -141,7 +147,7 @@ function isVouchedFor(answer, name, rules) {
   const guards = answer.guards?.[name];
   return (
     Array.isArray(guards) &&
-    isGuardingEach(guards, rules.listPartEntities(name, answer.parts[name]))
+    isGuardingEach(guards, rules.listPartEntities(name, answer.parts[name]), answer.source)
   );
 }
 
@@ -203,11 +209,12 @@ function findBestCandidate(answers, name, saved, neededRank, rules, refused) {
  * @param {Record<string, unknown>} merge.saved the document's parts as saved
  * @param {DocumentProvenance | null} merge.provenance
  * @param {RankedAnswer[]} merge.answers
+ * @param {string} merge.at when the answers were read
  * @param {MergeRules} merge.rules
  * @param {RefusedPart[]} [merge.refused]
  * @returns {Promise<MergedParts>}
  */
-export async function mergeSourceParts({ saved, provenance, answers, rules, refused = [] }) {
+export async function mergeSourceParts({ saved, provenance, answers, at, rules, refused = [] }) {
   const ranked = sortByRank(answers, rules.order);
   const names = new Set([
     ...Object.keys(saved),
@@ -220,9 +227,11 @@ export async function mergeSourceParts({ saved, provenance, answers, rules, refu
   /** @type {Record<string, IdentityGuard[]>} */
   const guards = {};
   for (const name of [...names].sort()) {
-    const originRank = await readOriginRank(provenance, name, saved[name], rules);
-    const neededRank = readNeededRank(saved[name], name, originRank, rules);
-    const best = findBestCandidate(ranked, name, saved[name], neededRank, rules, refused);
+    const origin = await readSavedOrigin(provenance, name, saved[name], rules);
+    const neededRank = readNeededRank(saved[name], name, origin.rank, rules);
+    const best = isReadBefore(at, origin.at)
+      ? null
+      : findBestCandidate(ranked, name, saved[name], neededRank, rules, refused);
     if (!best) {
       if (saved[name] !== undefined) parts[name] = saved[name];
       continue;
@@ -233,7 +242,7 @@ export async function mergeSourceParts({ saved, provenance, answers, rules, refu
       continue;
     }
     parts[name] = best.value;
-    if (isUnchanged && best.rank > originRank) continue;
+    if (isUnchanged && best.rank > origin.rank) continue;
     sources[name] = best.source;
     if (best.guards.length) guards[name] = best.guards;
   }
@@ -276,6 +285,7 @@ export async function mergeDocument(
     saved: merge.readParts(saved),
     provenance,
     answers: prepare ? readComparableAnswers(merge, saved, prepare) : merge.answers,
+    at: merge.at,
     rules: merge.rules,
     refused,
   });

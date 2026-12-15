@@ -62,9 +62,10 @@ const recordOrigins = async (parts, sources, at = EARLIER) =>
  * @param {Record<string, unknown>} saved
  * @param {any[]} answers
  * @param {any} [provenance]
+ * @param {string} [at]
  */
-const merge = (saved, answers, provenance = null) =>
-  mergeSourceParts({ saved, provenance, answers, rules: RULES });
+const merge = (saved, answers, provenance = null, at = LATER) =>
+  mergeSourceParts({ saved, provenance, answers, at, rules: RULES });
 
 test("the league's own answer ranks first, then ESPN's, then Balldontlie's", () => {
   assert.deepEqual(listSourceOrder("wnba"), ["wnba", "espn", "balldontlie"]);
@@ -106,7 +107,14 @@ test("a backup's answer counts for a part only with its identity guards, and a s
 
 test("a backup's guards vouch for a part only by naming each game it names, and no other", async () => {
   const saved = { [GAME]: PREVIEW };
-  for (const guards of [[], [OTHER_GUARD], [GUARD, OTHER_GUARD], [{ ...GUARD, type: "player" }]]) {
+  for (const guards of [
+    [],
+    [OTHER_GUARD],
+    [GUARD, OTHER_GUARD],
+    [{ ...GUARD, type: "player" }],
+    [BALLDONTLIE_GUARD],
+    [GUARD, BALLDONTLIE_GUARD],
+  ]) {
     const merged = await merge(saved, [
       { source: "espn", parts: { [GAME]: LIVE }, guards: { [GAME]: guards } },
     ]);
@@ -243,6 +251,7 @@ test("a refused answer for one part leaves that part to the next source, and the
     saved,
     provenance: null,
     answers,
+    at: LATER,
     rules: RULES,
     refused: [{ name: GAME, source: "espn" }],
   });
@@ -260,6 +269,7 @@ test("a refused answer for one part leaves that part to the next source, and the
     saved,
     provenance: null,
     answers,
+    at: LATER,
     rules: RULES,
     refused: [
       { name: GAME, source: "espn" },
@@ -321,6 +331,29 @@ test("a fresh value compares with the saved part as the store would save it, and
   assert.deepEqual(merged.document, { [GAME]: { ...LIVE, espnIdentity } });
   const unprepared = await mergeDocument(describeMerge([answer]), saved, fromLeague);
   assert.deepEqual(unprepared.sources, { [GAME]: "espn" });
+});
+
+test("an answer read before a saved part took its value neither changes nor removes it", async () => {
+  const newer = { ...LIVE, away: { score: 50 }, home: { score: 48 } };
+  const saved = { [GAME]: newer, standings: ESPN_STANDINGS };
+  const provenance = await recordOrigins(saved, { [GAME]: "espn", standings: "espn" }, LATER);
+  const older = await merge(
+    saved,
+    [
+      { source: "wnba", parts: {}, isComplete: true },
+      { source: "espn", parts: { [GAME]: LIVE }, guards: { [GAME]: [GUARD] } },
+    ],
+    provenance,
+    EARLIER,
+  );
+  assert.deepEqual(older, { parts: saved, sources: {}, guards: {} });
+  const sameTime = await merge(
+    saved,
+    [{ source: "espn", parts: { [GAME]: LIVE }, guards: { [GAME]: [GUARD] } }],
+    provenance,
+    LATER,
+  );
+  assert.deepEqual(sameTime.parts[GAME], LIVE);
 });
 
 test("with no source answering, every saved part stays, and nothing saved stays nothing", async () => {
@@ -691,7 +724,12 @@ test("the jobs' stand-in merges as the store does, step by step", async () => {
     assert.deepEqual(docs.stored.get(KEY), stored.get(KEY));
     assert.deepEqual(docs.provenances.get(KEY), stored.get(nameProvenanceKey(KEY)));
   }
+  const beforeMerge = structuredClone(docs.stored.get(KEY));
+  assert.deepEqual(beforeMerge, stored.get(KEY));
   for (const merger of [store.docs, docs]) {
+    const merged = merger.merge(KEY, describeMerge([ESPN_STANDINGS_ANSWER], LATER));
+    assert.equal(await merger.replaceIfUnchanged(KEY, beforeMerge, { standings: [] }), false);
+    await merged;
     const updated = merger.update(KEY, () => document);
     await merger.remove(KEY);
     await updated;

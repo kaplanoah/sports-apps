@@ -74,15 +74,16 @@ export function createDocs(initial = {}) {
         .map(([, doc]) => structuredClone(doc));
     },
     write: async (/** @type {string} */ key, /** @type {any} */ doc) => save(key, doc),
-    replaceIfUnchanged: async (
+    replaceIfUnchanged: (
       /** @type {string} */ key,
       /** @type {any} */ previous,
       /** @type {any} */ doc,
-    ) => {
-      if (!isSameJson(stored.get(key), previous)) return false;
-      save(key, doc);
-      return true;
-    },
+    ) =>
+      queueChange(() => {
+        if (!isSameJson(stored.get(key), previous)) return false;
+        save(key, doc);
+        return true;
+      }),
     merge: (
       /** @type {string} */ key,
       /** @type {import("../shared/worker/source-merge.js").DocumentMerge} */ merge,

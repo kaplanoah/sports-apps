@@ -6,6 +6,7 @@ import {
   isSameSubscription,
 } from "./push.js";
 import { isSameJson } from "../page/compare.js";
+import { isGuardFor } from "./identity.js";
 import { readNotificationPreferences } from "../page/notification-preferences.js";
 import { formatReminderTime } from "../page/days.js";
 
@@ -175,7 +176,7 @@ export function createGameReminders({ storage, push, now, verify, validateIdenti
     if (
       !Array.isArray(game.identityGuards) ||
       !game.identityGuards.length ||
-      !game.identityGuards.every((guard) => guard?.type === "game" && guard.internalId === game.id)
+      !game.identityGuards.every((guard) => isGuardFor(guard, { type: "game", id: game.id }))
     )
       return false;
     return !!(await validateIdentityGuards?.(transaction, game.identityGuards));
