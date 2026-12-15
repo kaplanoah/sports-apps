@@ -1,31 +1,23 @@
 import { createEspnGameReader, readGame } from "./adapters/lead.js";
 import { createBoxScoreReader, isLeagueFinal, NOT_YET_STATUSES } from "./adapters/box-score.js";
 import { describeError, respondError, respondJson } from "../../../../shared/worker/responses.js";
-import { readKeptDoc } from "../../../../shared/worker/store-reads.js";
-import { nameGameDetailsKey } from "./store-docs.js";
-import { nameSeasonKey } from "./season-updater.js";
-import { nameScheduleKey } from "../../page/js/snapshot.js";
+import { readCurrentSeason, readKeptDoc } from "../../../../shared/worker/store-reads.js";
+import { listStoredGames, nameGameDetailsKey } from "./store-docs.js";
 import { SEASON_PARAM } from "./wnba.js";
 /** @typedef {import("../../../../shared/worker/store-reads.js").ReadDoc} ReadDoc */
 /** @typedef {import("./adapters/box-score.js").Game} Game */
 
 /**
- * The game as the store keeps it in its season's schedule or record, or null when it keeps none.
+ * The game as the store keeps it in a season, the current one when the read names none, or null
+ * when it keeps none.
  * @param {ReadDoc} readDoc
- * @param {number} season
+ * @param {number | undefined} named
  * @param {string} id
  */
-async function findStoredGame(readDoc, season, id) {
-  const [schedule, record] = await Promise.all([
-    readKeptDoc(readDoc, nameScheduleKey(season)),
-    readKeptDoc(readDoc, nameSeasonKey(season)),
-  ]);
-  const games = [
-    ...(schedule?.games ?? []),
-    ...(record?.games ?? []),
-    ...(record?.nearestGames ?? []),
-  ];
-  return games.find((game) => game.id === id) ?? null;
+async function findStoredGame(readDoc, named, id) {
+  const season = named ?? (await readCurrentSeason(readDoc));
+  if (season == null) return null;
+  return (await listStoredGames(readDoc, season)).find((game) => game.id === id) ?? null;
 }
 
 export function createBoxScoreServer({
@@ -57,8 +49,10 @@ export function createBoxScoreServer({
         "invalid_argument",
         "id, away, home, and start must name a WNBA game",
       );
-    const season = SEASON_PARAM.readSeason(url.searchParams, now());
-    if (season == null) return respondError(400, "invalid_argument", SEASON_PARAM.rule);
+    const season = url.searchParams.has("season")
+      ? SEASON_PARAM.readSeason(url.searchParams, now())
+      : undefined;
+    if (season === null) return respondError(400, "invalid_argument", SEASON_PARAM.rule);
     try {
       const stored = await findStoredGame(readDoc, season, named.id);
       if (!stored)

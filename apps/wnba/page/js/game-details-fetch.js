@@ -16,14 +16,22 @@ const HIGHLIGHTS_REUSE_MS = 60 * 1000;
 /** @typedef {import("./games-view.js").Game} Game */
 
 /**
+ * A game's teams, as the Worker's reads name them.
+ * @param {Game} game
+ */
+const nameTeams = (game) => ({
+  away: /** @type {string} */ (game.away.team),
+  home: /** @type {string} */ (game.home.team),
+});
+
+/**
  * The query that names a game to the Worker's reads of it, by its id, teams, and start.
  * @param {Game} game
  */
 const nameGameQuery = (game) =>
   new URLSearchParams({
     id: game.id,
-    away: /** @type {string} */ (game.away.team),
-    home: /** @type {string} */ (game.home.team),
+    ...nameTeams(game),
     start: /** @type {string} */ (game.start),
   });
 
@@ -41,8 +49,7 @@ export function fetchBoxScore(game) {
 /** @param {Game} game */
 export function fetchPreview(game) {
   const { season } = game;
-  const away = /** @type {string} */ (game.away.team);
-  const home = /** @type {string} */ (game.home.team);
+  const { away, home } = nameTeams(game);
   const query = new URLSearchParams({ season: String(season), away, home });
   return fetchFromWorker(`preview?${query}`, {
     reuseMs: PREVIEW_REUSE_MS,

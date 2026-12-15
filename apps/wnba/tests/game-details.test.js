@@ -257,19 +257,17 @@ const keepPlayerIndexOf = (kept, stored) =>
  * The league's ids for the players ESPN's stand-in for a refused box score names, read with the
  * store's list of players kept under one season.
  * @param {number} kept the season the store keeps the list under
- * @param {number | null} named the season the read names, or null for none
- * @param {number} [now]
- * @param {number} [stored] the season the store keeps the game in
+ * @param {number} named the season the read names, which the store keeps the game in
  */
-async function listStandInIds(kept, named, now = NOW, stored = named ?? kept) {
+async function listStandInIds(kept, named) {
   const league = createLeague({
     refuse: { [nameBoxScoreRequest(VALKYRIES_AT_WINGS)]: 403 },
     espn: listEspnAnswers(),
   });
-  const server = createBoxScoreServer({ fetchImpl: league.fetchImpl, now: () => now });
+  const server = createBoxScoreServer({ fetchImpl: league.fetchImpl, now: () => NOW });
   const response = await server.serveBoxScore(
     new URL(`https://app.example/k3y/box-score?${nameStandInQuery(named)}`),
-    keepPlayerIndexOf(kept, stored),
+    keepPlayerIndexOf(kept, named),
   );
   return listBoxIds(await response.json());
 }
@@ -308,9 +306,7 @@ async function listStoredStandInIds(kept, named) {
 test("while the league refuses a game's box score, it comes from ESPN's, with the league's ids for each player the store's list names", async () => {
   const url = nameBoxScoreRequest(VALKYRIES_AT_WINGS);
   const fromLeague = describeBoxScore(GAMES.boxScores[VALKYRIES_AT_WINGS]);
-  const leagueIds = [...fromLeague.away.players, ...fromLeague.home.players]
-    .map((player) => player.id)
-    .sort();
+  const leagueIds = listBoxIds(fromLeague);
   for (const refusal of /** @type {(number | "page" | "empty")[]} */ ([
     403,
     503,
@@ -337,26 +333,38 @@ test("while the league refuses a game's box score, it comes from ESPN's, with th
         fromLeague.away.periods,
       ],
     );
-    const ids = [...box.away.players, ...box.home.players].map((player) => player.id).sort();
-    assert.deepEqual(ids, leagueIds);
+    assert.deepEqual(listBoxIds(box), leagueIds);
   }
 });
 
 test("ESPN's stand-in finds the league's ids in the list of players of the season the store keeps the game in, whatever the game's id says", async () => {
-  const fromLeague = describeBoxScore(GAMES.boxScores[VALKYRIES_AT_WINGS]);
-  const leagueIds = [...fromLeague.away.players, ...fromLeague.home.players]
-    .map((player) => player.id)
-    .sort();
+  const leagueIds = listBoxIds(describeBoxScore(GAMES.boxScores[VALKYRIES_AT_WINGS]));
   assert.deepEqual(await listStandInIds(2025, 2025), leagueIds);
   assert.notDeepEqual(await listStandInIds(2026, 2025), leagueIds);
   assert.deepEqual(await listStoredStandInIds(2025, 2025), leagueIds);
 });
 
-test("a box score read that names no season finds the game in the current season", async () => {
-  const fromLeague = describeBoxScore(GAMES.boxScores[VALKYRIES_AT_WINGS]);
-  const leagueIds = listBoxIds(fromLeague);
-  assert.deepEqual(await listStandInIds(2025, null, Date.parse("2025-08-01T00:00:00Z")), leagueIds);
-  assert.notDeepEqual(await listStandInIds(2025, null, NOW, 2026), leagueIds);
+test("a box score read that names no season finds the game in the store's current season, whatever the calendar's year", async () => {
+  const leagueIds = listBoxIds(describeBoxScore(GAMES.boxScores[VALKYRIES_AT_WINGS]));
+  const league = createLeague({
+    refuse: { [nameBoxScoreRequest(VALKYRIES_AT_WINGS)]: 403 },
+    espn: listEspnAnswers(),
+  });
+  const server = createBoxScoreServer({
+    fetchImpl: league.fetchImpl,
+    now: () => Date.parse("2027-02-01T12:00:00Z"),
+  });
+  const readKept = keepPlayerIndexOf(2025, 2025);
+  /** @param {number | null} current */
+  const keepCurrent = (current) => async (/** @type {string} */ key) =>
+    key === "live/current" ? current && { season: current } : readKept(key);
+
+  const found = await askBoxScore(server, nameStandInQuery(null), keepCurrent(2025));
+  assert.deepEqual(listBoxIds(await found.json()), leagueIds);
+  for (const current of [2026, 2027, null]) {
+    const response = await askBoxScore(server, nameStandInQuery(null), keepCurrent(current));
+    await assertErrorAnswer(response, 404, "not_found");
+  }
 });
 
 test("ESPN's stand-in takes the game's Cup Final from the store, not from its id", async () => {
