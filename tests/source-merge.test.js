@@ -23,8 +23,19 @@ const PREVIEW = { state: "pre", away: { score: 0 }, home: { score: 0 } };
 const LIVE = { state: "live", away: { score: 40 }, home: { score: 38 } };
 const FINAL = { state: "final", away: { score: 81 }, home: { score: 77 } };
 const CORRECTED = { state: "final", away: { score: 81 }, home: { score: 79 } };
-const GUARD = { type: "game", vendor: "espn", vendorId: "401700101" };
-const OTHER_GUARD = { type: "game", vendor: "espn", vendorId: "401700102" };
+const GUARD = { type: "game", vendor: "espn", vendorId: "401700101", internalId: "1022600101" };
+const OTHER_GUARD = {
+  type: "game",
+  vendor: "espn",
+  vendorId: "401700102",
+  internalId: "1022600102",
+};
+const BALLDONTLIE_GUARD = {
+  type: "game",
+  vendor: "balldontlie",
+  vendorId: "9001",
+  internalId: "1022600101",
+};
 
 const PROGRESS = { pre: 0, live: 1, final: 2 };
 
@@ -35,6 +46,8 @@ const RULES = {
     name.startsWith("games/") ? PROGRESS[/** @type {any} */ (value).state] : 0,
   isSettled: (name, value) =>
     name.startsWith("games/") && /** @type {any} */ (value).state === "final",
+  listPartEntities: (name) =>
+    name.startsWith("games/") ? [{ type: "game", id: name.slice("games/".length) }] : [],
 };
 
 /**
@@ -63,7 +76,7 @@ test("each part takes the highest-ranked fresh answer, which outranks the saved 
     {
       source: "balldontlie",
       parts: { [GAME]: { ...LIVE, home: { score: 1 } } },
-      guards: { [GAME]: [] },
+      guards: { [GAME]: [BALLDONTLIE_GUARD] },
     },
     {
       source: "espn",
@@ -85,10 +98,24 @@ test("a backup's answer counts for a part only with its identity guards, and a s
       parts: { standings: ESPN_STANDINGS, [GAME]: LIVE },
       guards: { standings: [] },
     },
-    { source: "unknown", parts: { [GAME]: FINAL }, guards: { [GAME]: [] } },
+    { source: "unknown", parts: { [GAME]: FINAL }, guards: { [GAME]: [GUARD] } },
   ]);
   assert.deepEqual(unguarded.parts, { standings: ESPN_STANDINGS, [GAME]: PREVIEW });
   assert.deepEqual(unguarded.sources, { standings: "espn" });
+});
+
+test("a backup's guards vouch for a part only by naming each game it names, and no other", async () => {
+  const saved = { [GAME]: PREVIEW };
+  for (const guards of [[], [OTHER_GUARD], [GUARD, OTHER_GUARD], [{ ...GUARD, type: "player" }]]) {
+    const merged = await merge(saved, [
+      { source: "espn", parts: { [GAME]: LIVE }, guards: { [GAME]: guards } },
+    ]);
+    assert.deepEqual(merged.parts, saved, JSON.stringify(guards));
+  }
+  const vouched = await merge(saved, [
+    { source: "espn", parts: { [GAME]: LIVE }, guards: { [GAME]: [GUARD] } },
+  ]);
+  assert.deepEqual(vouched.parts, { [GAME]: LIVE });
 });
 
 test("a part never goes back, and the next source that doesn't take it back answers", async () => {
@@ -127,14 +154,26 @@ test("a settled part changes only by a source ranked at least as high as the one
   assert.deepEqual(selfCorrection.sources, { [GAME]: "espn" });
   const balldontlie = await merge(
     { [GAME]: FINAL },
-    [{ source: "balldontlie", parts: { [GAME]: { ...CORRECTED } }, guards: { [GAME]: [] } }],
+    [
+      {
+        source: "balldontlie",
+        parts: { [GAME]: { ...CORRECTED } },
+        guards: { [GAME]: [BALLDONTLIE_GUARD] },
+      },
+    ],
     fromEspn,
   );
   assert.deepEqual(balldontlie.parts, { [GAME]: FINAL });
   const fromRetired = await recordOrigins({ [GAME]: FINAL }, { [GAME]: "retired" });
   const overRetired = await merge(
     { [GAME]: FINAL },
-    [{ source: "balldontlie", parts: { [GAME]: CORRECTED }, guards: { [GAME]: [] } }],
+    [
+      {
+        source: "balldontlie",
+        parts: { [GAME]: CORRECTED },
+        guards: { [GAME]: [BALLDONTLIE_GUARD] },
+      },
+    ],
     fromRetired,
   );
   assert.deepEqual(overRetired.parts, { [GAME]: CORRECTED });
@@ -169,14 +208,14 @@ test("each part keeps the guards its source vouched with, a confirmation's too",
       source: "espn",
       parts: { [GAME]: LIVE, "games/1022600102": PREVIEW, standings: ESPN_STANDINGS },
       guards: {
-        [GAME]: [GUARD, OTHER_GUARD],
+        [GAME]: [GUARD],
         "games/1022600102": [OTHER_GUARD],
         standings: [],
       },
     },
   ]);
   assert.deepEqual(merged.guards, {
-    [GAME]: [GUARD, OTHER_GUARD],
+    [GAME]: [GUARD],
     "games/1022600102": [OTHER_GUARD],
   });
   const fromEspn = await recordOrigins({ [GAME]: LIVE }, { [GAME]: "espn" });
@@ -198,7 +237,7 @@ test("a refused answer for one part leaves that part to the next source, and the
       parts: { [GAME]: FINAL, "games/1022600102": PREVIEW },
       guards: { [GAME]: [GUARD], "games/1022600102": [OTHER_GUARD] },
     },
-    { source: "balldontlie", parts: { [GAME]: LIVE }, guards: { [GAME]: [] } },
+    { source: "balldontlie", parts: { [GAME]: LIVE }, guards: { [GAME]: [BALLDONTLIE_GUARD] } },
   ];
   const merged = await mergeSourceParts({
     saved,
@@ -217,6 +256,18 @@ test("a refused answer for one part leaves that part to the next source, and the
     [GAME]: "balldontlie",
     "games/1022600102": "espn",
   });
+  const bothRefused = await mergeSourceParts({
+    saved,
+    provenance: null,
+    answers,
+    rules: RULES,
+    refused: [
+      { name: GAME, source: "espn" },
+      { name: GAME, source: "balldontlie" },
+    ],
+  });
+  assert.deepEqual(bothRefused.parts[GAME], PREVIEW);
+  assert.equal(bothRefused.sources[GAME], undefined);
 });
 
 test("only the league's complete answer takes away the parts it leaves out, and not a settled part from above it", async () => {
@@ -423,7 +474,7 @@ for (const [league, Store, native] of STORES) {
   test(`${league}: a part whose identity guards no longer hold is left out, and the rest saves`, async () => {
     const { store, stored } = createStore(Store);
     stored.set(KEY, { standings: STANDINGS });
-    const stale = { ...GUARD, league: native, internalId: "1", associationToken: "stale" };
+    const stale = { ...GUARD, league: native, associationToken: "stale" };
     const answers = [
       leagueAnswer({ standings: ESPN_STANDINGS }),
       { source: "espn", parts: { [GAME]: LIVE }, guards: { [GAME]: [stale] } },
@@ -640,6 +691,13 @@ test("the jobs' stand-in merges as the store does, step by step", async () => {
     assert.deepEqual(docs.stored.get(KEY), stored.get(KEY));
     assert.deepEqual(docs.provenances.get(KEY), stored.get(nameProvenanceKey(KEY)));
   }
+  for (const merger of [store.docs, docs]) {
+    const updated = merger.update(KEY, () => document);
+    await merger.remove(KEY);
+    await updated;
+  }
+  assert.equal(stored.get(KEY), undefined);
+  assert.equal(docs.stored.get(KEY), undefined);
   for (const merger of [store.docs, docs])
     await assert.rejects(merger.merge(KEY, describeMerge([ESPN_STANDINGS_ANSWER], "not a time")));
 });

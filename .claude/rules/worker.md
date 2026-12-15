@@ -57,7 +57,7 @@ paths:
 - `docs.merge` saves sources' fresh answers onto a document by `shared/worker/source-merge.js`. A part takes its whole value from one source: an eligible fresh answer beats the saved part, and the league ranks first, then ESPN, then Balldontlie (`listSourceOrder`).
   - A part never goes back by the league's `readProgress`, so the next source that doesn't take it back answers.
   - A settled part changes only by a source ranked at least as high as its origin; a part with no origin counts as the league's.
-  - A source other than the league counts for a part only with that part's identity guards. A part whose guards stop holding takes the next source's answer, or stays as saved, and the other parts still save.
+  - A source other than the league counts for a part only with that part's identity guards, one for each game or player the part names (`listPartEntities`) and none for any other. A part whose guards stop holding takes the next source's answer, or stays as saved, and the other parts still save.
   - Only the league's complete answer takes a part away.
   - With no source answering, saved parts stay, and a merge never makes up a document.
 - A merge runs in the document's update line. It prepares and publishes identities as a write does, and commits the document, its parts' origins and its guards' check in one transaction. It compares each answer with the saved part as the store would save it, and reads again when another write landed since its read.

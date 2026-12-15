@@ -604,9 +604,10 @@ export function createSeasonStore(league) {
         : await this.ctx.storage.transaction(async (transaction) => {
             const current = await transaction.get(key);
             if (!(await condition.admits(transaction, current))) return false;
-            if (!isSameJson(current, data)) await transaction.put(key, data);
+            const isChanging = !isSameJson(current, data);
+            if (isChanging) await transaction.put(key, data);
             await condition.saveBeside(transaction);
-            return !isSameJson(current, data);
+            return isChanging;
           });
       if (changed) this.announceChange(key, data);
       return outcome;

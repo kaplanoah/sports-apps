@@ -35,6 +35,12 @@ import { readPartOrigin } from "./part-provenance.js";
  * @property {(name: string, value: unknown) => number} readProgress how far along a part is, like
  *   a game before, during, and after it's played
  * @property {(name: string, value: unknown) => boolean} isSettled whether a part is final
+ * @property {(name: string, value: unknown) => PartEntity[]} listPartEntities the games and players
+ *   a part names, which a source other than the league vouches for with a guard each
+ */
+
+/**
+ * @typedef {{ type: string, id: string }} PartEntity
  */
 
 /**
@@ -82,8 +88,8 @@ const sortByRank = (answers, order) =>
     .filter((answer) => order.includes(answer.source))
     .sort((first, second) => order.indexOf(first.source) - order.indexOf(second.source));
 
-// A part saved before provenance, or changed since without naming its source, came from the
-// league's own feeds.
+// A part whose origin is missing, or names a value the part no longer holds, counts as the
+// league's own.
 /**
  * The rank of the source a saved part came from.
  * @param {DocumentProvenance | null} provenance
@@ -111,12 +117,33 @@ const readNeededRank = (saved, name, originRank, rules) =>
   saved !== undefined && rules.isSettled(name, saved) ? originRank : Infinity;
 
 /**
+ * @param {IdentityGuard} guard
+ * @param {PartEntity} entity
+ */
+const isGuardFor = (guard, entity) => guard.type === entity.type && guard.internalId === entity.id;
+
+/**
+ * Whether guards name exactly the entities a part names, each of them and none else.
+ * @param {IdentityGuard[]} guards
+ * @param {PartEntity[]} entities
+ */
+const isGuardingEach = (guards, entities) =>
+  guards.every((guard) => entities.some((entity) => isGuardFor(guard, entity))) &&
+  entities.every((entity) => guards.some((guard) => isGuardFor(guard, entity)));
+
+/**
  * @param {SourceAnswer} answer
  * @param {string} name
- * @param {string} native
+ * @param {MergeRules} rules
  */
-const isVouchedFor = (answer, name, native) =>
-  answer.source === native || Array.isArray(answer.guards?.[name]);
+function isVouchedFor(answer, name, rules) {
+  if (answer.source === rules.order[0]) return true;
+  const guards = answer.guards?.[name];
+  return (
+    Array.isArray(guards) &&
+    isGuardingEach(guards, rules.listPartEntities(name, answer.parts[name]))
+  );
+}
 
 /**
  * @param {unknown} value
@@ -158,7 +185,7 @@ function findBestCandidate(answers, name, saved, neededRank, rules, refused) {
       continue;
     }
     if (
-      !isVouchedFor(answer, name, native) ||
+      !isVouchedFor(answer, name, rules) ||
       isRefused(refused, name, answer.source) ||
       isGoingBack(value, saved, name, rules)
     )
