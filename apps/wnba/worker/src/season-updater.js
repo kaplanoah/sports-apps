@@ -219,48 +219,54 @@ const [LEAGUE] = MERGE_RULES.order;
 // The league's schedule holds one season at a time, so once it lists the next season's games, the
 // season before has no games in it and keeps the ones it saved. A feed whose read failed this
 // update may still stand in with an answer kept from before, which the merge doesn't take as fresh.
-/** @param {{ missing: string[], failures?: Record<string, string>, standIn?: string | null, hasNoScoreboardGame?: boolean, listsSeason: boolean }} snapshot */
+// The schedule alone can be behind on a game whose score is due, and the scoreboard alone has only
+// today's, so a game the league's feeds may be behind on (`behindGames` in adapters/wnba.js) is
+// left to ESPN's answer, or stays as saved. A kept schedule lists the games the scoreboard scores,
+// but never takes one away.
+/** @param {{ missing: string[], failures?: Record<string, string>, behindGames: string[], listsSeason: boolean }} snapshot */
 function readGameFeeds(snapshot) {
   const missing = new Set(snapshot.missing);
   const failures = snapshot.failures ?? {};
   /** @param {string} feed */
   const isFresh = (feed) => !missing.has(feed) && !(feed in failures);
-  const isStandIn = missing.has("scoreboard") && !!snapshot.standIn;
-  const listsGames = !missing.has("schedule") && snapshot.listsSeason;
-  const isScheduleFresh = listsGames && isFresh("schedule");
-  const hasFreshScores =
-    isFresh("scoreboard") || (isScheduleFresh && (isStandIn || !!snapshot.hasNoScoreboardGame));
+  const isScheduleFresh = isFresh("schedule") && snapshot.listsSeason;
+  const listsGames =
+    !missing.has("schedule") &&
+    snapshot.listsSeason &&
+    (isFresh("scoreboard") || isFresh("schedule"));
+  const behind = new Set(snapshot.behindGames);
+  const isNoneBehind = behind.size === 0;
+  const hasEveryGame = listsGames && isNoneBehind;
   return {
     isFresh,
-    isStandIn,
-    hasGames: listsGames && hasFreshScores,
-    isComplete: isScheduleFresh && hasFreshScores,
+    listsGames,
+    isAnswered: (/** @type {{ id: string }} */ game) => listsGames && !behind.has(game.id),
+    isNoneBehind,
+    hasEveryGame,
+    isComplete: isScheduleFresh && hasEveryGame,
   };
 }
 
-// The games need both of their feeds: the schedule alone can be behind on today's, and the
-// scoreboard alone has only today's, unless ESPN stood in for the scoreboard, or the scoreboard
-// has no game to score (`isScoreboardGame` in adapters/wnba.js). A kept schedule lists the games
-// the scoreboard scores, but never takes one away. Series counted from games ESPN may lack wait
-// for the bracket.
+// Which games are each team's nearest needs every game, and the bracket trails a final by minutes,
+// so a game the feeds may be behind on leaves both to ESPN's answer: the league's series could then
+// hold as many wins as were saved and still miss the one ESPN's final gives.
 /** @param {any} snapshot */
 function describeLeagueRecord(snapshot) {
-  const { isFresh, isStandIn, hasGames, isComplete } = readGameFeeds(snapshot);
+  const { isFresh, listsGames, isAnswered, isNoneBehind, hasEveryGame, isComplete } =
+    readGameFeeds(snapshot);
   /** @type {Record<string, boolean>} */
   const answered = {
     version: true,
-    nearest: hasGames,
-    series: isFresh("bracket") || (hasGames && !isStandIn),
+    nearest: hasEveryGame,
+    series: isNoneBehind && (isFresh("bracket") || listsGames),
     standings: isFresh("standings"),
   };
   return {
     source: LEAGUE,
     parts: {
       version: snapshot.version,
-      ...(hasGames && {
-        nearest: snapshot.nearestGames.map((game) => game.id),
-        ...listGameParts([...snapshot.nearestGames, ...snapshot.games]),
-      }),
+      ...(answered.nearest && { nearest: snapshot.nearestGames.map((game) => game.id) }),
+      ...listGameParts([...snapshot.nearestGames, ...snapshot.games].filter(isAnswered)),
       ...(answered.series && { series: snapshot.series }),
       ...(answered.standings && { standings: snapshot.standings }),
     },
@@ -270,10 +276,12 @@ function describeLeagueRecord(snapshot) {
 
 /** @param {any} snapshot */
 function describeLeagueSchedule(snapshot) {
-  const { hasGames, isComplete } = readGameFeeds(snapshot);
+  const { listsGames, isAnswered, isComplete } = readGameFeeds(snapshot);
   return {
     source: LEAGUE,
-    parts: hasGames ? { version: snapshot.version, ...listGameParts(snapshot.schedule) } : {},
+    parts: listsGames
+      ? { version: snapshot.version, ...listGameParts(snapshot.schedule.filter(isAnswered)) }
+      : {},
     isCompleteFor: () => isComplete,
   };
 }
@@ -342,15 +350,14 @@ const isIdleFeed = (snapshot, feed) =>
     ? !snapshot.hasScoreDue
     : SEASON_FEEDS.includes(feed) && !!snapshot.isBeforeSeason;
 
-// The page doesn't warn of an idle feed, nor of the scoreboard while ESPN covers it, before ESPN's
-// scores stand in for a game it has started.
+// The page doesn't warn of an idle feed, nor of the scoreboard while ESPN covers it.
 export function describeSnapshotStatus(snapshot) {
   const missing = snapshot.missing || [];
   return {
     error: missing.length ? "wnba_feeds_missing" : "",
     detail: missing.join(", "),
     idle: missing.filter((feed) => isIdleFeed(snapshot, feed)).join(", "),
-    standIn: snapshot.standIn || snapshot.scoreboardCover || "",
+    standIn: snapshot.scoreboardCover || "",
     reasons: describeFailures(snapshot.failures ?? {}),
   };
 }

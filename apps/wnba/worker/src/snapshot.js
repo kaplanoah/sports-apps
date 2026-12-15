@@ -357,9 +357,9 @@ export function createSnapshotLoader({
     if (failure) failures.backup = failure;
     const schedule = isScheduleConfirmed(backup) ? scheduleAnswer : null;
     throwIfNoneAnswered(schedule);
-    // While a league feed fails, ESPN answers for the saved season too, by the months its games
-    // are in.
-    const saved = hasLeagueFailure(failures) ? await readSavedSeason(season) : null;
+    // While a league feed fails or the schedule leaves a game under way, ESPN answers for the
+    // saved season too, by the months its games are in and the day scoreboards just read.
+    const saved = needsBackup || hasLeagueFailure(failures) ? await readSavedSeason(season) : null;
     // The networks are read only for a confirmed schedule, which may wait on ESPN's answer.
     const networks = await readNetworks(schedule, season, verify, failures, saved?.record);
     return {

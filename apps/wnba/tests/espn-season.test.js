@@ -82,22 +82,23 @@ const readNextDayAnswers = (time) =>
   new Map([...listMonthAnswers(time), ...ESPN_STANDINGS, ...Object.entries(ESPN.answers)]);
 
 /**
- * The WNBA's store over the afternoon's league feeds, read through its own snapshot loader and
- * identity ledger, with the league refusing while `refusing.league` is set, as Akamai does, and
+ * The WNBA's store over the league's feeds from `league`, the afternoon's at first, read through its
+ * own snapshot loader and identity ledger, with the league refusing while `refusing.league` is set,
+ * as Akamai does, and
  * ESPN answering from `espn` by URL, or refusing too while `refusing.espn` is set, and the identity
  * ledger failing every read while `refusing.identity` is set.
  */
 function createStore() {
   const clock = { now: Date.parse(AFTERNOON.now) };
   const refusing = { league: false, espn: false, identity: false };
-  const answers = { espn: readAfternoonAnswers() };
+  const answers = { league: AFTERNOON.responses, espn: readAfternoonAnswers() };
   /** @param {RequestInfo | URL} input */
   const fetchImpl = async (input) => {
     const url = String(input);
     const feed = LEAGUE_FEEDS.get(url);
     if (feed && refusing.league)
       return new Response("<html><title>Access Denied</title></html>", { status: 403 });
-    if (feed) return Response.json(AFTERNOON.responses[feed]);
+    if (feed) return Response.json(answers.league[feed]);
     if (refusing.espn) return new Response("", { status: 503 });
     return Response.json(answers.espn.get(url) ?? { events: [] });
   };
@@ -229,6 +230,42 @@ for (const outage of LEAGUE_OUTAGES)
     );
   });
 
+const LEFT_LIVE_ID = "1042600112";
+
+/**
+ * The league's feeds the next morning, its scoreboard moved on to the new day and its schedule still
+ * holding the night's overtime game as under way, tied at the end of regulation.
+ */
+function readLeftLiveAnswers() {
+  const schedule = structuredClone(NEXT_DAY.preview.schedule);
+  const game = schedule.leagueSchedule.gameDates
+    .flatMap((/** @type {any} */ day) => day.games)
+    .find((/** @type {any} */ game) => game.gameId === LEFT_LIVE_ID);
+  Object.assign(game, { gameStatus: 2, gameStatusText: "1st OT" });
+  game.homeTeam.score = game.awayTeam.score = 95;
+  const scoreboard = structuredClone(AFTERNOON.responses.scoreboard);
+  Object.assign(scoreboard.scoreboard, { gameDate: "2026-10-01", games: [] });
+  return { ...AFTERNOON.responses, schedule, scoreboard };
+}
+
+test("with every league feed answering but the schedule left behind on a game the scoreboard moved on from, a fan sees its final from ESPN in both the games and the schedule", async () => {
+  const { store, clock, answers } = createStore();
+  await store.updateSeason();
+
+  const dayLater = LEAGUE_OUTAGES[1].time;
+  answers.league = readLeftLiveAnswers();
+  answers.espn = readNextDayAnswers(dayLater);
+  clock.now = dayLater;
+  await store.updateSeason();
+
+  const { record, schedule } = await readSeason(store);
+  const final = findGame(NEXT_DAY_SNAPSHOT.schedule, LEFT_LIVE_ID);
+  for (const games of [record.games, schedule.games]) {
+    assert.deepEqual(readResult(findGame(games, LEFT_LIVE_ID)), readResult(final));
+    assert.equal(findGame(games, LEFT_LIVE_ID).status, "Final/OT");
+  }
+});
+
 /**
  * ESPN's answers with each game starting at `start` postponed, which ESPN marks over but not
  * completed.
@@ -271,7 +308,7 @@ for (const outage of LEAGUE_OUTAGES)
       );
   });
 
-test("the store reads ESPN's copy of the saved season only while a league feed fails", async () => {
+test("the store reads the saved season for ESPN's answer once a league feed fails, and not while every feed answers and none is behind", async () => {
   const { store, clock, refusing, answers, savedReads } = createStore();
   await store.updateSeason();
   clock.now = MORNING;

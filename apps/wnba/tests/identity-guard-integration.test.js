@@ -7,6 +7,7 @@ import { createBrowserKeys, readPushMessage } from "../../../tests/push-reader.j
 import { readIdentityGames } from "../../../shared/worker/espn-adapter.js";
 import { buildSnapshot, listReminderGames } from "../worker/src/adapters/wnba.js";
 import { nameEspnMatchKey } from "../worker/src/adapters/lead.js";
+import { readEspnSeason } from "../worker/src/adapters/espn-season.js";
 import { SeasonStore } from "../worker/src/store.js";
 import { findTeamCodeByEspnId } from "../page/js/teams.js";
 import { ESPN } from "./espn-fixtures.js";
@@ -16,6 +17,7 @@ const FIXTURE = JSON.parse(
 );
 const GAME_ID = "1042600132";
 const SEASON_KEY = "seasons/2026";
+const SCHEDULE_KEY = "schedules/2026";
 const PUSH_ENDPOINT = "https://web.push.apple.com/wnba-fixture";
 
 async function createWnbaFixtureStore() {
@@ -26,10 +28,6 @@ async function createWnbaFixtureStore() {
     ...buildSnapshot(FIXTURE.responses, { season: 2026, now: clock.now }),
     identityRecords: readIdentityGames(answers, findTeamCodeByEspnId),
   };
-  const backup = buildSnapshot(
-    { ...FIXTURE.responses, scoreboard: null, backup: { answers } },
-    { season: 2026, now: clock.now },
-  );
   const sent = [];
   const upstream = { snapshot, failVerification: false, reads: [] };
   const createStore = () =>
@@ -61,7 +59,17 @@ async function createWnbaFixtureStore() {
   const guard = await lookup.readEligible("game", "espn", match.eventId);
   assert.ok(guard);
   const previous = await store.docs.read(SEASON_KEY);
-  const updatedGame = backup.games.find((game) => game.id === GAME_ID);
+  const espn = await readEspnSeason(
+    {
+      months: [],
+      days: answers,
+      standings: null,
+      record: previous,
+      schedule: await store.docs.read(SCHEDULE_KEY),
+    },
+    lookup,
+  );
+  const updatedGame = espn.games.find((game) => game.id === GAME_ID);
   assert.equal(previous.games.find((game) => game.id === GAME_ID).state, "pre");
   assert.equal(updatedGame.state, "final");
   const candidate = {

@@ -1,5 +1,5 @@
 // WNBA's scoreboard, schedule, bracket, and standings adapted to app-owned records.
-// ESPN supplies channels and unset starts, and stands in for a failed scoreboard or games left live.
+// ESPN supplies channels and unset starts, and says whether it covers a failed scoreboard.
 import { GAME_PREFIXES, readGameFacts } from "./game-facts.js";
 
 import {
@@ -478,14 +478,6 @@ function listTodayGames(schedule, season, now) {
     .filter((game) => isOnLeagueToday(game, now));
 }
 
-// ESPN stands in for every game while the scoreboard doesn't answer, and otherwise only for those
-// the schedule has left under way.
-function listGamesForBackup(games, responses, season) {
-  if (!responses.scoreboard) return games;
-  const leftLive = listGamesLeftLive(responses.schedule, responses.scoreboard, season);
-  return games.filter((game) => leftLive.has(game.id));
-}
-
 const isScored = (backup) =>
   typeof backup.away?.score === "number" && typeof backup.home?.score === "number";
 
@@ -507,16 +499,6 @@ export const findSameDayEspnGame = (game, espnGames) =>
     game,
     espnGames.filter((espnGame) => isOnSameDay(game, espnGame)),
   );
-
-// Each league game a started ESPN game stands for, by the league's game ID. A game ESPN hasn't
-// started, or gives no score for, keeps the league's own word on it.
-function matchBackupGames(games, backupGames) {
-  return new Map(
-    games
-      .map((game) => [game.id, findAnsweringGame(game, backupGames)])
-      .filter(([, backup]) => backup && backup.state !== "pre"),
-  );
-}
 
 // While the scoreboard is down, ESPN covers it once it answers for one of the league's games, started
 // or not, so the page doesn't warn of the scoreboard only until a game tips off.
@@ -715,6 +697,26 @@ export function describeSeasonParts(listedGames, bracketSeries) {
   };
 }
 
+// The schedule catches up on a game only now and then, and holds less of one than the scoreboard
+// does, like its timeouts, so while the scoreboard doesn't answer, the schedule alone can't say where
+// a game it owes a score stands. Before then, the schedule's word on a game, like a new start, is
+// the league's latest.
+/**
+ * The IDs of the games the league's feeds may be behind on: each one the schedule leaves under way
+ * once the scoreboard moved on, and, while the scoreboard doesn't answer, each one it owes a score.
+ * @param {any[]} games
+ * @param {Map<string, any>} seriesById
+ * @param {{ scoreboard?: any, schedule?: any }} responses
+ * @param {number} season
+ * @param {number} now
+ * @returns {string[]}
+ */
+function listBehindGames(games, seriesById, responses, season, now) {
+  if (responses.scoreboard)
+    return [...listGamesLeftLive(responses.schedule, responses.scoreboard, season)];
+  return games.filter((game) => isScoreDue(game, seriesById, now)).map((game) => game.id);
+}
+
 /**
  * @param {{ scoreboard?: any, schedule?: any, bracket?: any, standings?: any, backup?: { answers: any[] } | null, networks?: any[] | null }} responses
  * @param {{ season: number, now?: number }} options
@@ -722,14 +724,8 @@ export function describeSeasonParts(listedGames, bracketSeries) {
 export function buildSnapshot(responses, { season, now = Date.now() }) {
   const backupGames = readBackupGames(responses.backup, findTeamCodeByEspnId);
   const leagueGames = mergeGames(responses.schedule, responses.scoreboard, season);
-  const standIns = matchBackupGames(
-    listGamesForBackup(leagueGames, responses, season),
-    backupGames,
-  );
   const listedGames = addEspnListings(
-    leagueGames.map((game) =>
-      standIns.has(game.id) ? applyEspnGame(game, standIns.get(game.id)) : game,
-    ),
+    leagueGames,
     readNetworkGames(responses.networks ?? [], findTeamCodeByEspnId),
   );
   const bracket = responses.bracket?.bracket?.playoffBracketSeries;
@@ -745,11 +741,9 @@ export function buildSnapshot(responses, { season, now = Date.now() }) {
     ...parts,
     standings: readStandingsRows(responses.standings),
     missing: LEAGUE_FEEDS.filter((name) => !responses[name]),
-    standIn: standIns.size ? "espn" : null,
     scoreboardCover: isEspnCovering(leagueGames, responses, backupGames) ? "espn" : null,
     isTodayOnBackup: isTodayOnBackup(responses.schedule, responses.backup, season, now),
-    hasNoScoreboardGame:
-      !!responses.schedule && !seasonGames.some((game) => isScoreboardGame(game, seriesById, now)),
+    behindGames: listBehindGames(seasonGames, seriesById, responses, season, now),
     // Without the schedule, which says when each game starts, a score may be due.
     hasScoreDue:
       !responses.schedule || seasonGames.some((game) => isScoreDue(game, seriesById, now)),

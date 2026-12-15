@@ -122,24 +122,53 @@ const setTonightsState = (snapshot, state) => ({
 
 const findTonight = (season) => season.games.find((game) => game.id === "1042600132");
 
-test("without the league's scoreboard, the schedule is saved only on a day with no game for it to score", async () => {
+/**
+ * The schedule with each game's arena renamed, so a test can tell which games it saved.
+ * @param {any} schedule
+ * @param {string} name
+ */
+const renameArenas = (schedule, name) => ({
+  leagueSchedule: {
+    ...schedule.leagueSchedule,
+    gameDates: schedule.leagueSchedule.gameDates.map((day) => ({
+      ...day,
+      games: day.games.map((game) => ({ ...game, arenaName: name })),
+    })),
+  },
+});
+
+// Tonight's first game, under way by its start, and the second, not yet.
+const FIRST_TIP_OFF = Date.parse("2026-09-30T23:30:00Z");
+
+test("without the league's scoreboard, the schedule answers for each game but the ones the scoreboard owes a score", async () => {
   const { scoreboard, backup, ...withoutScores } = RESPONSES;
-  const responses = { ...withoutScores, schedule: GAMES.preview.schedule };
   const afterLastGame = Date.parse("2026-10-01T03:30:00Z");
-  const noGame = buildSnapshot(responses, { season: 2026, now: afterLastGame });
+  const noGame = buildSnapshot(
+    { ...withoutScores, schedule: GAMES.preview.schedule },
+    { season: 2026, now: afterLastGame },
+  );
   assert.deepEqual(noGame.missing, ["scoreboard"]);
-  assert.equal(noGame.hasNoScoreboardGame, true);
+  assert.deepEqual(noGame.behindGames, []);
   const noGameDocs = createDocs();
   await saveSnapshot(noGameDocs, noGame);
   assert.deepEqual(noGameDocs.writes, ["seasons/2026", "schedules/2026"]);
   assert.equal(findTonight(await readUpdates(noGameDocs, 2026)).state, "final");
 
-  const gameDay = buildSnapshot(responses, { season: 2026, now: Date.parse(GAMES.now) });
-  assert.equal(gameDay.hasNoScoreboardGame, false);
-  const gameDayDocs = createDocs();
-  await saveSnapshot(gameDayDocs, gameDay);
-  assert.ok(!gameDayDocs.writes.includes("schedules/2026"));
-  assert.equal((await readUpdates(gameDayDocs, 2026)).games, undefined);
+  const docs = createDocs();
+  await saveSnapshot(docs, SNAPSHOT);
+  const savedArena = SNAPSHOT.games.find((game) => game.id === "1042600132").arena.name;
+  const gameDay = buildSnapshot(
+    { ...withoutScores, schedule: renameArenas(RESPONSES.schedule, "Renamed Arena") },
+    { season: 2026, now: FIRST_TIP_OFF },
+  );
+  assert.deepEqual(gameDay.behindGames, ["1042600132"]);
+  await saveSnapshot(docs, gameDay);
+  const arenas = new Map(
+    (await readSchedule(docs, 2026)).games.map((game) => [game.id, game.arena?.name]),
+  );
+  assert.equal(arenas.get("1042600132"), savedArena);
+  assert.equal(arenas.get("1042600112"), "Renamed Arena");
+  assert.equal(arenas.get("1042600101"), "Renamed Arena");
 });
 
 test("the status calls a missing scoreboard idle only while the schedule says no game is due for it to score", () => {
@@ -348,18 +377,16 @@ test("a saved final stays final when a later read has the game under way again",
   );
 });
 
-test("on a game day, the season's games stay as they were unless both the scoreboard and the schedule answered", async () => {
+test("while the schedule doesn't answer, the season's games stay as they were", async () => {
   const docs = createDocs();
   await saveSnapshot(docs, buildTonight(3, [84, 79]));
   const saved = await readSchedule(docs, 2026);
 
-  for (const feed of ["scoreboard", "schedule"]) {
-    const without = buildSnapshot(
-      { ...RESPONSES, schedule: GAMES.preview.schedule, [feed]: null },
-      { season: 2026, now: Date.parse(GAMES.now) },
-    );
-    await saveSnapshot(docs, without);
-  }
+  const without = buildSnapshot(
+    { ...RESPONSES, schedule: null },
+    { season: 2026, now: Date.parse(GAMES.now) },
+  );
+  await saveSnapshot(docs, without);
   assert.deepEqual(await readSchedule(docs, 2026), saved);
 });
 
@@ -420,20 +447,18 @@ const setSeattlesLastState = (snapshot, state) => ({
   ),
 });
 
-test("each team's nearest games are saved with the season, and on a game day stay as they were unless both the scoreboard and the schedule answered", async () => {
+test("each team's nearest games are saved with the season, and stay as they were while the schedule doesn't answer", async () => {
   const docs = createDocs();
   const live = setSeattlesLastState(WHOLE_SEASON, "live");
   await saveSnapshot(docs, live);
   const saved = await readUpdates(docs, 2026);
   assert.deepEqual(saved.nearestGames, live.nearestGames);
 
-  for (const feed of ["scoreboard", "schedule"]) {
-    const without = buildSnapshot(
-      { ...RESPONSES, schedule: GAMES.preview.schedule, [feed]: null },
-      { season: 2026, now: Date.parse(GAMES.now) },
-    );
-    await saveSnapshot(docs, without);
-  }
+  const without = buildSnapshot(
+    { ...RESPONSES, schedule: null },
+    { season: 2026, now: Date.parse(GAMES.now) },
+  );
+  await saveSnapshot(docs, without);
   assert.deepEqual((await readUpdates(docs, 2026)).nearestGames, live.nearestGames);
   await saveSnapshot(docs, WHOLE_SEASON);
   const finished = (await readUpdates(docs, 2026)).nearestGames;
@@ -491,57 +516,34 @@ const buildWithout = (feeds) =>
     { season: 2026, now: NOW },
   );
 
-test("the games stay as they were unless both the scoreboard and the schedule answered", async () => {
+test("every game stays as it was while the schedule doesn't answer", async () => {
   const docs = createDocs();
   const finished = finishTonight(SNAPSHOT, [84, 79]);
   await saveSnapshot(docs, finished);
 
-  await saveSnapshot(docs, buildWithout(["scoreboard"]));
   await saveSnapshot(docs, buildWithout(["schedule"]));
 
   assert.deepEqual((await readUpdates(docs, 2026)).games, finished.games);
 });
 
-test("the games stay as they were while ESPN covers the scoreboard before its scores stand in for any game", async () => {
+test("a game the league's feeds may be behind on keeps what was saved, and so do the series, even with the bracket answering, and each team's nearest games", async () => {
   const docs = createDocs();
   await saveSnapshot(docs, SNAPSHOT);
+  const saved = await docs.read("seasons/2026");
 
-  await saveSnapshot(docs, { ...buildWithout(["scoreboard"]), scoreboardCover: "espn" });
+  await saveSnapshot(docs, {
+    ...finishTonight(SNAPSHOT, [93, 75]),
+    nearestGames: SNAPSHOT.nearestGames.slice(1),
+    behindGames: ["1042600132"],
+  });
 
-  assert.deepEqual((await readUpdates(docs, 2026)).games, SNAPSHOT.games);
-});
-
-test("the games are saved while ESPN stands in for the scoreboard", async () => {
-  const docs = createDocs();
-  await saveSnapshot(docs, SNAPSHOT);
-  const finished = finishTonight(SNAPSHOT, [93, 75]);
-
-  await saveSnapshot(docs, { ...finished, missing: ["scoreboard"], standIn: "espn" });
-
-  const foundFinal = finished.games.map((game) =>
-    game.id === "1042600132" ? { ...game, finalAt: finished.asOf } : game,
+  const season = await docs.read("seasons/2026");
+  assert.equal(findTonight(season).state, "pre");
+  assert.deepEqual(season.series, saved.series);
+  assert.deepEqual(
+    season.nearestGames.map((game) => game.id),
+    saved.nearestGames.map((game) => game.id),
   );
-  assert.deepEqual((await readUpdates(docs, 2026)).games, foundFinal);
-});
-
-test("while ESPN stands in, a game it lacks keeps what was saved", async () => {
-  const docs = createDocs();
-  const finished = finishTonight(SNAPSHOT, [93, 75]);
-  await saveSnapshot(docs, finished);
-
-  await saveSnapshot(docs, { ...SNAPSHOT, missing: ["scoreboard"], standIn: "espn" });
-
-  assert.deepEqual((await readUpdates(docs, 2026)).games, finished.games);
-});
-
-test("while ESPN stands in, the series wait for the bracket", async () => {
-  const docs = createDocs();
-  const finished = finishTonight(SNAPSHOT, [93, 75]);
-  await saveSnapshot(docs, finished);
-
-  await saveSnapshot(docs, { ...SNAPSHOT, missing: ["bracket", "scoreboard"], standIn: "espn" });
-
-  assert.deepEqual((await readUpdates(docs, 2026)).series, finished.series);
 });
 
 test("without the bracket, the series stay as they were unless the games answered", async () => {
@@ -550,6 +552,16 @@ test("without the bracket, the series stay as they were unless the games answere
   await saveSnapshot(docs, finished);
 
   await saveSnapshot(docs, buildWithout(["bracket", "schedule"]));
+
+  assert.deepEqual((await readUpdates(docs, 2026)).series, finished.series);
+});
+
+test("without the bracket, the series the games give are saved once every game answered", async () => {
+  const docs = createDocs();
+  await saveSnapshot(docs, SNAPSHOT);
+  const finished = finishTonight(buildWithout(["bracket"]), [84, 79]);
+
+  await saveSnapshot(docs, finished);
 
   assert.deepEqual((await readUpdates(docs, 2026)).series, finished.series);
 });
