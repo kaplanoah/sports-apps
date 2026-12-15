@@ -217,7 +217,8 @@ export const readSchedule = (docs, year) => docs.read(nameScheduleKey(year));
 const SEASON_FEEDS = ["bracket", "standings"];
 
 // A feed with nothing to send is idle, which the league may not send at all: the scoreboard before
-// a game is due, and the bracket and standings before the season's first game.
+// a game is due, and the bracket and standings once the schedule lists a season none of whose
+// games has started.
 /**
  * @param {{ hasScoreDue: boolean, isBeforeSeason?: boolean }} snapshot
  * @param {string} feed
