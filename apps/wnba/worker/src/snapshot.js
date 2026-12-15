@@ -159,14 +159,18 @@ export function createSnapshotLoader({
   /**
    * @param {keyof typeof FEED_DATA} name
    * @param {string} url
+   */
+  const fetchFeed = (name, url) =>
+    fetchWnbaJson(fetchImpl, url, LIVE_CACHE_SECONDS, (answer) => hasFeedData(name, answer));
+
+  // A kept answer is checked as a new one is, since it may have been saved before a check that
+  // now turns it away.
+  /**
+   * @param {keyof typeof FEED_DATA} name
    * @param {number} season
    */
-  const fetchFeed = async (name, url, season) => {
-    const answer = await fetchWnbaJson(fetchImpl, url, LIVE_CACHE_SECONDS, (answer) =>
-      hasFeedData(name, answer),
-    );
-    return WNBASnapshot.validateFeedResponse(name, answer, { season });
-  };
+  const validateFeed = (name, season) => (/** @type {any} */ answer) =>
+    WNBASnapshot.validateFeedResponse(name, answer, { season });
 
   /**
    * @param {keyof typeof FEED_DATA & keyof typeof SLOW_FEEDS} name
@@ -175,7 +179,10 @@ export function createSnapshotLoader({
    * @param {{ isBehind?: (answer: any) => boolean, readAgain?: boolean, onFailure: (reason: string) => void, onNextRead: (at: number) => void }} options
    */
   const readSlowFeed = (name, url, season, options) =>
-    slowFeeds.readFeed(name, url, () => fetchFeed(name, url, season), options);
+    slowFeeds.readFeed(name, url, () => fetchFeed(name, url), {
+      ...options,
+      validate: validateFeed(name, season),
+    });
 
   /** @param {string} url */
   const fetchEspn = (url) => fetchEspnJson(fetchImpl, url, LIVE_CACHE_SECONDS);
@@ -295,9 +302,11 @@ export function createSnapshotLoader({
     /** @param {boolean} isLeagueWide */
     const readTable = (isLeagueWide) => {
       const url = WNBASnapshot.ESPN_STANDINGS_REQUEST(season, { isLeagueWide });
-      const load = async () =>
-        WNBASnapshot.validateFeedResponse("espnStandings", trimEspnStandings(await fetchEspn(url)));
-      return slowFeeds.readFeed("espnStandings", url, load, options);
+      const load = async () => trimEspnStandings(await fetchEspn(url));
+      return slowFeeds.readFeed("espnStandings", url, load, {
+        ...options,
+        validate: (answer) => WNBASnapshot.validateFeedResponse("espnStandings", answer),
+      });
     };
     const [league, conferences] = await Promise.all([readTable(true), readTable(false)]);
     return { league, conferences };
@@ -309,11 +318,9 @@ export function createSnapshotLoader({
     const { failures, noteFailure: noteReason, noteNextRead: onNextRead } = status;
     /** @param {string} name */
     const noteFailure = (name) => noteFailedRead(status, name);
-    const scoreboard = await fetchFeed(
-      "scoreboard",
-      WNBASnapshot.REQUESTS.scoreboard,
-      season,
-    ).catch(noteFailure("scoreboard"));
+    const scoreboard = await fetchFeed("scoreboard", WNBASnapshot.REQUESTS.scoreboard)
+      .then(validateFeed("scoreboard", season))
+      .catch(noteFailure("scoreboard"));
     await slowFeeds.noteFinalCount(scoreboard ? countFinals(scoreboard) : null);
     const hasGamesLeftLive = (schedule) =>
       WNBASnapshot.listGamesLeftLive(schedule, scoreboard, season).size > 0;

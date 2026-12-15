@@ -131,15 +131,15 @@ function createStoreUpdate() {
    * @param {string} key
    * @param {string} label
    * @param {() => Promise<any>} load
-   * @param {(answer: any) => boolean} [isBehind]
+   * @param {{ isBehind?: (answer: any) => boolean, validate?: (answer: any) => unknown }} [options]
    */
-  const readFeed = (context, name, key, label, load, isBehind) =>
+  const readFeed = (context, name, key, label, load, options = {}) =>
     readJobFeed(context, /** @type {ReturnType<typeof createFeedKeeper>} */ (keeper), {
       name,
       key,
       label,
       load,
-      isBehind,
+      ...options,
     });
 
   /**
@@ -164,11 +164,15 @@ function createStoreUpdate() {
         const today = readEasternDay(context.now()).date;
         const from = addDays(today, -LOOKBACK_DAYS);
         const schedule = await fetchJson(context, listScheduleRequest(null, from, today));
-        for (const club of listScheduleClubs(schedule))
-          describeClubStarts({ club, from, through: today, schedule, pitchers: new Map() });
         return { from, through: today, schedule };
       },
-      (recent) => !(recent.through >= readEasternDay(context.now()).date),
+      {
+        isBehind: (recent) => !(recent.through >= readEasternDay(context.now()).date),
+        validate: ({ from, through, schedule }) => {
+          for (const club of listScheduleClubs(schedule))
+            describeClubStarts({ club, from, through, schedule, pitchers: new Map() });
+        },
+      },
     );
   }
 
@@ -192,11 +196,8 @@ function createStoreUpdate() {
         "qualified",
         listQualifiedRequest(season),
         `${season}'s qualified starters`,
-        async () => {
-          const answer = await fetchJson(context, listQualifiedRequest(season));
-          describeStarters(answer, new Map());
-          return answer;
-        },
+        () => fetchJson(context, listQualifiedRequest(season)),
+        { validate: (answer) => describeStarters(answer, new Map()) },
       ),
       readSchedule(context, season),
     ]);

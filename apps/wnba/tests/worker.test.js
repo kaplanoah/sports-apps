@@ -39,6 +39,11 @@ const GAMES = JSON.parse(
 );
 const RESPONSES = AFTERNOON.responses;
 
+// ESPN's scoreboards and standings for the 2026 season.
+const ESPN_SEASON = JSON.parse(
+  readFileSync(`${import.meta.dirname}/fixtures/2026-12-15-espn-season.json`, "utf8"),
+);
+
 // Where ESPN says the afternoon's games, and the day before's, were on.
 const ESPN_SCOREBOARD = JSON.parse(
   readFileSync(`${import.meta.dirname}/fixtures/2026-10-02-espn-scoreboard.json`, "utf8"),
@@ -1136,6 +1141,46 @@ test("a slow feed that answered and then fails is named with why, while its kept
   assert.deepEqual([failed.failures.bracket, waiting.failures.bracket], [reason, reason]);
   assert.equal(league.countReads("bracket"), 2);
   assert.deepEqual(failed.missing, []);
+});
+
+test("a kept slow feed's answer the league's check turns away is read again at once", async () => {
+  const bracket = structuredClone(RESPONSES.bracket);
+  bracket.bracket.playoffBracketSeries[0].highSeedSeriesWins = "two";
+  const storage = createMemoryStorage();
+  await storage.put(await nameFeedKey("bracket", REQUESTS.bracket(2026)), {
+    answer: { at: NOW - 1000, data: bracket },
+  });
+  const league = createLeague();
+  const loader = createSnapshotLoader({ fetchImpl: league.fetchImpl, now: () => NOW, storage });
+
+  const snapshot = await loader.loadSnapshot(2026);
+
+  assert.equal(league.countReads("bracket"), 1);
+  assert.equal(snapshot.failures.bracket, undefined);
+  assert.equal(snapshot.series.find((series) => series.id === "1-0").top.wins, 0);
+});
+
+test("ESPN's kept standings that list no team are read again at once", async () => {
+  const requests = [
+    ESPN_STANDINGS_REQUEST(2026, { isLeagueWide: true }),
+    ESPN_STANDINGS_REQUEST(2026),
+  ];
+  const storage = createMemoryStorage();
+  for (const url of requests)
+    await storage.put(await nameFeedKey("espnStandings", url), {
+      answer: { at: NOW - 1000, data: { children: [] } },
+    });
+  const espn = {
+    [requests[0]]: ESPN_SEASON.standings.league,
+    [requests[1]]: ESPN_SEASON.standings.conferences,
+  };
+  const league = createLeague({ refuse: { standings: "error" }, espn });
+  const loader = createSnapshotLoader({ fetchImpl: league.fetchImpl, now: () => NOW, storage });
+
+  const snapshot = await loader.loadSnapshot(2026);
+
+  assert.equal(league.reads.filter((read) => requests.includes(read.url)).length, 2);
+  assert.equal(snapshot.failures.espnStandings, undefined);
 });
 
 test("a slow feed that didn't answer waits five minutes before it's asked again", async () => {

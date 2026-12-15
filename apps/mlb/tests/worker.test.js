@@ -203,6 +203,32 @@ test("a slow feed that answered and then fails is named with why, while its kept
   assert.deepEqual(failed.missing, answered.missing);
 });
 
+test("a kept slow feed's answer MLB's check turns away is read again at once", async () => {
+  const mlb = createFakeMlb();
+  const values = new Map();
+  const storage = {
+    get: async (/** @type {string} */ key) => values.get(key),
+    put: async (/** @type {string} */ key, /** @type {any} */ value) => {
+      values.set(key, value);
+    },
+    delete: async (/** @type {string} */ key) => values.delete(key),
+  };
+  let now = NOW;
+  const createLoaderOnStorage = () =>
+    createSnapshotLoader({ fetchImpl: mlb.fetchImpl, now: () => now, storage });
+  await createLoaderOnStorage().loadSnapshot(2026);
+  const kept = [...values.values()].find(
+    (record) => record.answer && "records" in record.answer.data,
+  );
+  kept.answer.data.records[0].teamRecords[0].wins = "many";
+
+  now += 30 * 1000;
+  const snapshot = await createLoaderOnStorage().loadSnapshot(2026);
+
+  assert.deepEqual(snapshot.failures, {});
+  assert.equal(mlb.countCalls("standings"), 2);
+});
+
 test("a verifying read between updates still names each feed that's failing", async () => {
   const mlb = createFlakyMlb();
   mlb.down.add("standings");
