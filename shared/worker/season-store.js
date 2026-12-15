@@ -11,6 +11,8 @@ import {
 } from "./request-budget.js";
 import { listFailureReasons, noteFeedFailures } from "./feed-failures.js";
 import { createGameReminders } from "./game-reminders.js";
+import { nameProvenanceKey } from "./part-provenance.js";
+import { DocumentProvenance, validateSportsData } from "./sports-schema.js";
 import { isSameJson } from "../page/compare.js";
 import { readEasternDay } from "../page/days.js";
 import { isStoreDocumentPath, isStoreName } from "../page/store-path.js";
@@ -80,8 +82,17 @@ import { describeError, respondError, respondJson, respondMethodNotAllowed } fro
  * @property {(collection: string) => Promise<any[]>} list
  * @property {(key: string, document: object) => Promise<void>} write
  * @property {(key: string, change: (document: any) => object | null) => Promise<void>} update
- * @property {(key: string, previous: object, document: object, options?: { identityGuards: import("./identity.js").IdentityGuard[] }) => Promise<boolean>} replaceIfUnchanged
+ * @property {(key: string, previous: object, document: object, options?: ReplaceOptions) => Promise<boolean>} replaceIfUnchanged
+ * @property {(key: string) => Promise<import("./part-provenance.js").DocumentProvenance | null>} readProvenance
  * @property {(key: string) => Promise<void>} remove
+ */
+
+/**
+ * A guarded replacement validates its identity guards, and saves its document's provenance, in the
+ * transaction that saves the document.
+ * @typedef {object} ReplaceOptions
+ * @property {import("./identity.js").IdentityGuard[]} [identityGuards]
+ * @property {import("./part-provenance.js").DocumentProvenance} [provenance]
  */
 
 /**
@@ -161,6 +172,12 @@ function sortKeys(value) {
       .sort()
       .map((key) => [key, sortKeys(value[key])]),
   );
+}
+
+async function saveProvenance(transaction, key, provenance) {
+  const provenanceKey = nameProvenanceKey(key);
+  if (!isSameJson(await transaction.get(provenanceKey), provenance))
+    await transaction.put(provenanceKey, provenance);
 }
 
 function readPath(pathname) {
@@ -330,6 +347,7 @@ export function createSeasonStore(league) {
         update: (key, change) => this.updateDoc(key, change),
         replaceIfUnchanged: (key, previous, document, options) =>
           this.replaceDocIfUnchanged(key, previous, document, options),
+        readProvenance: async (key) => (await ctx.storage.get(nameProvenanceKey(key))) ?? null,
         remove: (key) => this.deleteDoc(key),
       };
       this.readDetail = league.createReadDetail?.({
@@ -466,22 +484,31 @@ export function createSeasonStore(league) {
       return updating;
     }
 
-    async replaceDocIfUnchanged(key, previous, document, options = undefined) {
+    /**
+     * @param {string} key
+     * @param {object} previous
+     * @param {object} document
+     * @param {ReplaceOptions} [options]
+     */
+    async replaceDocIfUnchanged(key, previous, document, options = {}) {
       const data = sortKeys(document);
+      const provenance =
+        options.provenance && sortKeys(validateSportsData(DocumentProvenance, options.provenance));
       let changed = false;
       const replacing = (this.docUpdates.get(key) ?? Promise.resolve()).then(() =>
         this.ctx.storage.transaction(async (transaction) => {
           const latest = await transaction.get(key);
           if (!isSameJson(latest, previous)) return false;
           if (
-            options !== undefined &&
-            !(await this.identities?.lookup.validateGuards(transaction, options?.identityGuards))
+            Object.hasOwn(options, "identityGuards") &&
+            !(await this.identities?.lookup.validateGuards(transaction, options.identityGuards))
           )
             return false;
           if (!isSameJson(latest, data)) {
             await transaction.put(key, data);
             changed = true;
           }
+          if (provenance) await saveProvenance(transaction, key, provenance);
           return true;
         }),
       );
@@ -498,6 +525,7 @@ export function createSeasonStore(league) {
     }
 
     async deleteDoc(key) {
+      await this.ctx.storage.delete(nameProvenanceKey(key));
       await this.ctx.storage.delete(key);
       await this.identities?.forgetSource(key).catch(() => {});
       this.announceChange(key, null);

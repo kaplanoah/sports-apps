@@ -27,6 +27,7 @@ export function createJobStorage(initial = {}) {
  */
 export function createDocs(initial = {}) {
   const stored = new Map(Object.entries(initial));
+  const provenances = new Map();
   /** @type {string[]} */
   const writes = [];
   /** @type {string[]} */
@@ -59,11 +60,15 @@ export function createDocs(initial = {}) {
       /** @type {string} */ key,
       /** @type {any} */ previous,
       /** @type {any} */ doc,
+      /** @type {{ provenance?: any }} */ { provenance } = {},
     ) => {
       if (!isSameJson(stored.get(key), previous)) return false;
       save(key, doc);
+      if (provenance) provenances.set(key, structuredClone(provenance));
       return true;
     },
+    readProvenance: async (/** @type {string} */ key) =>
+      structuredClone(provenances.get(key)) ?? null,
     update: (/** @type {string} */ key, /** @type {(doc: any) => any} */ change) => {
       const run = updating.then(() => {
         const doc = change(structuredClone(stored.get(key)) ?? null);
@@ -75,6 +80,7 @@ export function createDocs(initial = {}) {
     remove: async (/** @type {string} */ key) => {
       removals.push(key);
       stored.delete(key);
+      provenances.delete(key);
     },
   };
 }

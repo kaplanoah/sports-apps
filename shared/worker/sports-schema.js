@@ -6,10 +6,8 @@ z.config({ jitless: true });
 const Identifier = z.string().min(1);
 const Count = z.number().int().nonnegative();
 const NullableCount = Count.nullable();
-const Start = z
-  .string()
-  .refine((value) => Number.isFinite(Date.parse(value)))
-  .nullable();
+const Time = z.string().refine((value) => Number.isFinite(Date.parse(value)));
+const Start = Time.nullable();
 const BasketballState = z.enum(["pre", "live", "final"]);
 const GameState = z.enum(["pre", "live", "final", "off"]);
 const BaseballRound = z.enum(["WC", "DS", "CS", "WS"]);
@@ -65,6 +63,16 @@ export const VendorGameIdentities = z.array(
     gameNumber: Count.positive().optional(),
   }),
 );
+export const DocumentProvenance = z.strictObject({
+  parts: z.record(
+    Identifier,
+    z.strictObject({
+      source: Identifier,
+      at: Time,
+      digest: z.string().regex(/^[0-9a-f]{16}$/),
+    }),
+  ),
+});
 
 const BasketballSide = z.looseObject({
   team: Identifier.nullable(),
@@ -696,6 +704,7 @@ export const ReportedPlayers = z.record(
   ),
 );
 
+/** @typedef {z.infer<typeof DocumentProvenance>} DocumentProvenanceRecord */
 /** @typedef {z.infer<typeof BasketballGame>} BasketballGameRecord */
 /** @typedef {z.infer<typeof BaseballGame>} BaseballGameRecord */
 /** @typedef {z.infer<typeof ReportedPlayers>[string][number]} ReportedPlayerRecord */
