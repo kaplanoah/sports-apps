@@ -8,7 +8,7 @@ import { checkGateOpenPress } from "../../../../tests/browser/press-looks.mjs";
 import { checkFieldRing } from "../../../../tests/browser/field-ring.mjs";
 import { THEMES, showTheme } from "../../../../tests/browser/theme-layout.mjs";
 import {
-  DRAWN_UNDER_STATUS_BAR,
+  STATUS_BAR_HEIGHT,
   findStatusBarProblem,
   showStatusBar,
 } from "../../../../tests/browser/status-bar.mjs";
@@ -162,7 +162,7 @@ test("on a phone, the gate covers the top in an opaque box as wide as the screen
   await page.setViewportSize(SCREENS["a phone"]);
   await openLockedApp(page, { accessCode: "FASTBREAK" });
   await expect(findGate(page)).toBeVisible();
-  for (const inset of [DRAWN_UNDER_STATUS_BAR, 0]) {
+  for (const inset of [STATUS_BAR_HEIGHT, 0]) {
     await showStatusBar(page, inset);
     for (const theme of THEMES) {
       await showTheme(page, theme);

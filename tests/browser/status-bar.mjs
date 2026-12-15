@@ -4,7 +4,7 @@
 // the box's pointer-events. An app added while the page drew under the status bar still does, and a
 // browser draws no status bar, so the page is given that app's inset at the top before the check.
 
-export const DRAWN_UNDER_STATUS_BAR = 62;
+export const STATUS_BAR_HEIGHT = 62;
 const TOP_POINT_DOWN = 4;
 
 /**
@@ -13,7 +13,7 @@ const TOP_POINT_DOWN = 4;
  * @param {import("@playwright/test").Page} page
  * @param {number} [inset]
  */
-export async function showStatusBar(page, inset = DRAWN_UNDER_STATUS_BAR) {
+export async function showStatusBar(page, inset = STATUS_BAR_HEIGHT) {
   const session = await page.context().newCDPSession(page);
   await session.send("Emulation.setSafeAreaInsetsOverride", {
     insets: { top: inset, topMax: inset },

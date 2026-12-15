@@ -20,6 +20,7 @@ declare function checkPickedChoice(choices: Iterable<HTMLInputElement>, picked: 
 declare function keepPickedAppearance(choice: string, reload?: boolean): void;
 declare function openThemeAddress(choice: string, reload?: boolean): void;
 declare function buildSafariAddress(choice: string, address: string): string;
+declare function addSafariScheme(href: string): string;
 declare function isLook(value: unknown): value is "light" | "dark";
 declare function readPhoneLook(): "light" | "dark";
 declare function resolveTheme(choice: string): "light" | "dark";
@@ -40,6 +41,9 @@ declare function requestPageMove(extras?: {
   notifications?: boolean;
   fromApp?: boolean;
 }): Promise<URL | null>;
+declare function requestHandoff(
+  path: string,
+): Promise<{ address: string; expiresInMs: number } | "none" | "failed">;
 declare function requestReAdd(extras: { notifications: boolean }): Promise<URL>;
 declare function leaveOldAddress(): Promise<void>;
 declare const START_AFTER_AWAY_MS: number;

@@ -34,7 +34,7 @@ import { scrollPageToEnd } from "../../../../tests/browser/page-left-down.mjs";
 import { waitForScrollEnd } from "../../../../tests/browser/scroll-end.mjs";
 import { showTallUpdatesBox } from "../../../../tests/browser/updates-box.mjs";
 import {
-  DRAWN_UNDER_STATUS_BAR,
+  STATUS_BAR_HEIGHT,
   readHeldPillUnderFill,
   showStatusBar,
 } from "../../../../tests/browser/status-bar.mjs";
@@ -118,7 +118,7 @@ test.describe("in full motion", () => {
   });
 });
 
-for (const inset of [DRAWN_UNDER_STATUS_BAR, 0])
+for (const inset of [STATUS_BAR_HEIGHT, 0])
   test(`on a phone, the pill holds with its bar wholly below the status bar's fill, at a top inset of ${inset}px`, async ({
     page,
   }) => {

@@ -3,7 +3,7 @@ import { listChipsOffLook, listShownChipLooks } from "./chip-looks.mjs";
 import { listLowContrastTextInEachTheme } from "./contrast.mjs";
 import { SETTINGS } from "./settings.mjs";
 import {
-  DRAWN_UNDER_STATUS_BAR,
+  STATUS_BAR_HEIGHT,
   findStatusBarProblem,
   isTopTouchTakenByFill,
   showStatusBar,
@@ -109,7 +109,7 @@ export function testThemes(test, expect, app) {
   }
 
   for (const [install, inset] of /** @type {const} */ ([
-    ["drawn under the status bar", DRAWN_UNDER_STATUS_BAR],
+    ["drawn under the status bar", STATUS_BAR_HEIGHT],
     ["drawn below the status bar", 0],
   ]))
     test(`on a phone, every view covers the top in an opaque box as wide as the screen and over 10px tall, in the color under it, in ${light} and ${dark}, so iOS fills the status bar of a Home Screen app ${install} rather than blur what's under it, and a touch there reaches the page`, async ({

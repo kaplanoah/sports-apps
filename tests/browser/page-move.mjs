@@ -23,7 +23,7 @@ import { openSeasonPart } from "./season-tab.mjs";
 import { listStrayPeriods } from "./stray-periods.mjs";
 import { listTapsOffButtons } from "./tap-states.mjs";
 import { openSettings } from "./settings.mjs";
-import { DRAWN_UNDER_STATUS_BAR, showStatusBar } from "./status-bar.mjs";
+import { STATUS_BAR_HEIGHT, showStatusBar } from "./status-bar.mjs";
 import { listTextOffRoles, readRole } from "./type-roles.mjs";
 import { tapUpdatesButton } from "./updates-box.mjs";
 import { THEMES } from "./theme-layout.mjs";
@@ -602,7 +602,7 @@ async function openHomeScreenAppDrawnUnder({ page, serve, pageHost }, inset) {
  */
 export async function checkReAddCard(app) {
   const { page } = app;
-  await openHomeScreenAppDrawnUnder(app, DRAWN_UNDER_STATUS_BAR);
+  await openHomeScreenAppDrawnUnder(app, STATUS_BAR_HEIGHT);
   const updates = findUpdates(page);
   await expect(updates).toBeVisible();
   await expect(updates.locator(".move-card-title")).toHaveText(RE_ADD_TITLE);
@@ -625,7 +625,7 @@ export async function checkReAddCard(app) {
  */
 export async function checkReAddCardDismissal(app) {
   const { page } = app;
-  await openHomeScreenAppDrawnUnder(app, DRAWN_UNDER_STATUS_BAR);
+  await openHomeScreenAppDrawnUnder(app, STATUS_BAR_HEIGHT);
   const updates = findUpdates(page);
   await tapUpdatesButton(page, "Dismiss re-adding the site");
   await expect(updates).toBeHidden();
@@ -642,7 +642,7 @@ export async function checkReAddCardDismissal(app) {
 export async function checkReAddWelcome(app) {
   const { page, appName, looks } = app;
   await page.emulateMedia({ colorScheme: "dark" });
-  await openHomeScreenAppDrawnUnder(app, DRAWN_UNDER_STATUS_BAR);
+  await openHomeScreenAppDrawnUnder(app, STATUS_BAR_HEIGHT);
   const [opened] = await Promise.all([
     page.waitForRequest((request) => request.url().startsWith("x-safari-")),
     tapUpdatesButton(page, RE_ADD_BUTTON),
@@ -661,10 +661,13 @@ export async function checkReAddWelcome(app) {
   const welcome = safariPage.locator(WELCOME);
   await expect(welcome).toBeVisible();
   await expect(welcome.getByRole("heading")).toHaveText(`Re-add ${appName}`);
-  await expect(welcome.locator(".welcome-steps > li")).toHaveCount(4);
-  await expect(welcome.locator(".welcome-steps > li").last().locator(".welcome-step")).toHaveText(
+  // The old app goes before the new one is added, since both would have the same name.
+  await expect(welcome.locator(".welcome-steps > li > .welcome-step")).toHaveText([
+    "Pick your icon",
     `Delete the old ${appName} app`,
-  );
+    "Tap Share",
+    "Tap Add to Home Screen",
+  ]);
   await expect(welcome.getByRole("radio", { name: looks.dark, exact: true })).toBeChecked();
   await expect(safariPage.getByRole("textbox", { name: "Access code" })).toHaveCount(0);
   await checkCardReads(safariPage);

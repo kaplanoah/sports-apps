@@ -34,7 +34,7 @@ import {
 } from "../../../../tests/browser/page-left-down.mjs";
 import { findRows, sendSearch, tapSearch } from "./search-page.mjs";
 import {
-  DRAWN_UNDER_STATUS_BAR,
+  STATUS_BAR_HEIGHT,
   readHeldPillUnderFill,
   showStatusBar,
 } from "../../../../tests/browser/status-bar.mjs";
@@ -393,7 +393,7 @@ test("each part keeps its own place: the bracket chosen far down the standings s
   await expect(page.locator("#bracketStandingsPill")).toHaveClass(/\bstuck\b/);
 });
 
-for (const inset of [DRAWN_UNDER_STATUS_BAR, 0])
+for (const inset of [STATUS_BAR_HEIGHT, 0])
   test(`the pill holds with its bar wholly below the status bar's fill, at a top inset of ${inset}px`, async ({
     page,
   }) => {

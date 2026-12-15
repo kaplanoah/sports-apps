@@ -1220,7 +1220,7 @@ body.kbd .notify-help:focus {
   .welcome-close {
     margin-left: calc(var(--sheet-side) - var(--caret-reach) - var(--welcome-start));
   }
-  /* A sheet's top clears the status bar, which a Home Screen page draws over it. */
+  /* A sheet's top clears the status bar, where an app added while the page drew under it does. */
   .sheet-top {
     --top-inset: env(safe-area-inset-top);
     margin-inline: calc(-1 * var(--sheet-side));

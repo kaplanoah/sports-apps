@@ -76,8 +76,8 @@ function loadPageMove({
   runInContext(readRepoFile(`${PAGE_CODE}page-move.js`), context);
   const pageMove = runInContext(
     `({ isOldAddress, packCarried, unpackCarried, takeCarriedChoices, readPageMove,
-      keepPageMoveIcon, forgetPageMove, isNotificationsAskKept, requestPageMove, requestReAdd,
-      leaveOldAddress, MAX_CARRIED_LENGTH })`,
+      keepPageMoveIcon, forgetPageMove, isNotificationsAskKept, requestHandoff, requestPageMove,
+      requestReAdd, leaveOldAddress, MAX_CARRIED_LENGTH })`,
     context,
   );
   const themeSource = readRepoFile(`${PAGE_CODE}pick-theme.js`);
@@ -465,6 +465,20 @@ test("a page stays where it is when it isn't moving, is a Home Screen app, or ge
   }
 });
 
+test("a handoff is the Worker's answer, none where it refuses, and failed where it errs or isn't reached", async () => {
+  const handoff = { address: `${NEW_ADDRESS}access/handoff?token=t0ken`, expiresInMs: MINUTE_MS };
+  for (const { answer, expected } of [
+    { answer: async () => Response.json(handoff), expected: handoff },
+    { answer: async () => new Response("", { status: 403 }), expected: "none" },
+    { answer: async () => new Response("", { status: 503 }), expected: "failed" },
+    { answer: async () => Promise.reject(new TypeError("offline")), expected: "failed" },
+  ]) {
+    const page = loadPageMove({ isOnHomeScreen: true, isMoving: false, answer });
+    assert.deepEqual(copy(await page.requestHandoff("access/handoff")), expected);
+    assert.deepEqual(page.requests, [{ path: "access/handoff", method: "POST" }]);
+  }
+});
+
 test("a move from the Home Screen app carries notifications and where it left from", async () => {
   const page = loadPageMove({ isOnHomeScreen: true, stored: CHOICES });
   const address = await page.requestPageMove({ notifications: true, fromApp: true });
@@ -499,6 +513,7 @@ test("a Home Screen app adds its own site again from the browser, signed in, wit
 test("a re-add the Worker gives no handoff for opens the page's own address, which asks for the code", async () => {
   for (const answer of [
     async () => new Response("", { status: 403 }),
+    async () => new Response("", { status: 503 }),
     async () => Promise.reject(new TypeError("offline")),
   ]) {
     const page = loadPageMove({

@@ -7,6 +7,7 @@
 
 /* global forgetNotificationsAsk, isMovingToPageHost, isNotificationsAskKept, isOldAddress,
    requestPageMove, requestReAdd -- from page-move.js */
+/* global addSafariScheme -- from pick-theme.js */
 
 import { isIos, isOnHomeScreen } from "./device.js";
 import { renderDismissButton } from "./dismiss-button.js";
@@ -147,11 +148,10 @@ export function renderMoveCard(card, isOnIos = isIos()) {
     </div>`;
 }
 
-// A Home Screen app hands Safari an address under this scheme, since the app would otherwise open
-// it itself, and Safari is where a site is added.
+// A Home Screen app hands the address to Safari, which is where a site is added.
 /** @param {URL} address */
 const openInSafari = (address) =>
-  location.assign(isOnHomeScreen() && isIos() ? `x-safari-${address.href}` : address.href);
+  location.assign(isOnHomeScreen() && isIos() ? addSafariScheme(address.href) : address.href);
 
 async function openNewSite() {
   const address = await requestPageMove({

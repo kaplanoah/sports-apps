@@ -366,7 +366,8 @@ body {
   color: var(--ink);
   font-family: var(--text);
   font-size: 16px;
-  /* Insets are zero except in the home-screen app, which draws under the status bar and notch. */
+  /* The side insets are zero but beside a phone's notch, and the top one but in a Home Screen
+     app added while the page drew under the status bar. */
   padding-inline: max(16px, env(safe-area-inset-left)) max(16px, env(safe-area-inset-right));
   padding-block: calc(17px + env(safe-area-inset-top)) var(--view-end-room);
 }

@@ -322,18 +322,30 @@ function forgetNotificationsAsk() {
   }
 }
 
+// The Worker makes a handoff only for a phone signed in, and only while it asks for a code, so only
+// a read that didn't reach it, or that it failed, is worth trying again.
+/**
+ * The Worker's handoff at `path`, which signs a browser in at its address.
+ * @param {string} path
+ * @returns {Promise<{ address: string, expiresInMs: number } | "none" | "failed">}
+ */
+async function requestHandoff(path) {
+  try {
+    const response = await fetch(path, { method: "POST" });
+    if (response.ok) return await response.json();
+    return response.status < 500 ? "none" : "failed";
+  } catch {
+    return "failed";
+  }
+}
+
 /**
  * The address the Worker's handoff at `path` signs a browser in at, or null where it gives none.
  * @param {string} path
- * @returns {Promise<string | null>}
  */
 async function requestHandoffAddress(path) {
-  try {
-    const response = await fetch(path, { method: "POST" });
-    return response.ok ? (await response.json()).address : null;
-  } catch {
-    return null;
-  }
+  const handoff = await requestHandoff(path);
+  return typeof handoff === "object" ? handoff.address : null;
 }
 
 /**
