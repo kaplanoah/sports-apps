@@ -11,6 +11,8 @@ import {
 } from "./request-budget.js";
 import { listFailureReasons, noteFeedFailures } from "./feed-failures.js";
 import { createGameReminders } from "./game-reminders.js";
+import { describePartOrigins, nameProvenanceKey, recordPartOrigins } from "./part-provenance.js";
+import { PartOriginChanges, validateSportsData } from "./sports-schema.js";
 import { isSameJson } from "../page/compare.js";
 import { readEasternDay } from "../page/days.js";
 import { isStoreDocumentPath, isStoreName } from "../page/store-path.js";
@@ -80,8 +82,17 @@ import { describeError, respondError, respondJson, respondMethodNotAllowed } fro
  * @property {(collection: string) => Promise<any[]>} list
  * @property {(key: string, document: object) => Promise<void>} write
  * @property {(key: string, change: (document: any) => object | null) => Promise<void>} update
- * @property {(key: string, previous: object, document: object, options?: { identityGuards: import("./identity.js").IdentityGuard[] }) => Promise<boolean>} replaceIfUnchanged
+ * @property {(key: string, previous: object, document: object, options?: ReplaceOptions) => Promise<boolean>} replaceIfUnchanged
+ * @property {(key: string) => Promise<import("./part-provenance.js").DocumentProvenance | null>} readProvenance
  * @property {(key: string) => Promise<void>} remove
+ */
+
+/**
+ * A guarded replacement validates its identity guards, and records where the parts it sets came
+ * from over the saved provenance, in the transaction that saves the document.
+ * @typedef {object} ReplaceOptions
+ * @property {import("./identity.js").IdentityGuard[]} [identityGuards]
+ * @property {{ at: string, parts: Record<string, { source: string, value: unknown }> }} [origins]
  */
 
 /**
@@ -161,6 +172,15 @@ function sortKeys(value) {
       .sort()
       .map((key) => [key, sortKeys(value[key])]),
   );
+}
+
+async function savePartOrigins(transaction, key, changes) {
+  const provenanceKey = nameProvenanceKey(key);
+  const saved = (await transaction.get(provenanceKey)) ?? null;
+  const provenance = sortKeys(recordPartOrigins(saved, changes));
+  if (isSameJson(saved, provenance)) return;
+  if (Object.keys(provenance.parts).length) await transaction.put(provenanceKey, provenance);
+  else await transaction.delete(provenanceKey);
 }
 
 function readPath(pathname) {
@@ -330,6 +350,7 @@ export function createSeasonStore(league) {
         update: (key, change) => this.updateDoc(key, change),
         replaceIfUnchanged: (key, previous, document, options) =>
           this.replaceDocIfUnchanged(key, previous, document, options),
+        readProvenance: async (key) => (await ctx.storage.get(nameProvenanceKey(key))) ?? null,
         remove: (key) => this.deleteDoc(key),
       };
       this.readDetail = league.createReadDetail?.({
@@ -455,50 +476,70 @@ export function createSeasonStore(league) {
      * @param {(doc: any) => any} change
      */
     updateDoc(key, change) {
-      const updating = (this.docUpdates.get(key) ?? Promise.resolve()).then(async () => {
+      return this.queueDocChange(key, async () => {
         const doc = change((await this.ctx.storage.get(key)) ?? null);
         if (doc) await this.putDoc(key, doc);
       });
-      this.docUpdates.set(
-        key,
-        updating.catch(() => {}),
-      );
-      return updating;
     }
 
-    async replaceDocIfUnchanged(key, previous, document, options = undefined) {
+    /**
+     * @template T
+     * @param {string} key
+     * @param {() => Promise<T>} step
+     * @returns {Promise<T>}
+     */
+    queueDocChange(key, step) {
+      const queued = (this.docUpdates.get(key) ?? Promise.resolve()).then(step);
+      this.docUpdates.set(
+        key,
+        queued.then(
+          () => {},
+          () => {},
+        ),
+      );
+      return queued;
+    }
+
+    /**
+     * @param {string} key
+     * @param {object} previous
+     * @param {object} document
+     * @param {ReplaceOptions} [options]
+     */
+    async replaceDocIfUnchanged(key, previous, document, options = {}) {
       const data = sortKeys(document);
+      const origins =
+        options.origins &&
+        validateSportsData(
+          PartOriginChanges,
+          await describePartOrigins(options.origins.parts, options.origins.at),
+        );
       let changed = false;
-      const replacing = (this.docUpdates.get(key) ?? Promise.resolve()).then(() =>
+      const matched = await this.queueDocChange(key, () =>
         this.ctx.storage.transaction(async (transaction) => {
           const latest = await transaction.get(key);
           if (!isSameJson(latest, previous)) return false;
           if (
-            options !== undefined &&
-            !(await this.identities?.lookup.validateGuards(transaction, options?.identityGuards))
+            Object.hasOwn(options, "identityGuards") &&
+            !(await this.identities?.lookup.validateGuards(transaction, options.identityGuards))
           )
             return false;
           if (!isSameJson(latest, data)) {
             await transaction.put(key, data);
             changed = true;
           }
+          if (origins) await savePartOrigins(transaction, key, origins);
           return true;
         }),
       );
-      this.docUpdates.set(
-        key,
-        replacing.then(
-          () => {},
-          () => {},
-        ),
-      );
-      const matched = await replacing;
       if (changed) this.announceChange(key, data);
       return matched;
     }
 
+    // The document and its parts' origins go together, after any change already queued for it, so
+    // a queued write can't leave origins behind for a document that's gone.
     async deleteDoc(key) {
-      await this.ctx.storage.delete(key);
+      await this.queueDocChange(key, () => this.ctx.storage.delete([nameProvenanceKey(key), key]));
       await this.identities?.forgetSource(key).catch(() => {});
       this.announceChange(key, null);
     }

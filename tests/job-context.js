@@ -1,6 +1,8 @@
 // Stand-ins for what the store hands a league's job (`JobContext` in shared/worker/season-store.js):
 // its documents and its own storage. Each copies what goes in and comes out, as the store does.
 import { isSameJson } from "../shared/page/compare.js";
+import { describePartOrigins, recordPartOrigins } from "../shared/worker/part-provenance.js";
+import { PartOriginChanges, validateSportsData } from "../shared/worker/sports-schema.js";
 
 /**
  * A job's own storage, starting with `initial`.
@@ -27,6 +29,7 @@ export function createJobStorage(initial = {}) {
  */
 export function createDocs(initial = {}) {
   const stored = new Map(Object.entries(initial));
+  const provenances = new Map();
   /** @type {string[]} */
   const writes = [];
   /** @type {string[]} */
@@ -40,6 +43,15 @@ export function createDocs(initial = {}) {
   const save = (key, doc) => {
     writes.push(key);
     stored.set(key, structuredClone(doc));
+  };
+  /**
+   * @param {string} key
+   * @param {any} changes
+   */
+  const saveOrigins = (key, changes) => {
+    const provenance = recordPartOrigins(provenances.get(key) ?? null, changes);
+    if (Object.keys(provenance.parts).length) provenances.set(key, provenance);
+    else provenances.delete(key);
   };
   let updating = Promise.resolve();
   return {
@@ -59,11 +71,18 @@ export function createDocs(initial = {}) {
       /** @type {string} */ key,
       /** @type {any} */ previous,
       /** @type {any} */ doc,
+      /** @type {import("../shared/worker/season-store.js").ReplaceOptions} */ { origins } = {},
     ) => {
+      const changes =
+        origins &&
+        validateSportsData(PartOriginChanges, await describePartOrigins(origins.parts, origins.at));
       if (!isSameJson(stored.get(key), previous)) return false;
       save(key, doc);
+      if (changes) saveOrigins(key, changes);
       return true;
     },
+    readProvenance: async (/** @type {string} */ key) =>
+      structuredClone(provenances.get(key)) ?? null,
     update: (/** @type {string} */ key, /** @type {(doc: any) => any} */ change) => {
       const run = updating.then(() => {
         const doc = change(structuredClone(stored.get(key)) ?? null);
@@ -75,6 +94,7 @@ export function createDocs(initial = {}) {
     remove: async (/** @type {string} */ key) => {
       removals.push(key);
       stored.delete(key);
+      provenances.delete(key);
     },
   };
 }
