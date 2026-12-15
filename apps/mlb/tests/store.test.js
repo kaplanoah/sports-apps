@@ -319,7 +319,7 @@ function createMlbStore(time, answerFeed) {
   return { clock, downFeeds, reads, stored, restartStore };
 }
 
-// MLB has yet to list 2027's games, so 2026 stays current into the new year.
+// MLB has yet to list the next season's games, so the last one stays current into the new year.
 function createQuietMlbStore(time = "2026-10-30T12:00:00Z") {
   const responses = {
     ...readFixtureResponses("2026-09-24-evening"),
@@ -334,8 +334,8 @@ function createQuietMlbStore(time = "2026-10-30T12:00:00Z") {
   );
 }
 
-// The World Series ended on November 2, 2025, and MLB has listed 2026's games, so 2026 is current
-// while 2025, read first, holds its finals.
+// The last season's World Series is over and the next season's games are listed, so the next
+// season is current while the last one, read first, holds its finals.
 function createNovemberMlbStore() {
   const lastSeason = readFixtureResponses("2025-final");
   const nextSeason = readFixtureResponses("2026-09-24-evening");

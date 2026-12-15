@@ -287,7 +287,6 @@ const WHOLE_SEASON = MLBSnapshot.buildSnapshot(SEASON_GAMES.responses, {
 const FINAL_2025 = JSON.parse(
   readFileSync(`${import.meta.dirname}/fixtures/2025-final.json`, "utf8"),
 );
-// The World Series ended just after midnight on November 2, 2025, Eastern.
 const FINISHED_2025 = MLBSnapshot.buildSnapshot(FINAL_2025.responses, {
   season: 2025,
   now: Date.parse(FINAL_2025.now),
