@@ -1,4 +1,4 @@
-import { trimEspnStandings } from "../../../../shared/worker/espn-adapter.js";
+import { trimEspnStandings } from "../../../../shared/worker/espn-standings.js";
 import { nameMonthRequest, nameStandingsRequest } from "../../worker/src/adapters/espn-season.js";
 import { recordEspnSeason } from "../../../../tests/espn-recording.js";
 
@@ -7,6 +7,7 @@ import { recordEspnSeason } from "../../../../tests/espn-recording.js";
 await recordEspnSeason({
   directory: import.meta.dirname,
   nameMonthRequest,
-  recordStandings: async (season, fetchJson) =>
-    trimEspnStandings(await fetchJson(nameStandingsRequest(season))),
+  recordStandings: async (season, fetchJson) => ({
+    conferences: trimEspnStandings(await fetchJson(nameStandingsRequest(season))),
+  }),
 });

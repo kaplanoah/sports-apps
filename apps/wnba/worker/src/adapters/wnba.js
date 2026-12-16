@@ -15,9 +15,11 @@ import {
   nameEspnSite,
   nameEspnDayRequest,
   nameEspnNetworksRequest,
+} from "../../../../../shared/worker/espn-adapter.js";
+import {
   nameEspnStandingsRequest,
   readEspnStandings,
-} from "../../../../../shared/worker/espn-adapter.js";
+} from "../../../../../shared/worker/espn-standings.js";
 import { listTimedReminderGames } from "#shared/reminder-games.js";
 import { isStillIfNecessary } from "#shared/series-text.js";
 import { addDays, readEasternDay } from "#shared/days.js";

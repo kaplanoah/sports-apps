@@ -5,11 +5,8 @@ import { mapById } from "../../page/js/nearest-games.js";
 import * as WNBASnapshot from "./adapters/wnba.js";
 import { createFeedKeeper, createMemoryStorage } from "../../../../shared/worker/feed-keeper.js";
 import { createFeedReadStatus } from "../../../../shared/worker/feed-failures.js";
-import {
-  readIdentityGames,
-  trimEspnStandings,
-  trimNetworkAnswer,
-} from "../../../../shared/worker/espn-adapter.js";
+import { readIdentityGames, trimNetworkAnswer } from "../../../../shared/worker/espn-adapter.js";
+import { trimEspnStandings } from "../../../../shared/worker/espn-standings.js";
 import { describeError } from "../../../../shared/worker/responses.js";
 import { createReusedLoader } from "../../../../shared/worker/upstream.js";
 import { createBackupReader } from "./backup-probe.js";
