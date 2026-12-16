@@ -175,8 +175,7 @@ function readEspnStatus(status) {
 
 /** @param {any} event */
 function readBackupGame(event, findTeam) {
-  const competition = event.competitions?.[0] ?? {};
-  const { start, home, away } = readEspnEvent(event, readSeriesSides(competition.series), findTeam);
+  const { competition, start, home, away } = readEspnEvent(event, readSeriesSides(event), findTeam);
   return validateSportsData(EspnGameState, {
     start,
     ...readEspnStatus(competition.status ?? event.status),
@@ -185,13 +184,26 @@ function readBackupGame(event, findTeam) {
   });
 }
 
-// ESPN's series on a game counts each team's wins by the team's ESPN id. ESPN hangs a season's
-// playoff series between two teams on every game they play that season, so only a playoff game's
-// series wins are its own.
-/** @param {any} series */
-function readSeriesSides(series) {
+const ESPN_PLAYOFFS = 3;
+
+// ESPN hangs a season's playoff series between two teams on every game they play that season, so a
+// game ESPN puts in another part of the season keeps no series wins. A month stored without the
+// part of the season reads its series as it is.
+/** @param {any} event */
+function readPlayoffSeries(event) {
+  const seasonType = event.season?.type;
+  const isOutsidePlayoffs = seasonType != null && seasonType !== ESPN_PLAYOFFS;
+  return isOutsidePlayoffs ? undefined : event.competitions?.[0]?.series;
+}
+
+// ESPN's series on a game counts each team's wins by the team's ESPN id.
+/** @param {any} event */
+function readSeriesSides(event) {
   const wins = new Map(
-    (series?.competitors ?? []).map((/** @type {any} */ side) => [String(side.id), side.wins]),
+    (readPlayoffSeries(event)?.competitors ?? []).map((/** @type {any} */ side) => [
+      String(side.id),
+      side.wins,
+    ]),
   );
   return (/** @type {any} */ competitor) => {
     const seriesWins = wins.get(String(competitor.id));
@@ -211,8 +223,7 @@ function readEspnArena(venue) {
 
 /** @param {any} event @param {(id: string) => string | null} findTeam */
 function readEspnSeasonGame(event, findTeam) {
-  const competition = event.competitions?.[0] ?? {};
-  const { start, home, away } = readEspnEvent(event, readSeriesSides(competition.series), findTeam);
+  const { competition, start, home, away } = readEspnEvent(event, readSeriesSides(event), findTeam);
   return validateSportsData(EspnSeasonGame, {
     id: event.id == null ? "" : String(event.id),
     start: start ?? null,

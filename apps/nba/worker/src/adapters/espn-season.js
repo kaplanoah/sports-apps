@@ -25,25 +25,18 @@ const ROUNDS = { RD16: 1, QTR: 2, SEMI: 3, FINAL: 4 };
 const CUP_FINAL = "CC";
 const ALL_STAR = "ALLSTAR";
 
-/** @param {any} side */
-const dropSeriesWins = (side) => ({ ...side, seriesWins: null });
-
 /**
  * @param {any} game
  * @param {EspnCompetitionFacts} facts
  */
 function readNbaGame(game, { seasonType, competitionType, gameNumber }) {
-  const phase = seasonType === null ? undefined : PHASES[seasonType];
-  const isPlayoffs = phase === "playoffs";
   return validateSportsData(EspnCompetitionGame, {
     ...game,
-    phase,
+    phase: seasonType === null ? undefined : PHASES[seasonType],
     isCupFinal: competitionType === CUP_FINAL,
     isAllStar: competitionType === ALL_STAR,
     round: ROUNDS[competitionType ?? ""] ?? null,
     number: gameNumber,
-    home: isPlayoffs ? game.home : dropSeriesWins(game.home),
-    away: isPlayoffs ? game.away : dropSeriesWins(game.away),
   });
 }
 

@@ -343,6 +343,32 @@ test("ESPN's scores standing in for the league's carry each playoff team's serie
   );
 });
 
+test("only a game ESPN puts in its playoffs, or a month stored without the part of the season, keeps the series wins ESPN hangs on every game two teams play", () => {
+  /** @param {number | undefined} seasonType */
+  const readSeriesWins = (seasonType) => {
+    const month = structuredClone(SEASON.months["202610"]);
+    const event = findEvent(month, PLAYOFF_ID);
+    if (seasonType !== undefined) event.season = { type: seasonType };
+    const game = readEspnSeasonGames([month], findTeamCodeByEspnId).records.find(
+      (record) => record.id === PLAYOFF_ID,
+    );
+    const backup = readBackupGames({ answers: [month] }, findTeamCodeByEspnId).find(
+      (record) => record.start === game?.start,
+    );
+    return [game, backup].map((record) => [record?.home.seriesWins, record?.away.seriesWins]);
+  };
+  for (const seasonType of [3, undefined])
+    assert.deepEqual(readSeriesWins(seasonType), [
+      [2, 1],
+      [2, 1],
+    ]);
+  for (const seasonType of [1, 2, 5])
+    assert.deepEqual(readSeriesWins(seasonType), [
+      [null, null],
+      [null, null],
+    ]);
+});
+
 test("ESPN's standings read one row for each team, under its conference or league-wide", () => {
   const league = readEspnStandings(SEASON.standings.league, findTeamCodeByEspnId);
   const conferences = readEspnStandings(SEASON.standings.conferences, findTeamCodeByEspnId);

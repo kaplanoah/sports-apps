@@ -1,3 +1,5 @@
+import { createTeamFinder } from "#shared/team-finder.js";
+
 // Keyed by the league's own three-letter codes. `id` is the league's team ID, and `espnId` is
 // ESPN's, which its scoreboards and standings name teams by.
 const TEAMS = {
@@ -33,7 +35,4 @@ const TEAMS = {
   WAS: { id: 1610612764, espnId: 27, city: "Washington", name: "Wizards" },
 };
 
-const CODE_BY_ESPN_ID = new Map(Object.entries(TEAMS).map(([code, team]) => [team.espnId, code]));
-
-/** @param {string | number} espnId */
-export const findTeamCodeByEspnId = (espnId) => CODE_BY_ESPN_ID.get(Number(espnId)) ?? null;
+export const findTeamCodeByEspnId = createTeamFinder(TEAMS, "espnId");

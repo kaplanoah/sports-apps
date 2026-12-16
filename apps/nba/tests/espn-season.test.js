@@ -62,17 +62,6 @@ test("a playoff game reads its round, its number in the series, and each team's 
   assert.ok(playoffs.every((game) => Number.isInteger(game.number) && game.number > 0));
 });
 
-test("only a playoff game keeps the series wins ESPN hangs on every game two teams play", () => {
-  const events = MONTHS.flatMap((month) => month.events);
-  const games = readGamesById(MONTHS);
-  const earlier = events.filter((event) => event.season.type !== 3 && event.competitions[0].series);
-  assert.ok(earlier.length);
-  for (const event of earlier) {
-    const game = games.get(event.id);
-    assert.deepEqual([game?.home.seriesWins, game?.away.seriesWins], [null, null]);
-  }
-});
-
 test("a game outside the playoffs reads no round or game number", () => {
   const games = readNbaGames(MONTHS).records.filter((game) => game.phase !== "playoffs");
   assert.ok(games.every((game) => game.round === null && game.number === null));
