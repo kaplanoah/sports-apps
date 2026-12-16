@@ -10,7 +10,7 @@ import {
   ALARM_REQUEST_ALLOWANCE,
   HISTORY_REQUESTS_PER_RUN,
 } from "./request-budget.js";
-import { listFailureReasons, noteFeedFailures } from "./feed-failures.js";
+import { listFailureReasons, nameJobFeeds, noteFeedFailures } from "./feed-failures.js";
 import { createGameReminders } from "./game-reminders.js";
 import { describePartOrigins, nameProvenanceKey, recordPartOrigins } from "./part-provenance.js";
 import { mergeDocument } from "./source-merge.js";
@@ -41,7 +41,7 @@ import { describeError, respondError, respondJson, respondMethodNotAllowed } fro
 // count the reads a job would normally have spared.
 // Each update's status goes in `live/status`, and an update that fails is tried again after a wait
 // that grows with each failure in a row. Which of the league's feeds are failing, since when and
-// why, goes in `live/feeds`, for the Worker's health.
+// why, goes in `live/feeds`, and each background job's in its own storage, for the Worker's health.
 
 /**
  * What a league's own work gets from the store: its documents, storage of its own under keys the
@@ -57,6 +57,8 @@ import { describeError, respondError, respondJson, respondMethodNotAllowed } fro
  * @property {Record<string, any>} env
  * @property {import("./claude.js").Claude} [claude] the claude service, each call counted as a request
  * @property {() => number} [remainingRequests] how many history requests this run may still make
+ * @property {(failures: Record<string, string>) => Promise<void>} [saveFeedFailures] keeps, for the
+ *   Worker's health, why each feed that failed in a live run did, by the feed's name
  * @property {typeof fetch} fetchImpl
  * @property {() => number} now
  */
@@ -143,6 +145,7 @@ const MERGE_ATTEMPTS = 3;
 const isPossiblyCurrent = (/** @type {number} */ season, /** @type {number} */ now) =>
   season <= readEasternDay(now).year + 1;
 const FEEDS_KEY = "live/feeds";
+const JOB_FEEDS_KEY = "feeds";
 // The whole league failing to load counts as a feed of its own beside the ones a snapshot names.
 const LEAGUE_FEED = "league";
 const BLANK_STATUS = { error: "", detail: "", write: "" };
@@ -453,7 +456,7 @@ export function createSeasonStore(league) {
       const data =
         key === "health/status"
           ? {
-              feeds: (await this.ctx.storage.get(FEEDS_KEY))?.failing ?? {},
+              feeds: await this.readFailingFeeds(),
               ...(this.identities && { identity: await this.identities.readStatus() }),
             }
           : await this.ctx.storage.get(key);
@@ -857,6 +860,7 @@ export function createSeasonStore(league) {
           claude: this.claude,
           fetchImpl: this.fetchImpl,
           now: this.now,
+          saveFeedFailures: (failures) => this.saveJobFeedFailures(name, failures),
         });
       } catch (error) {
         console.error(`The ${name} job failed: ${describeError(error)}`);
@@ -976,6 +980,28 @@ export function createSeasonStore(league) {
       const failing = stored?.failing ?? {};
       const current = noteFeedFailures(failing, listFailures(failing), this.now());
       if (!isSameJson(failing, current)) await this.docs.write(FEEDS_KEY, { failing: current });
+    }
+
+    // A job's failing feeds replace those its last live run left, so a feed it no longer reads drops.
+    /**
+     * @param {string} name the job's
+     * @param {Record<string, string>} failures why each of its feeds that failed this run did
+     */
+    async saveJobFeedFailures(name, failures) {
+      const storage = this.createJobStorage(name);
+      const failing = (await storage.get(JOB_FEEDS_KEY)) ?? {};
+      const current = noteFeedFailures(failing, failures, this.now());
+      if (!isSameJson(failing, current)) await storage.put(JOB_FEEDS_KEY, current);
+    }
+
+    /** @returns {Promise<Record<string, import("./feed-failures.js").FeedFailure>>} */
+    async readFailingFeeds() {
+      const jobs = await Promise.all(
+        Object.keys(league.backgroundJobs ?? {}).map(async (name) =>
+          nameJobFeeds(name, (await this.createJobStorage(name).get(JOB_FEEDS_KEY)) ?? {}),
+        ),
+      );
+      return Object.assign({}, (await this.ctx.storage.get(FEEDS_KEY))?.failing, ...jobs);
     }
 
     // Returns how long to wait before the next update.

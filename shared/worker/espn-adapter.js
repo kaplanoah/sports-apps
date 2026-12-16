@@ -8,6 +8,7 @@ import {
   BasketballBoxScore,
   EspnGameState,
   EspnSeasonGame,
+  EspnRoster,
   GameListing,
   validateSportsData,
 } from "./sports-schema.js";
@@ -481,13 +482,47 @@ export const nameEspnNetworksRequest = (sport, month) =>
 export const nameEspnSummaryRequest = (sport, eventId) =>
   `${nameEspnSite(sport)}/summary?event=${eventId}`;
 /**
+ * @param {string} sport
+ * @param {string} espnTeamId
+ * @param {number} season
+ */
+export const nameEspnRosterRequest = (sport, espnTeamId, season) =>
+  `${nameEspnSite(sport)}/teams/${espnTeamId}/roster?season=${season}`;
+/**
  * @param {(input: string, init: object) => Promise<Response>} fetchImpl
  * @param {string} url
- * @param {number} cacheSeconds
+ * @param {number | null} cacheSeconds
  * @param {Record<string, string>} headers
  */
 export const fetchEspnJson = (fetchImpl, url, cacheSeconds, headers) =>
   fetchFeedJson(fetchImpl, url, { feed: "ESPN", headers, cacheSeconds });
+
+/** @param {any} coach */
+const nameEspnCoach = (coach) =>
+  coach ? `${coach.firstName ?? ""} ${coach.lastName ?? ""}`.trim() || null : null;
+
+/** @param {any} athlete one of the athletes on ESPN's roster */
+const describeEspnRosterPlayer = (athlete) => ({
+  id: String(athlete.id),
+  firstName: athlete.firstName,
+  lastName: athlete.lastName,
+  displayName: athlete.displayName,
+  jersey: athlete.jersey || null,
+  position: athlete.position?.abbreviation || null,
+  inches: athlete.height || null,
+  birthday: athlete.dateOfBirth?.slice(0, 10) ?? null,
+});
+
+/**
+ * A team's roster as ESPN answers it, trimmed to its head coach and each player's ESPN id, names,
+ * number, position, height in inches, and birthday. An answer that lists no one holds no roster.
+ * @param {any} answer
+ */
+export const readEspnRoster = (answer) =>
+  validateSportsData(EspnRoster, {
+    coach: nameEspnCoach(answer?.coach?.[0]),
+    players: Array.isArray(answer?.athletes) ? answer.athletes.map(describeEspnRosterPlayer) : null,
+  });
 
 /** @param {number} period */
 const measurePeriod = (period, rules) =>

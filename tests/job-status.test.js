@@ -158,9 +158,14 @@ test("a run whose first ask Claude turns the key away for sends no other ask", a
   assert.ok(answers.every((answer) => answer.status === 401));
 });
 
-test("job feed reads name cold and retained failures once even through outer job catches", async (context) => {
+test("job feed reads name cold and retained failures once even through outer job catches, and keep why the feed failed by its name", async (context) => {
   for (const warm of [false, true]) {
+    /** @type {string[]} */
     const failures = [];
+    /** @type {Record<string, string>} */
+    const feedFailures = {};
+    /** @type {string[]} */
+    const reported = [];
     let time = 0;
     let failed = !warm;
     const keeper = createFeedKeeper({
@@ -168,7 +173,7 @@ test("job feed reads name cold and retained failures once even through outer job
       now: () => time,
     });
     const read = () =>
-      readJobFeed({ failures }, keeper, {
+      readJobFeed({ failures, feedFailures }, keeper, {
         name: "people",
         key: "/people",
         label: "2026's player facts",
@@ -176,14 +181,80 @@ test("job feed reads name cold and retained failures once even through outer job
           if (failed) throw new Error("unavailable");
           return { people: [] };
         },
+        onFailure: (reason) => reported.push(reason),
       });
     if (warm) await read();
+    assert.deepEqual(feedFailures, {});
     failed = true;
     time += 2;
     await listLogged(context, () => catchFailure(failures, "Keeping players", read));
     assert.deepEqual(failures, ["Reading 2026's player facts failed: unavailable"]);
+    assert.deepEqual(feedFailures, { people: "unavailable" });
     failures.length = 0;
+    delete feedFailures.people;
     await listLogged(context, () => catchFailure(failures, "Keeping players", read));
     assert.deepEqual(failures, ["Reading 2026's player facts failed: unavailable"]);
+    assert.deepEqual(feedFailures, { people: "unavailable" });
+    assert.deepEqual(reported, ["unavailable", "unavailable"]);
   }
+});
+
+test("a feed read the keeper fails without reporting is noted and named once", async (context) => {
+  /** @type {string[]} */
+  const failures = [];
+  /** @type {Record<string, string>} */
+  const feedFailures = {};
+  const keeper = /** @type {any} */ ({
+    readFeed: async () => {
+      throw new Error("The store is full");
+    },
+  });
+
+  await listLogged(context, () =>
+    catchFailure(failures, "Keeping players", () =>
+      readJobFeed({ failures, feedFailures }, keeper, {
+        name: "people",
+        key: "/people",
+        label: "2026's player facts",
+        load: async () => ({ people: [] }),
+      }),
+    ),
+  );
+
+  assert.deepEqual(failures, ["Reading 2026's player facts failed: The store is full"]);
+  assert.deepEqual(feedFailures, { people: "The store is full" });
+});
+
+test("a run hands the store why each feed that failed did, and a run that fails hands it nothing", async (context) => {
+  context.mock.method(console, "error", () => {});
+  /** @type {Record<string, string>[]} */
+  const saved = [];
+  const jobContext = /** @type {any} */ ({
+    docs: createDocs(),
+    storage: createJobStorage(),
+    env: {},
+    fetchImpl: async () => new Response("{}"),
+    now: () => 0,
+    saveFeedFailures: async (/** @type {Record<string, string>} */ failures) => {
+      saved.push(failures);
+    },
+  });
+  const job = { statusKey: "players/status" };
+
+  await runWithStatus(jobContext, {
+    ...job,
+    updateStore: async ({ feedFailures }) => {
+      feedFailures.roster = "No answer in 8000 ms";
+    },
+  });
+  await runWithStatus(jobContext, { ...job, updateStore: async () => {} });
+  await runWithStatus(jobContext, {
+    ...job,
+    updateStore: async ({ feedFailures }) => {
+      feedFailures.roster = "No answer in 8000 ms";
+      throw new Error("The store is full");
+    },
+  });
+
+  assert.deepEqual(saved, [{ roster: "No answer in 8000 ms" }, {}]);
 });

@@ -1,8 +1,8 @@
 import { describeError } from "./responses.js";
 
 // Each update's feed failures and earliest retry or settling deadline, handed to the store.
-// Which feeds have been failing, and why, are kept from each update, so the
-// Worker's health can say so before a fan notices. A feed counts as failing from the first of its
+// Which feeds have been failing, and why, are kept from each update and from each background job's
+// live run, so the Worker's health can say so before a fan notices. A feed counts as failing from the first of its
 // failed reads in a row, and only once that's FEED_FAILURE_MS old, so a moment's blip, which the
 // next read clears, never reaches the health.
 
@@ -76,6 +76,16 @@ export function noteFeedFailures(failing, failures, now) {
  */
 export const listFailureReasons = (failing) =>
   Object.fromEntries(Object.entries(failing).map(([feed, failure]) => [feed, failure.reason]));
+
+/**
+ * A background job's failing feeds, each named after its job, as `players.roster`, so health tells
+ * them from the league's feeds the updates read.
+ * @param {string} job
+ * @param {Record<string, FeedFailure>} failing
+ * @returns {Record<string, FeedFailure>}
+ */
+export const nameJobFeeds = (job, failing) =>
+  Object.fromEntries(Object.entries(failing).map(([feed, failure]) => [`${job}.${feed}`, failure]));
 
 /**
  * The feeds that have been failing for FEED_FAILURE_MS or longer.
