@@ -73,7 +73,7 @@ const trimStandingsEntry = (entry) => ({
     .map(({ name, displayValue }) => ({ name, displayValue })),
 });
 
-// ESPN answers for a season not yet begun with the last one's table, which names its own season.
+// ESPN can answer for a season not yet begun with the last one's table, which names its own season.
 /** @param {any} table */
 const trimStandingsTable = (table) => ({
   ...(table?.season !== undefined && { season: table.season }),

@@ -1,6 +1,6 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { buildSnapshot } from "../worker/src/adapters/nba.js";
+import { buildSnapshot, readEspnSeason } from "../worker/src/adapters/nba.js";
 import {
   describeSnapshotStatus,
   loadCurrentSnapshot,
@@ -16,7 +16,7 @@ const GAME_IDS = new Map(
   MONTHS.flatMap((month) => month.events).map((event) => [event.id, `game-${event.id}`]),
 );
 const SNAPSHOT = buildSnapshot(
-  { months: MONTHS, days: [], standings: SEASON.standings },
+  { espn: readEspnSeason(MONTHS, []), standings: SEASON.standings },
   { season: 2025, gameIds: GAME_IDS, now: Date.parse("2026-12-16T12:00Z") },
 );
 
@@ -69,7 +69,20 @@ test("the year starts on its Eastern day", async () => {
 
 test("with neither season listed, there's no current season to save", async () => {
   const { loadSnapshot } = createLoader({});
-  await assert.rejects(loadCurrentSnapshot(loadSnapshot, AUGUST_2026), /2025 or 2026 season/);
+  await assert.rejects(loadCurrentSnapshot(loadSnapshot, AUGUST_2026), /2025 or 2026 season$/);
+});
+
+test("with neither season listed, the error says why ESPN's reads failed", async () => {
+  /** @param {number} season */
+  const loadSnapshot = async (season) => ({
+    season,
+    listsSeason: false,
+    failures: { months: `ESPN answered 503 for ${season}` },
+  });
+  await assert.rejects(
+    loadCurrentSnapshot(loadSnapshot, AUGUST_2026),
+    /2025 or 2026 season: months: ESPN answered 503 for 2025$/,
+  );
 });
 
 /** @param {any[]} games @param {string} id */
@@ -104,6 +117,27 @@ test("a month ESPN's kept answer stands in for keeps every game saved", async ()
   });
   const schedule = await docs.read(nameSchedulePath(2025));
   assert.ok(schedule.games.some((/** @type {any} */ game) => game.id === FINALS_GAME));
+});
+
+test("a month ESPN's kept answer stands in for still advances a series' wins", async () => {
+  const docs = createDocs();
+  const [finals] = SNAPSHOT.series.filter((/** @type {any} */ series) => series.round === 4);
+  const before = {
+    ...finals,
+    bottom: { ...finals.bottom, wins: finals.bottom.wins - 1 },
+    winner: null,
+  };
+  await saveSnapshot(docs, {
+    ...SNAPSHOT,
+    series: SNAPSHOT.series.map((/** @type {any} */ series) =>
+      series.id === finals.id ? before : series,
+    ),
+  });
+  await saveSnapshot(docs, { ...SNAPSHOT, failures: { months: "ESPN answered 503" } });
+  const record = await docs.read(nameSeasonPath(2025));
+  const saved = record.series.find((/** @type {any} */ series) => series.id === finals.id);
+  assert.equal(saved.bottom.wins, finals.bottom.wins);
+  assert.equal(saved.winner, finals.winner);
 });
 
 test("the status names each read ESPN didn't answer, in the order of its reads", () => {

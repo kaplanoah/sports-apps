@@ -1,6 +1,5 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { readFileSync } from "node:fs";
 import {
   isSeasonStandings,
   listNbaGames,
@@ -11,14 +10,8 @@ import {
   readStandings,
 } from "../worker/src/adapters/espn-season.js";
 import { findTeamCodeByEspnId } from "../page/js/teams.js";
+import { SEASON } from "./espn-fake.js";
 
-/** @param {string} name */
-const readFixture = (name) =>
-  JSON.parse(readFileSync(new URL(`./fixtures/${name}.json`, import.meta.url), "utf8"));
-
-// ESPN's 2025-26 season, each month from October to June, recorded after the Finals: preseason, the
-// NBA Cup, the All-Star break, the play-in, and every playoff round, with the final standings.
-const SEASON = readFixture("2026-12-16-espn-season");
 const MONTHS = Object.values(SEASON.months);
 const FINALS_OPENER = "401859963";
 

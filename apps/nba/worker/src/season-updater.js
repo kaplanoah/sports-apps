@@ -6,6 +6,7 @@ import {
   listGameParts,
   mergeSeasonRecord,
   mergeSeasonSchedule,
+  readFeedFreshness,
 } from "../../../../shared/worker/basketball-documents.js";
 import { nameSeasonPath } from "../../../../shared/page/store-path.js";
 import { describeFailures } from "./snapshot.js";
@@ -27,54 +28,58 @@ export async function loadCurrentSnapshot(loadSnapshot, now) {
   if (thisYear.listsSeason) return thisYear;
   const lastYear = await loadSnapshot(year - 1);
   if (lastYear.listsSeason) return lastYear;
-  throw new Error(`ESPN lists no games of the ${year - 1} or ${year} season`);
+  const reasons = describeFailures({ ...thisYear.failures, ...lastYear.failures });
+  throw new Error(
+    `ESPN lists no games of the ${year - 1} or ${year} season${reasons && `: ${reasons}`}`,
+  );
 }
 
 const MERGE_RULES = createMergeRules(ESPN_VENDOR);
 
 // ESPN is the NBA's only source, so a read that failed leaves what it feeds as saved. A month
-// whose read failed may still stand in with an answer kept from before, which can't take a game
-// away. The series and each team's nearest games need every game.
+// whose read failed may still stand in with an answer kept from before, which lists every game but
+// can't take one away. The series and each team's nearest games need every game, and the merge
+// refuses a series whose wins go back.
 /** @param {{ missing: string[], failures?: Record<string, string> }} snapshot */
-function readFreshFeeds(snapshot) {
-  const missing = new Set(snapshot.missing);
-  const failures = snapshot.failures ?? {};
-  /** @param {string} feed */
-  const isFresh = (feed) => !missing.has(feed) && !(feed in failures);
-  return { hasEveryGame: isFresh("months"), hasStandings: isFresh("standings") };
+function readMonthFeeds(snapshot) {
+  const isFresh = readFeedFreshness(snapshot);
+  return {
+    listsEveryGame: !snapshot.missing.includes("months"),
+    isComplete: isFresh("months"),
+    hasStandings: isFresh("standings"),
+  };
 }
 
 /** @param {any} snapshot */
 function describeRecord(snapshot) {
-  const { hasEveryGame, hasStandings } = readFreshFeeds(snapshot);
+  const { listsEveryGame, isComplete, hasStandings } = readMonthFeeds(snapshot);
   /** @type {Record<string, boolean>} */
   const answered = {
     version: true,
-    nearest: hasEveryGame,
-    series: hasEveryGame,
+    nearest: listsEveryGame,
+    series: listsEveryGame,
     standings: hasStandings,
   };
   return {
     source: ESPN_VENDOR,
     parts: {
       version: snapshot.version,
-      ...(hasEveryGame && { nearest: snapshot.nearestGames.map((game) => game.id) }),
+      ...(listsEveryGame && { nearest: snapshot.nearestGames.map((game) => game.id) }),
       ...listGameParts([...snapshot.nearestGames, ...snapshot.games]),
-      ...(hasEveryGame && { series: snapshot.series }),
+      ...(listsEveryGame && { series: snapshot.series }),
       ...(hasStandings && { standings: snapshot.standings }),
     },
-    isCompleteFor: (/** @type {string} */ name) =>
-      isGamePart(name) ? hasEveryGame : answered[name],
+    isCompleteFor: (/** @type {string} */ name) => (isGamePart(name) ? isComplete : answered[name]),
   };
 }
 
 /** @param {any} snapshot */
 function describeSchedule(snapshot) {
-  const { hasEveryGame } = readFreshFeeds(snapshot);
+  const { isComplete } = readMonthFeeds(snapshot);
   return {
     source: ESPN_VENDOR,
     parts: { version: snapshot.version, ...listGameParts(snapshot.schedule) },
-    isCompleteFor: () => hasEveryGame,
+    isCompleteFor: () => isComplete,
   };
 }
 

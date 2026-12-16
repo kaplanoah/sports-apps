@@ -8,7 +8,8 @@ import { readStrictGameState } from "./wnba.js";
 import { describeEspnBoxScore, isFromEspn } from "./espn-box-score.js";
 import { createEspnGameReader } from "./lead.js";
 
-import { fetchWnbaJson, LIVE_CACHE_SECONDS } from "../wnba.js";
+import { LIVE_CACHE_SECONDS } from "../../../../../shared/worker/upstream.js";
+import { fetchWnbaJson } from "../wnba.js";
 
 /** @typedef {import("../../../../../shared/worker/store-reads.js").ReadDoc} ReadDoc */
 /** @typedef {NonNullable<ReturnType<typeof import("./lead.js").readGame>> & { season: number, isCupFinal: boolean }} Game */

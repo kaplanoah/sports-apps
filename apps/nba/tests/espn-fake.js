@@ -1,7 +1,8 @@
 import { readFileSync } from "node:fs";
 import { formatEspnDay } from "../../../shared/worker/espn-adapter.js";
 
-// ESPN's 2025-26 season, recorded after the Finals.
+// ESPN's 2025-26 season, each month from October to June, recorded after the Finals: preseason, the
+// NBA Cup, the All-Star break, the play-in, and every playoff round, with the final standings.
 export const SEASON = JSON.parse(
   readFileSync(new URL("./fixtures/2026-12-16-espn-season.json", import.meta.url), "utf8"),
 );
@@ -9,8 +10,9 @@ export const SEASON = JSON.parse(
 /**
  * A stand-in for ESPN's NBA scoreboards and standings, answering from `months`, each month's
  * scoreboard by its month like 202510, which lists no games for a month it doesn't have. A day's
- * scoreboard lists the months' games on that Eastern day. Each request is noted as its kind and
- * date or season, like `month 202510`, and a kind in `failing` answers 503.
+ * scoreboard is its own in `days`, by its day like 20260605, or else lists the months' games on
+ * that Eastern day. Each request is noted as its kind and date or season, like `month 202510`, and
+ * one in `failing`, by that note or by its kind alone, answers 503.
  * @param {object} [options]
  * @param {Record<string, any>} [options.months]
  * @param {any} [options.standings] ESPN's conference standings
@@ -22,6 +24,8 @@ export function createFakeEspn({
   const espn = {
     months: structuredClone(months),
     standings: structuredClone(standings),
+    /** @type {Record<string, any>} */
+    days: {},
     /** @type {Set<string>} */
     failing: new Set(),
     /** @type {string[]} */
@@ -30,8 +34,10 @@ export function createFakeEspn({
     fetchImpl: async (input) => {
       const url = new URL(String(input));
       const [kind, key, answer] = readRequest(url);
-      espn.requests.push(`${kind} ${key}`);
-      if (espn.failing.has(kind)) return new Response("unavailable", { status: 503 });
+      const request = `${kind} ${key}`;
+      espn.requests.push(request);
+      if (espn.failing.has(kind) || espn.failing.has(request))
+        return new Response("unavailable", { status: 503 });
       return Response.json(answer);
     },
   };
@@ -50,7 +56,7 @@ export function createFakeEspn({
     }
     const dates = /** @type {string} */ (url.searchParams.get("dates"));
     if (dates.length === 6) return ["month", dates, espn.months[dates] ?? { events: [] }];
-    return ["day", dates, { events: listDayEvents(dates) }];
+    return ["day", dates, espn.days[dates] ?? { events: listDayEvents(dates) }];
   }
 
   return espn;

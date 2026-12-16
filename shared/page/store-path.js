@@ -11,8 +11,8 @@ export const SEASONS_COLLECTION = "seasons";
 /** @param {number} year */
 export const nameSeasonPath = (year) => `${SEASONS_COLLECTION}/${year}`;
 
-// Every game of a basketball season keeps a document of its own, which only the Games view reads,
-// so the season's record that pages watch through every live game doesn't carry it.
+// A basketball season's games are kept in one document apart from its record, so the record that
+// pages follow through every live game doesn't carry them.
 /** @param {number} year */
 export const nameSchedulePath = (year) => `schedules/${year}`;
 

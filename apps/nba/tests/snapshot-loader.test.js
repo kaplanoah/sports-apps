@@ -3,6 +3,8 @@ import assert from "node:assert/strict";
 import { createDurableObjectContext } from "../../../tests/durable-object-context.js";
 import { ESPN_VENDOR } from "../../../shared/worker/espn-adapter.js";
 import { createIdentityLookup } from "../../../shared/worker/identity.js";
+import { listSeasonMonths } from "../worker/src/adapters/espn-season.js";
+import { loadCurrentSnapshot } from "../worker/src/season-updater.js";
 import { createSnapshotLoader } from "../worker/src/snapshot.js";
 import { createFakeEspn, createMonth } from "./espn-fake.js";
 
@@ -54,6 +56,30 @@ test("a day ESPN doesn't answer for leaves the season to its months, and says wh
   assert.equal(snapshot.series.length, 15);
   assert.deepEqual(snapshot.missing, []);
   assert.match(snapshot.failures.days, /503/);
+});
+
+test("a day ESPN doesn't answer for leaves the other day's scoreboard to count", async () => {
+  const start = "2026-06-05T23:30Z";
+  const espn = createFakeEspn({ months: { 202606: createMonth("401900001", start) } });
+  espn.days["20260605"] = createMonth("401900001", start, { score: ["101", "99"] });
+  espn.failing.add("day 20260604");
+  const evening = Date.parse("2026-06-06T02:00Z");
+  const snapshot = await createLoader(espn, evening).loadSnapshot(2025);
+  assert.deepEqual(
+    snapshot.schedule.map((/** @type {any} */ game) => game.state),
+    ["final"],
+  );
+  assert.match(snapshot.failures.days, /503/);
+});
+
+test("a season whose months ESPN doesn't answer for leaves the season before current", async () => {
+  const espn = createFakeEspn();
+  for (const month of listSeasonMonths(2026)) espn.failing.add(`month ${month}`);
+  const august = Date.parse("2026-08-15T16:00Z");
+  const loader = createLoader(espn, august);
+  const snapshot = await loadCurrentSnapshot(loader.loadSnapshot, august);
+  assert.equal(snapshot.season, 2025);
+  assert.equal(snapshot.listsSeason, true);
 });
 
 test("ESPN's standings of the season before don't stand for a season under way", async () => {

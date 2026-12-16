@@ -25,6 +25,17 @@ export function readGamePart(game) {
 /** @param {string} name */
 export const isGamePart = (name) => name.startsWith(nameGamePart(""));
 
+// A feed whose read failed this update may still stand in with an answer kept from before, which
+// the merge doesn't take as fresh.
+/**
+ * Whether each of a snapshot's feeds answered this update.
+ * @param {{ missing: string[], failures?: Record<string, string> }} snapshot
+ */
+export function readFeedFreshness({ missing, failures = {} }) {
+  const missed = new Set(missing);
+  return (/** @type {string} */ feed) => !missed.has(feed) && !(feed in failures);
+}
+
 /** @param {any[]} games */
 export const listGameParts = (games) =>
   Object.fromEntries(games.map((game) => [nameGamePart(game.id), readGamePart(game)]));

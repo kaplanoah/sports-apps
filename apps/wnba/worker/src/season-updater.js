@@ -15,6 +15,7 @@ import {
   listGameParts,
   mergeSeasonRecord,
   mergeSeasonSchedule,
+  readFeedFreshness,
 } from "../../../../shared/worker/basketball-documents.js";
 import { nameSchedulePath, nameSeasonPath } from "../../../../shared/page/store-path.js";
 
@@ -44,21 +45,16 @@ const MERGE_RULES = createMergeRules("wnba");
 const [LEAGUE] = MERGE_RULES.order;
 
 // The league's schedule holds one season at a time, so once it lists the next season's games, the
-// season before has no games in it and keeps the ones it saved. A feed whose read failed this
-// update may still stand in with an answer kept from before, which the merge doesn't take as fresh.
-// The schedule alone can be behind on a game whose score is due, and the scoreboard alone has only
-// today's, so a game the league's feeds may be behind on (`behindGames` in adapters/wnba.js) is
-// left to ESPN's answer, or stays as saved. A kept schedule lists the games the scoreboard scores,
-// but never takes one away.
+// season before has no games in it and keeps the ones it saved. The schedule alone can be behind
+// on a game whose score is due, and the scoreboard alone has only today's, so a game the league's
+// feeds may be behind on (`behindGames` in adapters/wnba.js) is left to ESPN's answer, or stays as
+// saved. A kept schedule lists the games the scoreboard scores, but never takes one away.
 /** @param {{ missing: string[], failures?: Record<string, string>, behindGames: string[], listsSeason: boolean }} snapshot */
 function readGameFeeds(snapshot) {
-  const missing = new Set(snapshot.missing);
-  const failures = snapshot.failures ?? {};
-  /** @param {string} feed */
-  const isFresh = (feed) => !missing.has(feed) && !(feed in failures);
+  const isFresh = readFeedFreshness(snapshot);
   const isScheduleFresh = isFresh("schedule") && snapshot.listsSeason;
   const listsGames =
-    !missing.has("schedule") &&
+    !snapshot.missing.includes("schedule") &&
     snapshot.listsSeason &&
     (isFresh("scoreboard") || isFresh("schedule"));
   const behind = new Set(snapshot.behindGames);

@@ -10,21 +10,17 @@ import {
 import {
   ESPN_VENDOR,
   fetchEspnJson,
-  formatEspnDay,
+  listRecentEspnDays,
+  readEspnDays,
 } from "../../../../shared/worker/espn-adapter.js";
 import { createEspnMonthReader } from "../../../../shared/worker/espn-months.js";
 import { trimEspnStandings } from "../../../../shared/worker/espn-standings.js";
-import { describeError } from "../../../../shared/worker/responses.js";
-import { createReusedLoader } from "../../../../shared/worker/upstream.js";
+import { SNAPSHOT_REUSE_MS } from "../../../../shared/worker/basketball-season.js";
+import { createReusedLoader, LIVE_CACHE_SECONDS } from "../../../../shared/worker/upstream.js";
 import { nameSeasonPath } from "../../../../shared/page/store-path.js";
 
 const ESPN_HEADERS = { accept: "application/json", "user-agent": "nba-page/1.0" };
-// ESPN's scoreboards are the only word on a game under way, so each update reads fresh ones.
-const LIVE_CACHE_SECONDS = 5;
-// No longer than the wait between updates in a game's closing stretch, so each one reads ESPN.
-const SNAPSHOT_REUSE_MS = 5000;
 const HOUR_MS = 60 * 60 * 1000;
-const DAY_MS = 24 * HOUR_MS;
 // The standings change as games end, and ESPN's can lag a game's end.
 const STANDINGS_FEEDS = { standings: { maxAgeMs: HOUR_MS, changesWithGames: true } };
 const FAILURE_ORDER = ["months", "days", "standings"];
@@ -50,16 +46,6 @@ function validateStandings(answer, season) {
 /** @param {any[]} days ESPN's day scoreboards */
 const countFinals = (days) =>
   EspnSeason.listNbaGames([], days).games.filter((game) => game.state === "final").length;
-
-/**
- * Notes why a read failed under its name, leaving it with no answer.
- * @param {ReturnType<typeof createFeedReadStatus>} status
- * @param {string} name
- */
-const noteFailedRead = (status, name) => (/** @type {unknown} */ error) => {
-  status.noteFailure(name)(describeError(error));
-  return null;
-};
 
 /**
  * @param {object} [options]
@@ -90,6 +76,8 @@ export function createSnapshotLoader({
     storage,
   });
 
+  // A season none of whose months has ever answered lists none of its games, so an update can
+  // fall back to the season before.
   /** @param {number} season @param {ReturnType<typeof createFeedReadStatus>} status */
   async function readMonths(season, status) {
     const { answers, failure } = await monthReader.readMonths(
@@ -97,26 +85,19 @@ export function createSnapshotLoader({
       false,
     );
     if (failure) status.noteFailure("months")(failure);
-    if (!answers.some(Boolean))
-      throw new Error(`None of ESPN's months of the ${season} season answered: ${failure}`);
     return answers;
   }
 
-  // Yesterday's games too, since a late game is still being played after midnight Eastern. A day
-  // outside the season's months has none of its games, and a day ESPN didn't answer for is left
-  // out, so it doesn't keep the other's games from counting.
+  // A day outside the season's months has none of its games.
   /** @param {number} season @param {ReturnType<typeof createFeedReadStatus>} status */
   async function readDays(season, status) {
     const months = new Set(EspnSeason.listSeasonMonths(season));
-    const days = [now() - DAY_MS, now()]
-      .map(formatEspnDay)
-      .filter((day) => months.has(day.slice(0, 6)));
-    const reads = await Promise.allSettled(
-      days.map(async (day) => validateScoreboard(await fetchEspn(EspnSeason.nameDayRequest(day)))),
+    const days = listRecentEspnDays(now()).filter((day) => months.has(day.slice(0, 6)));
+    const { answers, missed } = await readEspnDays(days, async (day) =>
+      validateScoreboard(await fetchEspn(EspnSeason.nameDayRequest(day))),
     );
-    const failed = reads.find((read) => read.status === "rejected");
-    if (failed) noteFailedRead(status, "days")(failed.reason);
-    return reads.flatMap((read) => (read.status === "fulfilled" ? [read.value] : []));
+    if (missed.length) status.noteFailedRead("days")(missed[0].error);
+    return answers;
   }
 
   /** @param {number} season @param {ReturnType<typeof createFeedReadStatus>} status */
@@ -128,7 +109,7 @@ export function createSnapshotLoader({
         onNextRead: status.noteNextRead,
         validate: (answer) => validateStandings(answer, season),
       })
-      .catch(noteFailedRead(status, "standings"));
+      .catch(status.noteFailedRead("standings"));
     return conferences && { conferences };
   }
 
@@ -164,15 +145,13 @@ export function createSnapshotLoader({
     const months = await readMonths(season, status);
     const days = await readDays(season, status);
     if (days.length) await standingsFeeds.noteFinalCount(countFinals(days));
-    const games = NbaSnapshot.listSeasonGames(months, days);
-    const standings = NbaSnapshot.describeSeasonListing(games).hasSeasonBegun
-      ? await readStandings(season, status)
-      : null;
+    const espn = NbaSnapshot.readEspnSeason(months, days);
+    const standings = espn.hasSeasonBegun ? await readStandings(season, status) : null;
     const snapshot = NbaSnapshot.buildSnapshot(
-      { months, days, standings },
+      { espn, standings },
       {
         season,
-        gameIds: await readGameIds(games, season),
+        gameIds: await readGameIds(espn.games, season),
         savedStandings: (await readDoc(nameSeasonPath(season)))?.standings,
         now: requestedAt,
       },

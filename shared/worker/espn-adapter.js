@@ -18,6 +18,7 @@ import { readStoryLead } from "./story-lead.js";
 import { readClockSeconds } from "./basketball-season.js";
 
 export const ESPN_VENDOR = "espn";
+const DAY_MS = 24 * 60 * 60 * 1000;
 const ESPN_SITE = "https://site.api.espn.com/apis/site/v2/sports";
 // ESPN answers any caller, so it needs only to be asked for JSON.
 const JSON_HEADERS = { accept: "application/json" };
@@ -444,6 +445,28 @@ const trimEspnStatus = (status) =>
 export const nameEspnSite = (sport) => `${ESPN_SITE}/${sport}`;
 /** @param {number} ms */
 export const formatEspnDay = (ms) => readEasternDay(ms).date.replaceAll("-", "");
+// Yesterday's too, since a late game is still being played after midnight Eastern.
+/**
+ * Yesterday's and today's Eastern days, as ESPN names them.
+ * @param {number} now
+ */
+export const listRecentEspnDays = (now) => [now - DAY_MS, now].map(formatEspnDay);
+
+// A day ESPN didn't answer for is left out, so it doesn't keep the other day's games from counting.
+/**
+ * Each day's scoreboard that answered, and each day that didn't, with why.
+ * @param {string[]} days
+ * @param {(day: string) => Promise<any>} fetchDay
+ */
+export async function readEspnDays(days, fetchDay) {
+  const reads = await Promise.allSettled(days.map(fetchDay));
+  return {
+    answers: reads.flatMap((read) => (read.status === "fulfilled" ? [read.value] : [])),
+    missed: reads.flatMap((read, index) =>
+      read.status === "rejected" ? [{ day: days[index], error: read.reason }] : [],
+    ),
+  };
+}
 /** @param {string} sport @param {string} day */
 export const nameEspnDayRequest = (sport, day) => `${nameEspnSite(sport)}/scoreboard?dates=${day}`;
 /** @param {string} sport @param {string} month */

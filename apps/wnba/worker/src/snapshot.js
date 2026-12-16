@@ -6,21 +6,23 @@ import {
   createFeedReadStatus,
   describeFeedFailures,
 } from "../../../../shared/worker/feed-failures.js";
-import { readIdentityGames } from "../../../../shared/worker/espn-adapter.js";
+import {
+  listRecentEspnDays,
+  readEspnDays,
+  readIdentityGames,
+} from "../../../../shared/worker/espn-adapter.js";
 import { createEspnMonthReader, formatEspnMonth } from "../../../../shared/worker/espn-months.js";
 import { trimEspnStandings } from "../../../../shared/worker/espn-standings.js";
-import { describeError } from "../../../../shared/worker/responses.js";
-import { createReusedLoader } from "../../../../shared/worker/upstream.js";
+import { SNAPSHOT_REUSE_MS } from "../../../../shared/worker/basketball-season.js";
+import { createReusedLoader, LIVE_CACHE_SECONDS } from "../../../../shared/worker/upstream.js";
 import { createBackupReader } from "./backup-probe.js";
 import { createGameEnds } from "./game-ends.js";
 import { listEspnWatchedGames, readEspnSeason } from "./adapters/espn-season.js";
 import { createEspnGameReader, readEndTime } from "./adapters/lead.js";
 import { listUpcomingMeetings } from "./adapters/preview.js";
 import { nameSchedulePath, nameSeasonPath } from "../../../../shared/page/store-path.js";
-import { fetchEspnDay, fetchEspnJson, fetchWnbaJson, LIVE_CACHE_SECONDS } from "./wnba.js";
+import { fetchEspnDay, fetchEspnJson, fetchWnbaJson } from "./wnba.js";
 
-// No longer than the wait between updates in a game's closing stretch, so each one reads the league.
-const SNAPSHOT_REUSE_MS = 5000;
 const HOUR_MS = 60 * 60 * 1000;
 const DAY_MS = 24 * HOUR_MS;
 // The schedule, bracket, and standings change as games end, and otherwise
@@ -59,16 +61,6 @@ const FAILURE_ORDER = [
   "networks",
   "espnSeason",
 ];
-
-/**
- * Notes why a read failed under its feed's name, leaving it with no answer.
- * @param {ReturnType<typeof createFeedReadStatus>} status
- * @param {string} name
- */
-const noteFailedRead = (status, name) => (/** @type {unknown} */ error) => {
-  status.noteFailure(name)(describeError(error));
-  return null;
-};
 
 /** @param {Record<string, string>} failures */
 const hasLeagueFailure = (failures) => Object.keys(FEED_DATA).some((name) => name in failures);
@@ -184,21 +176,13 @@ export function createSnapshotLoader({
     storage,
   });
 
-  // Yesterday's games too, since a late game is still being played after midnight Eastern. A day
-  // ESPN didn't answer for is left out, so it doesn't keep the other's games from standing in.
   async function fetchBackup() {
-    const days = [now() - DAY_MS, now()].map((ms) => WNBASnapshot.formatEspnDay(ms));
-    const reads = await Promise.allSettled(
-      days.map(async (day) => {
-        const answer = await fetchEspnDay(fetchImpl, day);
-        WNBASnapshot.validateFeedResponse("backup", answer);
-        return answer;
-      }),
-    );
-    const answers = reads.flatMap((read) => (read.status === "fulfilled" ? [read.value] : []));
-    const missed = reads.flatMap((read, index) =>
-      read.status === "rejected" ? [{ day: days[index], error: read.reason }] : [],
-    );
+    const days = listRecentEspnDays(now());
+    const { answers, missed } = await readEspnDays(days, async (day) => {
+      const answer = await fetchEspnDay(fetchImpl, day);
+      WNBASnapshot.validateFeedResponse("backup", answer);
+      return answer;
+    });
     if (!answers.length) throw missed[0].error;
     return { days, answers, missed };
   }
@@ -256,9 +240,12 @@ export function createSnapshotLoader({
   async function fetchResponses(season, verify = false) {
     await slowFeeds.forgetFeed("players", nameAveragesRequest(season));
     const status = createFeedReadStatus();
-    const { failures, noteFailure: noteReason, noteNextRead: onNextRead } = status;
-    /** @param {string} name */
-    const noteFailure = (name) => noteFailedRead(status, name);
+    const {
+      failures,
+      noteFailure: noteReason,
+      noteFailedRead: noteFailure,
+      noteNextRead: onNextRead,
+    } = status;
     const scoreboard = await fetchFeed("scoreboard", WNBASnapshot.REQUESTS.scoreboard)
       .then(validateFeed("scoreboard", season))
       .catch(noteFailure("scoreboard"));
@@ -337,7 +324,7 @@ export function createSnapshotLoader({
         ? await fetchEspnStandingsTables(season, {
             onFailure: status.noteFailure("espnStandings"),
             onNextRead: status.noteNextRead,
-          }).catch(noteFailedRead(status, "espnStandings"))
+          }).catch(status.noteFailedRead("espnStandings"))
         : null;
     return {
       months: responses.networks ?? [],
@@ -380,7 +367,7 @@ export function createSnapshotLoader({
         console.error(`ESPN's season answers had ${espn.rejected} rows the store couldn't read`);
       return espn;
     } catch (error) {
-      return noteFailedRead(status, "espnSeason")(error);
+      return status.noteFailedRead("espnSeason")(error);
     }
   }
 

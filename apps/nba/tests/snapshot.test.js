@@ -1,13 +1,9 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { readFileSync } from "node:fs";
-import { buildSnapshot, choosePollDelay } from "../worker/src/adapters/nba.js";
+import { buildSnapshot, choosePollDelay, readEspnSeason } from "../worker/src/adapters/nba.js";
 import { readStandings } from "../worker/src/adapters/espn-season.js";
+import { SEASON } from "./espn-fake.js";
 
-// ESPN's 2025-26 season, recorded after the Finals.
-const SEASON = JSON.parse(
-  readFileSync(new URL("./fixtures/2026-12-16-espn-season.json", import.meta.url), "utf8"),
-);
 const MONTHS = Object.values(SEASON.months);
 const EVENTS = MONTHS.flatMap((month) => month.events);
 const FINALS = ["401859963", "401859964", "401859965", "401859966", "401859967"];
@@ -34,12 +30,15 @@ function rewindMonths(now) {
 }
 
 /**
- * @param {Partial<import("../worker/src/adapters/nba.js").EspnReads>} [reads]
+ * @param {{ months?: any[], days?: any[], standings?: { conferences: any } | null }} [reads]
  * @param {Partial<Parameters<typeof buildSnapshot>[1]>} [options]
  */
-const buildSeason = (reads = {}, options = {}) =>
+const buildSeason = (
+  { months = MONTHS, days = [], standings = SEASON.standings } = {},
+  options = {},
+) =>
   buildSnapshot(
-    { months: MONTHS, days: [], standings: SEASON.standings, ...reads },
+    { espn: readEspnSeason(months, days), standings },
     { season: 2025, gameIds: GAME_IDS, now: Date.parse("2026-12-16T12:00Z"), ...options },
   );
 
