@@ -1,10 +1,7 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { fileURLToPath } from "node:url";
-import { ESLint } from "eslint";
-import { REPO_ROOT } from "./repo-files.js";
+import { listLintMessages } from "./lint.js";
 
-const eslint = new ESLint({ cwd: fileURLToPath(REPO_ROOT) });
 const PAGE_FILES = [
   "shared/page/example.js",
   "apps/mlb/page/js/example.js",
@@ -17,12 +14,10 @@ const PAGE_FILES = [
  * @param {string} code
  * @param {string} filePath
  */
-async function listHiddenFieldMessages(code, filePath) {
-  const [result] = await eslint.lintText(code, {
-    filePath: fileURLToPath(new URL(filePath, REPO_ROOT)),
-  });
-  return result.messages.filter(({ message }) => message.includes("Hide a field visually"));
-}
+const listHiddenFieldMessages = async (code, filePath) =>
+  (await listLintMessages(code, filePath)).filter((message) =>
+    message.includes("Hide a field visually"),
+  );
 
 const HIDDEN_FIELDS = {
   "an input with hidden": 'const markup = `<input type="file" accept="image/*" hidden>`;',

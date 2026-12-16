@@ -1,32 +1,27 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { fileURLToPath } from "node:url";
-import { ESLint } from "eslint";
-import { REPO_ROOT } from "./repo-files.js";
+import { listLintMessages } from "./lint.js";
 
-const eslint = new ESLint({ cwd: fileURLToPath(REPO_ROOT) });
 const PAGE_FILES = ["shared/page/example.js", "apps/mlb/page/js/example.js"];
-const MESSAGES = [
-  "Write markup with setHtml from html.js.",
-  "Build markup with html from html.js, which escapes what it holds.",
-];
+const WRITE_MESSAGE = "Write markup with setHtml from html.js.";
+const MARKUP_MESSAGE = "Build markup with html from html.js, which escapes what it holds.";
 
 /**
- * The errors lint reports for `code` written in the page file at `filePath`, about writing markup.
+ * The errors lint reports for `code` written in the page file at `filePath`, with `message`.
  * @param {string} code
  * @param {string} filePath
+ * @param {string} message
  */
-async function listMarkupErrors(code, filePath) {
-  const [result] = await eslint.lintText(code, {
-    filePath: fileURLToPath(new URL(filePath, REPO_ROOT)),
-  });
-  return result.messages.filter(({ message }) => MESSAGES.includes(message));
-}
+const listErrors = async (code, filePath, message) =>
+  (await listLintMessages(code, filePath)).filter((reported) => reported === message);
 
-const UNESCAPED = {
+const UNESCAPED_WRITES = {
   "an innerHTML write": "element.innerHTML = text;",
   "an outerHTML write": "element.outerHTML = text;",
   "an insertAdjacentHTML call": 'element.insertAdjacentHTML("beforeend", text);',
+};
+
+const MARKED_TEXT = {
   "text marked as markup":
     'import { Markup } from "./html.js";\nexport const shown = new Markup(text);',
   "text marked as markup under another name":
@@ -44,20 +39,22 @@ const ESCAPED = {
 };
 
 for (const filePath of PAGE_FILES) {
-  for (const [name, code] of Object.entries(UNESCAPED))
+  for (const [name, code] of Object.entries(UNESCAPED_WRITES))
     test(`lint rejects ${name} in ${filePath}`, async () => {
-      assert.equal((await listMarkupErrors(code, filePath)).length, 1);
+      assert.equal((await listErrors(code, filePath, WRITE_MESSAGE)).length, 1);
+    });
+
+  for (const [name, code] of Object.entries(MARKED_TEXT))
+    test(`lint rejects ${name} in ${filePath}`, async () => {
+      assert.equal((await listErrors(code, filePath, MARKUP_MESSAGE)).length, 1);
     });
 
   for (const [name, code] of Object.entries(ESCAPED))
     test(`lint lets ${name} pass in ${filePath}`, async () => {
-      assert.deepEqual(await listMarkupErrors(code, filePath), []);
+      const messages = await listLintMessages(code, filePath);
+      assert.deepEqual(
+        messages.filter((message) => message === WRITE_MESSAGE || message === MARKUP_MESSAGE),
+        [],
+      );
     });
 }
-
-test("lint lets html.js build markup", async () => {
-  assert.deepEqual(
-    await listMarkupErrors("export const shown = new Markup(text);", "shared/page/html.js"),
-    [],
-  );
-});
