@@ -869,15 +869,17 @@ test("network listing budgets, failures and finalized answers survive loader res
   const first = await restart().loadSnapshot(2026);
   assert.equal(league.countReads("networks"), 2);
   const saved = (await storage.get("networks:202610")).data;
-  assert.deepEqual(Object.keys(saved.events[0]).sort(), ["competitions", "date", "id"]);
+  assert.deepEqual(Object.keys(saved.events[0]).sort(), ["competitions", "date", "id", "season"]);
   assert.deepEqual(Object.keys(saved.events[0].competitions[0]).sort(), [
     "broadcasts",
     "competitors",
     "date",
     "neutralSite",
+    "notes",
     "series",
     "status",
     "timeValid",
+    "type",
     "venue",
   ]);
   now += HOUR_MS;

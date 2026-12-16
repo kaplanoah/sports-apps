@@ -228,6 +228,47 @@ test("ESPN's season scoreboards read each game's place, time, state, and series 
   assert.deepEqual([regular.home.seriesWins, regular.away.seriesWins], [null, null]);
 });
 
+test("a league reads each season game with ESPN's part of the season, kind of game, and game number, kept when the month is trimmed", () => {
+  const month = structuredClone(SEASON.months["202610"]);
+  const event = findEvent(month, PLAYOFF_ID);
+  event.season = { type: 3 };
+  Object.assign(event.competitions[0], {
+    type: { abbreviation: "SEMI" },
+    notes: [
+      { type: "event", headline: "Semifinals - Game 3" },
+      { type: "event", headline: "private-payload" },
+    ],
+  });
+  /** @type {(answer: any) => any} */
+  const readFacts = (answer) =>
+    readEspnSeasonGames([answer], findTeamCodeByEspnId, (game, facts) => ({
+      ...game,
+      facts,
+    })).records.find((game) => game.id === PLAYOFF_ID).facts;
+  for (const answer of [month, trimNetworkAnswer(month)])
+    assert.deepEqual(readFacts(answer), {
+      seasonType: 3,
+      competitionType: "SEMI",
+      gameNumber: 3,
+    });
+  assert.deepEqual(findEvent(trimNetworkAnswer(month), PLAYOFF_ID).competitions[0].notes, [
+    { headline: "Semifinals - Game 3" },
+  ]);
+  delete event.season;
+  Object.assign(event.competitions[0], { type: undefined, notes: [] });
+  assert.deepEqual(readFacts(month), { seasonType: null, competitionType: null, gameNumber: null });
+});
+
+test("a season game its league can't read is counted and left out, and the rest still read", () => {
+  const month = SEASON.months["202610"];
+  const { records, rejected } = readEspnSeasonGames([month], findTeamCodeByEspnId, (game) => {
+    if (game.id === PLAYOFF_ID) throw new Error("unreadable");
+    return game;
+  });
+  assert.equal(rejected, 1);
+  assert.equal(records.length, month.events.length - 1);
+});
+
 test("a season game's score reads whether ESPN sends it as text or a number, and one it gives no score for reads as none", () => {
   const month = structuredClone(SEASON.months["202610"]);
   const [home, away] = findEvent(month, PLAYOFF_ID).competitions[0].competitors;
