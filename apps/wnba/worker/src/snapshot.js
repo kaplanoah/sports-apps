@@ -1,11 +1,11 @@
-import { nameNetworkMonthKey } from "./network-storage.js";
 import { nameScheduleKey } from "../../page/js/snapshot.js";
 import { findTeamCodeByEspnId } from "../../page/js/teams.js";
 import { mapById } from "#shared/nearest-games.js";
 import * as WNBASnapshot from "./adapters/wnba.js";
 import { createFeedKeeper, createMemoryStorage } from "../../../../shared/worker/feed-keeper.js";
 import { createFeedReadStatus } from "../../../../shared/worker/feed-failures.js";
-import { readIdentityGames, trimNetworkAnswer } from "../../../../shared/worker/espn-adapter.js";
+import { readIdentityGames } from "../../../../shared/worker/espn-adapter.js";
+import { createEspnMonthReader, formatEspnMonth } from "../../../../shared/worker/espn-months.js";
 import { trimEspnStandings } from "../../../../shared/worker/espn-standings.js";
 import { describeError } from "../../../../shared/worker/responses.js";
 import { createReusedLoader } from "../../../../shared/worker/upstream.js";
@@ -47,12 +47,6 @@ const hasFeedData = (name, answer) => Array.isArray(FEED_DATA[name](answer));
 /** @param {number} season */
 const nameAveragesRequest = (season) =>
   `https://stats.wnba.com/stats/leaguedashplayerstats?College=&Conference=&Country=&DateFrom=&DateTo=&Division=&DraftPick=&DraftYear=&GameScope=&GameSegment=&Height=&LastNGames=0&LeagueID=10&Location=&MeasureType=Base&Month=0&OpponentTeamID=0&Outcome=&PORound=0&PaceAdjust=N&PerMode=PerGame&Period=0&PlayerExperience=&PlayerPosition=&PlusMinus=N&Rank=N&Season=${season}&SeasonSegment=&SeasonType=Regular+Season&ShotClockRange=&StarterBench=&TeamID=0&VsConference=&VsDivision=&Weight=`;
-
-// Broadcast listings rarely change between ordinary season polls.
-export const NETWORKS_MS = 6 * 60 * 60 * 1000;
-const NETWORKS_EDITION = 3;
-
-const formatEspnMonth = (ms) => WNBASnapshot.formatEspnDay(ms).slice(0, 6);
 
 // The league's feeds, then ESPN's standings, backup scores, channel listings, and copy of the
 // season.
@@ -139,7 +133,6 @@ export function createSnapshotLoader({
   identityLookup = null,
 } = {}) {
   const slowFeeds = createFeedKeeper({ feeds: SLOW_FEEDS, now, storage });
-  const networkMonths = new Map();
   const espnGames = createEspnGameReader({ fetchImpl });
   const gameEnds = createGameEnds({
     loadEndTime: (game) =>
@@ -184,6 +177,16 @@ export function createSnapshotLoader({
   /** @param {string} url */
   const fetchEspn = (url) => fetchEspnJson(fetchImpl, url, LIVE_CACHE_SECONDS);
 
+  const networkMonths = createEspnMonthReader({
+    fetchMonth: async (month) => {
+      const data = await fetchEspn(WNBASnapshot.NETWORKS_REQUEST(month));
+      WNBASnapshot.validateFeedResponse("networks", data);
+      return data;
+    },
+    now,
+    storage,
+  });
+
   // Yesterday's games too, since a late game is still being played after midnight Eastern. A day
   // ESPN didn't answer for is left out, so it doesn't keep the other's games from standing in.
   async function fetchBackup() {
@@ -205,61 +208,6 @@ export function createSnapshotLoader({
 
   const readBackup = createBackupReader({ fetchBackup, now, storage });
 
-  // A current-format answer read after the month ended is final and kept for good. Other answers
-  // refresh now and then; a failed read waits just as long, keeping the last good answer.
-  /**
-   * @param {{ answeredAt: number | null, edition?: number }} kept
-   * @param {string} month
-   */
-  const isFinalAnswer = (kept, month) =>
-    kept.edition === NETWORKS_EDITION &&
-    kept.answeredAt !== null &&
-    formatEspnMonth(kept.answeredAt) > month;
-
-  /** @param {string} month */
-  function isDueForNetworksRead(month) {
-    const kept = networkMonths.get(month);
-    if (!kept) return true;
-    if (kept.edition !== NETWORKS_EDITION && !kept.failure) return true;
-    if (isFinalAnswer(kept, month)) return false;
-    return now() - kept.readAt >= NETWORKS_MS;
-  }
-
-  /** @param {string} month @param {boolean} [verify] */
-  async function readNetworkMonth(month, verify = false) {
-    const key = nameNetworkMonthKey(month);
-    if (!networkMonths.has(month)) networkMonths.set(month, await storage.get(key));
-    const kept = networkMonths.get(month);
-    // A reminder needs current listings, but a finalized month cannot change.
-    if (!isDueForNetworksRead(month) && (!verify || isFinalAnswer(kept, month))) return kept.data;
-    try {
-      const data = await fetchEspn(WNBASnapshot.NETWORKS_REQUEST(month));
-      WNBASnapshot.validateFeedResponse("networks", data);
-      networkMonths.set(month, {
-        edition: NETWORKS_EDITION,
-        readAt: now(),
-        answeredAt: now(),
-        data: trimNetworkAnswer(data),
-        failure: null,
-      });
-    } catch (error) {
-      const answeredAt = kept?.answeredAt ?? null;
-      const data = kept?.data ?? null;
-      networkMonths.set(month, {
-        edition: kept?.edition,
-        readAt: now(),
-        answeredAt,
-        data,
-        failure: describeError(error),
-      });
-    }
-    const updated = networkMonths.get(month);
-    await storage
-      .put(key, updated)
-      .catch((error) => console.error(`Keeping network listings failed: ${describeError(error)}`));
-    return updated.data;
-  }
-
   // Each month with a playoff game or a team's nearest game, as the schedule or the saved record
   // has them, and yesterday's and today's, since a late game is still being played after midnight
   // Eastern, and the schedule may not have answered.
@@ -275,9 +223,8 @@ export function createSnapshotLoader({
 
   async function readNetworks(schedule, season, verify, failures, record) {
     const months = listNetworkMonths(schedule, season, record);
-    const answers = await Promise.all(months.map((month) => readNetworkMonth(month, verify)));
-    const reasons = months.map((month) => networkMonths.get(month)?.failure).filter(Boolean);
-    if (reasons.length) failures.networks = [...new Set(reasons)].join("; ");
+    const { answers, failure } = await networkMonths.readMonths(months, verify);
+    if (failure) failures.networks = failure;
     return answers.filter(Boolean);
   }
 

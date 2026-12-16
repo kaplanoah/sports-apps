@@ -121,6 +121,7 @@
     "tests/diagnostics.test.js",
     "tests/error-log.test.js",
     "tests/espn-adapter.test.js",
+    "tests/espn-months.test.js",
     "tests/espn-standings.test.js",
     "tests/feed-keeper.test.js",
     "tests/floor-colors.test.js",
