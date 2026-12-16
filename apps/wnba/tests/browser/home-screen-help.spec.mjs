@@ -11,6 +11,7 @@ import {
   checkCaretPlaceOnTablet,
   checkHelpOpensWelcome,
   checkMenuDots,
+  checkSafariIconWeights,
   checkNoHelpWithoutTouch,
   checkPickKeepsWelcome,
   checkRiseAfterEarlyClose,
@@ -72,6 +73,12 @@ test.describe("on an iPhone, in the browser", () => {
     page,
   }) => {
     await checkCaretBeforeCode({ page, openApp, openSettings });
+  });
+
+  test("Safari's icons carry their weight at one height on their words in the welcome and the settings' box", async ({
+    page,
+  }) => {
+    await checkSafariIconWeights({ page, openApp, openSettings });
   });
 });
 

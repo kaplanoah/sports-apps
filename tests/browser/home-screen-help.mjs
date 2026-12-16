@@ -455,6 +455,85 @@ export async function checkSafariIconsInBox(page) {
 }
 
 /**
+ * How far down its step each of Safari's icons in `container` carries its weight: the middle of its
+ * ink, each pixel counted by how much ink it holds, in CSS pixels below the top of its word's first
+ * letter, whose box spans its font's line.
+ * @param {import("@playwright/test").Page} page
+ * @param {string} container
+ */
+const measureSafariIconWeights = (page, container) =>
+  page.evaluate(
+    async ([selector, icons]) => {
+      const scale = 8;
+      /** @param {SVGSVGElement} svg */
+      async function findWeightMiddle(svg) {
+        const { width, height } = svg.getBoundingClientRect();
+        const picture = /** @type {SVGSVGElement} */ (svg.cloneNode(true));
+        picture.setAttribute("xmlns", "http://www.w3.org/2000/svg");
+        picture.setAttribute("width", String(width * scale));
+        picture.setAttribute("height", String(height * scale));
+        picture.setAttribute("color", "black");
+        const image = new Image();
+        image.src = `data:image/svg+xml,${encodeURIComponent(picture.outerHTML)}`;
+        await image.decode();
+        const canvas = new OffscreenCanvas(width * scale, height * scale);
+        const context = /** @type {OffscreenCanvasRenderingContext2D} */ (canvas.getContext("2d"));
+        context.drawImage(image, 0, 0);
+        const { data } = context.getImageData(0, 0, canvas.width, canvas.height);
+        let ink = 0;
+        let weightedRows = 0;
+        for (let at = 3; at < data.length; at += 4) {
+          const row = Math.floor((at - 3) / 4 / canvas.width);
+          ink += data[at];
+          weightedRows += data[at] * (row + 0.5);
+        }
+        return weightedRows / ink / scale;
+      }
+      /** @param {SVGSVGElement} svg */
+      function findWordTop(svg) {
+        const walker = document.createTreeWalker(
+          /** @type {HTMLElement} */ (svg.parentElement),
+          NodeFilter.SHOW_TEXT,
+        );
+        walker.currentNode = svg;
+        let text = walker.nextNode();
+        while (text && !text.textContent?.trim()) text = walker.nextNode();
+        const word = /** @type {Text} */ (text);
+        const start = word.data.search(/\S/);
+        const letter = document.createRange();
+        letter.setStart(word, start);
+        letter.setEnd(word, start + 1);
+        return letter.getBoundingClientRect().top;
+      }
+      /** @type {Record<string, number>} */
+      const weights = {};
+      for (const icon of icons) {
+        const svg = /** @type {SVGSVGElement} */ (document.querySelector(`${selector} .${icon}`));
+        weights[icon] =
+          svg.getBoundingClientRect().top - findWordTop(svg) + (await findWeightMiddle(svg));
+      }
+      return weights;
+    },
+    [container, SAFARI_ICONS],
+  );
+
+/**
+ * Safari's icons carry their weight at one height on their words, in the welcome and the settings'
+ * box, though Share's tray sits low in its square and the Page menu's page high in its own.
+ * @param {App} app
+ */
+export async function checkSafariIconWeights({ page, openApp, openSettings }) {
+  await openApp(page, { isShowingWelcome: true });
+  const welcomeWeights = await measureSafariIconWeights(page, `${WELCOME} .welcome-step`);
+  await page.locator(WELCOME).getByRole("button", { name: "Continue in browser" }).click();
+  await openSettings(page);
+  const boxWeights = await measureSafariIconWeights(page, "#homeScreenTip .home-screen-steps");
+  for (const weights of [welcomeWeights, boxWeights])
+    for (const icon of SAFARI_ICONS)
+      expect(Math.abs(weights[icon] - weights["share-glyph"]), icon).toBeLessThan(0.2);
+}
+
+/**
  * Android's menu dots reach into their icon's sides in the settings' box, and sit as set by eye
  * in each.
  * @param {App} app

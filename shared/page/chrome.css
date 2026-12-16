@@ -1119,6 +1119,18 @@ body.kbd .notify-help:focus {
   height: 16px;
   margin: 0 4px;
 }
+/* The Page menu's and Add to Home Screen's icons drop to carry their weight where Share's does,
+   in pixels at the welcome's size. */
+:root {
+  --page-menu-glyph-drop: 1.25;
+  --add-glyph-drop: 1;
+}
+.page-menu-glyph {
+  translate: 0 calc(var(--page-menu-glyph-drop) / 16 * 100%);
+}
+.add-glyph {
+  translate: 0 calc(var(--add-glyph-drop) / 16 * 100%);
+}
 /* As in the box, the menu's dots sit as close to their words as the Share icon does. */
 .welcome-step .menu-glyph {
   position: relative;
