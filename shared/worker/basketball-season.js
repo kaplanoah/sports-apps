@@ -21,6 +21,54 @@ export const sortByStart = (games) => games.sort(compareStarts);
 /** @param {{ round: number | null }} game */
 export const isPlayoffGame = (game) => game.round !== null;
 
+// A team not known yet goes after the one that is, as in a bracket.
+/** @param {{ team: string | null, seed: number | null }} side */
+const readSeedOrder = (side) => (side.team ? (side.seed ?? 0) : Infinity);
+
+/**
+ * Each series of the playoff games, its better seed on top, with the wins its finished games count.
+ * @param {any[]} games the season's playoff games
+ * @param {BasketballLeague["countWinsNeeded"]} countWinsNeeded
+ */
+export function countSeriesFromGames(games, countWinsNeeded) {
+  /** @type {Record<string, any>} */
+  const series = {};
+  for (const game of games) {
+    if (!game.series) continue;
+    const [top, bottom] = [game.home, game.away].sort(
+      (first, second) => readSeedOrder(first) - readSeedOrder(second),
+    );
+    series[game.series] ??= {
+      id: game.series,
+      round: game.round,
+      top: top.team ? { team: top.team, seed: top.seed, wins: 0 } : null,
+      bottom: bottom.team ? { team: bottom.team, seed: bottom.seed, wins: 0 } : null,
+      winner: null,
+      status: "",
+      nextGame: null,
+    };
+    const record = series[game.series];
+    if (game.state !== "final" || !record.top || !record.bottom) continue;
+    const winner = game.home.score > game.away.score ? game.home.team : game.away.team;
+    const side = winner === record.top.team ? record.top : record.bottom;
+    side.wins += 1;
+    if (side.wins >= countWinsNeeded(game.round)) record.winner = side.team;
+  }
+  return Object.values(series);
+}
+
+/**
+ * The series' first game not yet finished.
+ * @param {string} seriesId
+ * @param {any[]} games
+ */
+export function findNextGame(seriesId, games) {
+  const [next] = games
+    .filter((game) => game.series === seriesId && game.state !== "final")
+    .sort((first, second) => first.number - second.number);
+  return next ? { id: next.id, start: next.start } : null;
+}
+
 // The Games view lists every game of the season, which the store saves on its own, again only as a
 // game ends or the schedule changes. A game under way is listed as it was before it started, since
 // the season's record carries it while it's played, as each team's game now, and only a final

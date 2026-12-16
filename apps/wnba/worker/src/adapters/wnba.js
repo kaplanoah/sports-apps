@@ -25,7 +25,13 @@ import { listTimedReminderGames } from "#shared/reminder-games.js";
 import { addDays, readEasternDay } from "#shared/days.js";
 import { readLeagueDate } from "../../../page/js/days.js";
 import { findTeamCode, findTeamCodeByEspnId, TEAMS } from "../../../page/js/teams.js";
-import { isPlayable, isPutOff, isToBePlayed, mapById } from "#shared/nearest-games.js";
+import {
+  hasBothTeams,
+  isPlayable,
+  isPutOff,
+  isToBePlayed,
+  mapById,
+} from "#shared/nearest-games.js";
 import { REGULATION_PERIODS } from "../../../page/js/periods.js";
 import {
   SNAPSHOT_VERSION,
@@ -253,36 +259,6 @@ function mergeGames(schedule, scoreboard, season) {
   return BasketballSeason.sortByStart([...byId.values()]);
 }
 
-// A team not known yet has a seed of 0 in the feeds, and goes after the one that is, as in the bracket.
-const readSeedOrder = (side) => (side.team ? side.seed : Infinity);
-
-// A series counts its wins from the games it has finished, with or without the bracket.
-function countSeriesFromGames(games) {
-  const series = {};
-  for (const game of games) {
-    if (!game.series) continue;
-    const [top, bottom] = [game.home, game.away].sort(
-      (first, second) => readSeedOrder(first) - readSeedOrder(second),
-    );
-    series[game.series] ??= {
-      id: game.series,
-      round: game.round,
-      top: top.team ? { team: top.team, seed: top.seed, wins: 0 } : null,
-      bottom: bottom.team ? { team: bottom.team, seed: bottom.seed, wins: 0 } : null,
-      winner: null,
-      status: "",
-      nextGame: null,
-    };
-    const record = series[game.series];
-    if (game.state !== "final" || !record.top || !record.bottom) continue;
-    const winner = game.home.score > game.away.score ? game.home.team : game.away.team;
-    const side = winner === record.top.team ? record.top : record.bottom;
-    side.wins += 1;
-    if (side.wins >= countWinsNeeded(game.round)) record.winner = side.team;
-  }
-  return Object.values(series);
-}
-
 function addCountedWins(side, counted) {
   if (!side) return null;
   const countedSide = [counted?.top, counted?.bottom].find((other) => other?.team === side.team);
@@ -291,14 +267,6 @@ function addCountedWins(side, counted) {
 
 const findSeriesWinner = (round, sides) =>
   sides.find((side) => side && side.wins >= countWinsNeeded(round))?.team ?? null;
-
-// The first game of the series not yet finished.
-function findNextGame(seriesId, games) {
-  const [next] = games
-    .filter((game) => game.series === seriesId && game.state !== "final")
-    .sort((first, second) => first.number - second.number);
-  return next ? { id: next.id, start: next.start } : null;
-}
 
 // The bracket trails a final by minutes, so each side keeps the most wins either the bracket or
 // the finished games give it, and a next game already finished gives way to the one after it.
@@ -316,7 +284,7 @@ function combineSeries(bracketSeries, countedSeries, games) {
     const nextGame = winner
       ? null
       : isNextGameFinished
-        ? findNextGame(record.id, games)
+        ? BasketballSeason.findNextGame(record.id, games)
         : record.nextGame;
     const hasNewWins = top?.wins !== record.top?.wins || bottom?.wins !== record.bottom?.wins;
     return { ...record, top, bottom, winner, nextGame, status: hasNewWins ? "" : record.status };
@@ -484,9 +452,6 @@ export function applyEspnGame(game, espnGame) {
   };
 }
 
-// Until ESPN names both teams, its game could be any of a round's games at that time.
-export const hasBothTeams = (espnGame) => !!(espnGame.home?.team && espnGame.away?.team);
-
 // A game from the league's yesterday that isn't over is one the scoreboard still holds past
 // midnight, or one the schedule hasn't caught up on. An older one left unplayed or unfinished is the
 // schedule's to settle, not the scoreboard's to score.
@@ -568,7 +533,7 @@ const WNBA = { teams: Object.keys(TEAMS), countWinsNeeded };
  */
 export function describeSeasonParts(listedGames, bracketSeries) {
   const playoffGames = listedGames.filter(BasketballSeason.isPlayoffGame);
-  const countedSeries = countSeriesFromGames(playoffGames);
+  const countedSeries = BasketballSeason.countSeriesFromGames(playoffGames, countWinsNeeded);
   const series = bracketSeries
     ? combineSeries(bracketSeries, countedSeries, playoffGames)
     : countedSeries;
@@ -587,7 +552,7 @@ export function listScheduledStarts(schedule, season) {
   const playoffs = games.filter(BasketballSeason.isPlayoffGame);
   const nearest = BasketballSeason.listNearestGames(
     games,
-    countSeriesFromGames(playoffs),
+    BasketballSeason.countSeriesFromGames(playoffs, countWinsNeeded),
     WNBA.teams,
   );
   return [...new Set([...playoffs, ...nearest])].map((game) => game.start).filter(Boolean);

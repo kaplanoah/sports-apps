@@ -51,8 +51,8 @@ export const isToBePlayed = (game, seriesById) => !isCalledOff(game, seriesById)
  */
 export const mapById = (records) => new Map((records ?? []).map((record) => [record.id, record]));
 
-/** @param {SeasonGame} game */
-const hasBothTeams = (game) => !!(game.away.team && game.home.team);
+/** @param {{ away?: { team: string | null }, home?: { team: string | null } }} game */
+export const hasBothTeams = (game) => !!(game.away?.team && game.home?.team);
 
 /**
  * Whether a game will be played between two known teams.

@@ -13,6 +13,7 @@ import {
 } from "./sports-schema.js";
 import { fetchFeedJson } from "./upstream.js";
 import { readEasternDay } from "#shared/days.js";
+import { hasBothTeams, mapById } from "#shared/nearest-games.js";
 import { readStoryLead } from "./story-lead.js";
 
 export const ESPN_VENDOR = "espn";
@@ -275,6 +276,26 @@ export function readEspnSeasonGames(answers, findTeam, readLeagueGame = (game) =
     }
   }
   return { records, rejected };
+}
+
+// A month's copy can be hours old, so only a day read now says where a game under way stands.
+/**
+ * A season's games between two known teams from ESPN's month scoreboards, each as a day scoreboard
+ * read now has it where one lists it, counting each game it couldn't read.
+ * @param {any[]} months
+ * @param {any[]} days
+ * @param {(id: string) => string | null} findTeam
+ * @param {(game: any, facts: EspnCompetitionFacts) => any} [readLeagueGame]
+ */
+export function listEspnSeasonGames(months, days, findTeam, readLeagueGame) {
+  const monthly = readEspnSeasonGames(months, findTeam, readLeagueGame);
+  const daily = readEspnSeasonGames(days, findTeam, readLeagueGame);
+  const byId = mapById(monthly.records.filter((game) => game.state !== "live"));
+  for (const game of daily.records) byId.set(game.id, game);
+  return {
+    games: [...byId.values()].filter(hasBothTeams),
+    rejected: monthly.rejected + daily.rejected,
+  };
 }
 
 /** @param {{ answers: any[] } | null | undefined} backup */

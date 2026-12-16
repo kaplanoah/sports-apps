@@ -259,9 +259,9 @@ Pages link these before their own stylesheet, and theme them with the tokens the
 - `timeout.js`: giving up on a call that doesn't answer in time
 - `highlights-job.js`: keeping each final's highlights
 - `game-details-job.js`: keeping each finished game's details
-- `espn-adapter.js`: shared ESPN requests and parsing, with league-supplied mappings and basketball rules
+- `espn-adapter.js`: shared ESPN requests, parsing, and a season's games, with league-supplied mappings and basketball rules
 - `espn-standings.js`: ESPN's standings tables read into a league's, placed by conference and, where the league seeds league-wide, in the league
-- `basketball-season.js`: a basketball season's parts from its games and series, its if-needed games, and how soon to read it again
+- `basketball-season.js`: a basketball season's parts, series counted from its games, if-needed games, and how soon to read again
 - `player-name.js`: normalized player-name letters shared by matching and injury reports
 - `identity.js`: atomic scoped vendor mappings, candidate-group indexes, matching evidence, discovery, reconciliation, persistent quarantine and eligibility guards
 - `identity-matching.js`: confident game and player matches with explicit doubleheader evidence

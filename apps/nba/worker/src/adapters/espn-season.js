@@ -4,8 +4,8 @@ import {
   validateSportsData,
 } from "../../../../../shared/worker/sports-schema.js";
 import {
+  listEspnSeasonGames,
   nameEspnNetworksRequest,
-  readEspnSeasonGames,
 } from "../../../../../shared/worker/espn-adapter.js";
 import {
   nameEspnStandingsRequest,
@@ -56,8 +56,10 @@ function readNbaGame(game, { seasonType, competitionType, gameNumber }) {
 }
 
 /**
- * The season's games from ESPN's scoreboards, by ESPN's ids, counting each game it couldn't read.
- * @param {any[]} answers
+ * The season's games between two NBA teams, by ESPN's ids, each from a day's scoreboard read now
+ * where one lists it and otherwise from its month's, counting each game it couldn't read.
+ * @param {any[]} months
+ * @param {any[]} days
  */
-export const readNbaGames = (answers) =>
-  readEspnSeasonGames(answers, findTeamCodeByEspnId, readNbaGame);
+export const listNbaGames = (months, days) =>
+  listEspnSeasonGames(months, days, findTeamCodeByEspnId, readNbaGame);
