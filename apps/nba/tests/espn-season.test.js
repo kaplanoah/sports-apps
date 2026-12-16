@@ -13,11 +13,9 @@ import {
 const readFixture = (name) =>
   JSON.parse(readFileSync(new URL(`./fixtures/${name}.json`, import.meta.url), "utf8"));
 
-// ESPN's 2025-26 season, recorded after the Finals: preseason, the NBA Cup, the All-Star break,
-// the play-in, and every playoff round, with the final standings.
+// ESPN's 2025-26 season, each month from October to June, recorded after the Finals: preseason, the
+// NBA Cup, the All-Star break, the play-in, and every playoff round, with the final standings.
 const SEASON = readFixture("2026-12-16-espn-season");
-// The busiest month of the 2026-27 season, recorded as it began.
-const DECEMBER = readFixture("2026-12-16-espn-december");
 const MONTHS = Object.values(SEASON.months);
 const FINALS_OPENER = "401859963";
 
@@ -90,9 +88,9 @@ test("a game in a part of the season the app doesn't know is counted and left ou
   assert.equal(records.length, month.events.length - 1);
 });
 
-test("a month's request asks for more games than the busiest month holds", () => {
-  const limit = Number(new URL(nameMonthRequest("202612")).searchParams.get("limit"));
-  assert.ok(DECEMBER.months["202612"].events.length < limit);
+test("a month's request asks for more games than any month of the season holds", () => {
+  const limit = Number(new URL(nameMonthRequest("202603")).searchParams.get("limit"));
+  assert.ok(MONTHS.every((month) => month.events.length < limit));
 });
 
 test("ESPN's standings read every team once, fifteen to each conference", () => {
