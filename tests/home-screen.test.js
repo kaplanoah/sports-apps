@@ -3,7 +3,14 @@ import assert from "node:assert/strict";
 import { createContext, runInContext } from "node:vm";
 import { readRepoFile } from "./repo-files.js";
 import { removeTags } from "./text.js";
-import { ANDROID_AGENT, IPAD, IPAD_AGENT, IPHONE, OLDER_IPHONE_AGENT } from "./browser/devices.mjs";
+import {
+  ANDROID_AGENT,
+  IPAD,
+  IPAD_AGENT,
+  IPHONE,
+  OLDER_IPHONE_AGENT,
+  WIDE_IPHONE,
+} from "./browser/devices.mjs";
 import {
   ANDROID_STEPS,
   ANDROID_TIP,
@@ -168,9 +175,10 @@ const DEVICES = [
     tip: SHARE_TIP,
   },
   {
-    name: "Safari 26 on an iPhone asking for the desktop site",
+    name: "Safari 26 on the widest iPhone asking for the desktop site",
     agent: IPAD_AGENT,
     platform: "MacIntel",
+    screen: WIDE_IPHONE.screen,
     device: "ios-share-in-menu",
     steps: MENU_STEPS,
     tip: MENU_TIP,
