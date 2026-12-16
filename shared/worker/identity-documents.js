@@ -14,6 +14,7 @@ import {
   IDENTITY_COVERAGE_KEY,
   IDENTITY_ERROR_PREFIX,
   nameIdentityErrorKey,
+  nameIdentityModeKey,
   saveIdentityError,
   saveIdentitySourceProblems,
   readIdentitySourceRejections,
@@ -53,7 +54,8 @@ const hasIdentifier = (value) =>
  * @typedef {object} IdentityPolicy
  * @property {string} league
  * @property {string} vendor
- * @property {"vendor" | "internal"} [nativeIdMode]
+ * @property {"vendor" | "internal"} [nativeIdMode] the ID mode every store of the league holds;
+ *   without it, each store follows the mode it keeps, "vendor" until it keeps another
  * @property {string[]} gameFactFields
  * @property {(record: any, season: number | null) => object} readGameFacts
  * @property {(id: string) => object} readSeriesFacts
@@ -72,9 +74,17 @@ const hasIdentifier = (value) =>
 
 /** @param {any} storage @param {IdentityPolicy} policy @param {() => number} [now] */
 export function createIdentityDocuments(storage, policy, now = Date.now) {
+  const isInternalMode = async (reader) =>
+    (policy.nativeIdMode ?? (await reader.get(nameIdentityModeKey(policy.league)))) === "internal";
   const lookup = createIdentityLookup(storage, policy.league, {
-    nativeVendor: policy.nativeIdMode === "internal" ? policy.vendor : null,
+    readNativeVendor: async (reader) => ((await isInternalMode(reader)) ? policy.vendor : null),
   });
+  const nameExistingIds = (observations) =>
+    observations.map((observation) => ({
+      ...observation,
+      vendorId: observation.internalId,
+      evidence: { method: "existing-id" },
+    }));
 
   const nameRetryKey = (key) => `${IDENTITY_PREFIX}retry:${encodeURIComponent(key)}`;
   async function saveErrors(key, count, kind = "rejected", processedRetry = null) {
@@ -222,10 +232,6 @@ export function createIdentityDocuments(storage, policy, now = Date.now) {
         vendor: policy.vendor,
         internalId,
         facts: { ...previous?.facts, ...facts },
-        ...(policy.nativeIdMode !== "internal" && {
-          vendorId: internalId,
-          evidence: { method: "existing-id" },
-        }),
       });
     };
     if (isGameDocument && rootId) {
@@ -371,15 +377,15 @@ export function createIdentityDocuments(storage, policy, now = Date.now) {
   async function registerDocument(key, sourceKey, prepared) {
     const { document, observations, rejected, espnPlayers } = prepared;
     let results = [];
-    if (observations.length || policy.nativeIdMode === "internal") {
-      const saved =
-        policy.nativeIdMode === "internal"
-          ? await lookup.updateRegisteredFacts(observations, {
-              key: sourceKey,
-              rejected,
-              partial: true,
-            })
-          : await lookup.saveWithEntries(observations);
+    const isInternal = await isInternalMode(storage);
+    if (observations.length || isInternal) {
+      const saved = isInternal
+        ? await lookup.updateRegisteredFacts(observations, {
+            key: sourceKey,
+            rejected,
+            partial: true,
+          })
+        : await lookup.saveWithEntries(nameExistingIds(observations));
       results = saved.results;
       rememberNatives(saved);
     }
@@ -489,7 +495,7 @@ export function createIdentityDocuments(storage, policy, now = Date.now) {
       original === null
         ? await describeSourceRejections(transaction, key, observedRejections)
         : { rejected: observedRejections };
-    if (policy.nativeIdMode === "internal") {
+    if (await isInternalMode(transaction)) {
       const prepared = describeSourceDocument(key, document).document;
       const { observations } = expandDocument(source.key, prepared);
       const saved = await lookup.updateRegisteredFacts(
@@ -580,7 +586,9 @@ export function createIdentityDocuments(storage, policy, now = Date.now) {
       type: "player",
       document: cached ? { ...value, body: prepared.document } : prepared.document,
       observations: [
-        ...prepared.observations,
+        ...((await isInternalMode(storage))
+          ? prepared.observations
+          : nameExistingIds(prepared.observations)),
         ...listGameMatchObservations(key, prepared.document),
       ],
       records: mergePlayerEvidence(retryEvidence, prepared.espnPlayers),
@@ -622,6 +630,7 @@ export function createIdentityDocuments(storage, policy, now = Date.now) {
     {
       lookup,
       policy,
+      isInternalMode,
       describeSource: describeBackfillSource,
       saveErrors,
       hasFailedSources,

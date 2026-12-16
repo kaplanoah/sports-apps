@@ -8,6 +8,7 @@ import {
   IDENTITY_BACKFILL_KEY,
   IDENTITY_ERROR_PREFIX,
   IDENTITY_UNREGISTERED_PREFIX,
+  nameIdentityModeKey,
   readIdentitySourceRejections,
 } from "../shared/worker/identity.js";
 import { IDENTITY_WORK_PER_RUN } from "../shared/worker/identity-backfill.js";
@@ -30,8 +31,7 @@ const POLICY = {
   readSeriesFacts: () => ({}),
 };
 
-const Store = createSeasonStore({
-  identity: POLICY,
+const LEAGUE = {
   createLoadSnapshot: () => async () => ({ season: 2026 }),
   loadCurrentSnapshot: async () => ({ season: 2026 }),
   readUpdates: async () => null,
@@ -39,9 +39,27 @@ const Store = createSeasonStore({
   describeSnapshotStatus: () => ({}),
   choosePollDelay: () => 60_000,
   listNotifications: () => [],
+};
+const Store = createSeasonStore({ identity: POLICY, ...LEAGUE });
+const HeldModeStore = createSeasonStore({
+  identity: { ...POLICY, nativeIdMode: undefined },
+  ...LEAGUE,
 });
 const OPTIONS = { fetchImpl: async () => assert.fail("Unexpected vendor request") };
 const createStore = (ctx, options = {}) => new Store(ctx, {}, { ...OPTIONS, ...options });
+const INTERNAL_STORES = [
+  {
+    name: "an opaque-ID league's",
+    create: (stored, ctx, options = {}) => createStore(ctx, options),
+  },
+  {
+    name: "a held internal ID mode's",
+    create: (stored, ctx, options = {}) => {
+      stored.set(nameIdentityModeKey("nba"), "internal");
+      return new HeldModeStore(ctx, {}, { ...OPTIONS, ...options });
+    },
+  },
+];
 const LEAGUE_STORES = [
   { name: "internal", league: "nba", team: "NYK", create: (ctx) => createStore(ctx) },
   { name: "MLB", league: "mlb", team: "LAD", create: (ctx) => new MlbStore(ctx, {}, OPTIONS) },
@@ -180,34 +198,82 @@ test("registered fact refresh preserves quarantine, evidence and tokens through 
   );
 });
 
-test("missing registration remains visible without creating an identity or alias and later registration recovers", async () => {
-  const { ctx, stored } = createDurableObjectContext();
-  const store = createStore(ctx);
-  const game = createGame("g_unregistered");
+for (const variant of INTERNAL_STORES)
+  test(`${variant.name} missing registration remains visible without creating an identity or alias and later registration recovers`, async () => {
+    const { ctx, stored } = createDurableObjectContext();
+    const store = variant.create(stored, ctx);
+    const game = createGame("g_unregistered");
+    await store.docs.write("seasons/2026", { season: 2026, games: [game] });
+    const lookup = store.identities.lookup;
+    assert.equal(await lookup.readEntry("game", game.id), undefined);
+    assert.equal(await lookup.read("game", "nba", game.id), null);
+    assert.equal((await store.identities.readStatus()).errors, 1);
+    await finishBackfill(store);
+    const incomplete = await store.identities.readStatus();
+    assert.equal(incomplete.checks.verified, false);
+    assert.ok(incomplete.checks.missingEntries > 0);
+    await lookup.save([
+      {
+        type: "game",
+        vendor: "nba",
+        vendorId: "native-game",
+        internalId: game.id,
+        evidence: { method: "discovery" },
+      },
+    ]);
+    await store.docs.write("seasons/2026", { season: 2026, games: [game] });
+    assert.equal((await store.identities.readStatus()).errors, 0);
+    assert.equal(await lookup.read("game", "nba", game.id), null);
+    assert.equal(stored.get("seasons/2026").games[0].id, game.id);
+    await finishBackfill(store);
+    assert.equal((await store.identities.readStatus()).checks.verified, true);
+  });
+
+test("a store holding no ID mode registers the league's IDs as its own vendor IDs", async () => {
+  const { ctx } = createDurableObjectContext();
+  const store = new HeldModeStore(ctx, {}, OPTIONS);
+  const game = createGame("1022600001");
   await store.docs.write("seasons/2026", { season: 2026, games: [game] });
   const lookup = store.identities.lookup;
-  assert.equal(await lookup.readEntry("game", game.id), undefined);
-  assert.equal(await lookup.read("game", "nba", game.id), null);
-  assert.equal((await store.identities.readStatus()).errors, 1);
-  await finishBackfill(store);
-  const incomplete = await store.identities.readStatus();
-  assert.equal(incomplete.checks.verified, false);
-  assert.ok(incomplete.checks.missingEntries > 0);
-  await lookup.save([
-    {
-      type: "game",
-      vendor: "nba",
-      vendorId: "native-game",
-      internalId: game.id,
-      evidence: { method: "discovery" },
-    },
-  ]);
-  await store.docs.write("seasons/2026", { season: 2026, games: [game] });
+  assert.equal(await lookup.read("game", "nba", game.id), game.id);
   assert.equal((await store.identities.readStatus()).errors, 0);
-  assert.equal(await lookup.read("game", "nba", game.id), null);
-  assert.equal(stored.get("seasons/2026").games[0].id, game.id);
   await finishBackfill(store);
   assert.equal((await store.identities.readStatus()).checks.verified, true);
+});
+
+test("a store holding no ID mode backfills a document saved before registration", async () => {
+  const { ctx, stored } = createDurableObjectContext();
+  const game = createGame("1022600001");
+  stored.set("seasons/2026", { season: 2026, games: [game] });
+  const store = new HeldModeStore(ctx, {}, OPTIONS);
+  await finishBackfill(store);
+  assert.equal(await store.identities.lookup.read("game", "nba", game.id), game.id);
+  assert.equal((await store.identities.readStatus()).checks.verified, true);
+});
+
+test("a store's ID mode switching takes effect at its next write without a restart", async () => {
+  const { ctx, stored } = createDurableObjectContext();
+  const store = new HeldModeStore(ctx, {}, OPTIONS);
+  const before = createGame("1022600001");
+  await store.docs.write("seasons/2026", { season: 2026, games: [before] });
+  stored.set(nameIdentityModeKey("nba"), "internal");
+  const after = createGame("g_unregistered");
+  await store.docs.write("seasons/2026", { season: 2026, games: [before, after] });
+  const lookup = store.identities.lookup;
+  assert.equal(await lookup.read("game", "nba", before.id), before.id);
+  assert.equal(await lookup.read("game", "nba", after.id), null);
+  assert.equal((await store.identities.readStatus()).errors, 1);
+});
+
+test("discovery under a held internal ID mode resets coverage as an opaque-ID league's does", async () => {
+  for (const mode of ["vendor", "internal"]) {
+    const { ctx, stored } = createDurableObjectContext();
+    stored.set(`${IDENTITY_UNREGISTERED_PREFIX}players`, 1);
+    stored.set(nameIdentityModeKey("nba"), mode);
+    const lookup = new HeldModeStore(ctx, {}, OPTIONS).identities.lookup;
+    await lookup.discover({ type: "player", vendor: "nba", vendorId: "native-player" });
+    assert.equal(stored.has(IDENTITY_COVERAGE_KEY), mode === "internal", mode);
+  }
 });
 
 test("inconsistent native registration cannot update facts or repair associations", async () => {
@@ -524,79 +590,80 @@ test("unrelated vendor rejection and vendor-only missing coverage do not restart
   }
 });
 
-test("partial source checks preserve later missing registration demand and restore its facts", async () => {
-  const { ctx, stored } = createDurableObjectContext();
-  const clock = { now: Date.parse("2026-06-01T12:00:00Z") };
-  const store = createStore(ctx, { now: () => clock.now });
-  const lookup = store.identities.lookup;
-  const players = Array.from({ length: 30 }, (_, index) => ({
-    id: `p_${index}`,
-    firstName: "Example",
-    lastName: `Player${index}`,
-    team: "NYK",
-  }));
-  await lookup.save(
-    players.slice(0, -1).map((player) => ({
-      type: "player",
-      vendor: "nba",
-      vendorId: `native-${player.id}`,
-      internalId: player.id,
-      evidence: { method: "discovery" },
-      facts: { season: 2025 },
-    })),
-  );
-  const key = "seasons/2025";
-  await store.docs.write(key, { season: 2025, players });
-  const before = structuredClone(stored.get(key));
-  const marker = `${IDENTITY_UNREGISTERED_PREFIX}${encodeURIComponent(key)}`;
-  const check = lookup.recordRegistrationCheck;
-  let checked = 0;
-  let registered = false;
-  lookup.recordRegistrationCheck = async (...args) => {
-    const result = await check(...args);
-    if (++checked === 19) {
-      assert.equal(stored.get(marker), 1);
-      const revision = stored.get(IDENTITY_COVERAGE_KEY);
-      const player = players.at(-1);
-      await lookup.save([
-        {
-          type: "player",
-          vendor: "nba",
-          vendorId: `native-${player.id}`,
-          internalId: player.id,
-          evidence: { method: "discovery" },
-          facts: { season: 2025 },
-        },
-      ]);
-      assert.notEqual(stored.get(IDENTITY_COVERAGE_KEY), revision);
-      registered = true;
+for (const variant of INTERNAL_STORES)
+  test(`${variant.name} partial source checks preserve later missing registration demand and restore its facts`, async () => {
+    const { ctx, stored } = createDurableObjectContext();
+    const clock = { now: Date.parse("2026-06-01T12:00:00Z") };
+    const store = variant.create(stored, ctx, { now: () => clock.now });
+    const lookup = store.identities.lookup;
+    const players = Array.from({ length: 30 }, (_, index) => ({
+      id: `p_${index}`,
+      firstName: "Example",
+      lastName: `Player${index}`,
+      team: "NYK",
+    }));
+    await lookup.save(
+      players.slice(0, -1).map((player) => ({
+        type: "player",
+        vendor: "nba",
+        vendorId: `native-${player.id}`,
+        internalId: player.id,
+        evidence: { method: "discovery" },
+        facts: { season: 2025 },
+      })),
+    );
+    const key = "seasons/2025";
+    await store.docs.write(key, { season: 2025, players });
+    const before = structuredClone(stored.get(key));
+    const marker = `${IDENTITY_UNREGISTERED_PREFIX}${encodeURIComponent(key)}`;
+    const check = lookup.recordRegistrationCheck;
+    let checked = 0;
+    let registered = false;
+    lookup.recordRegistrationCheck = async (...args) => {
+      const result = await check(...args);
+      if (++checked === 19) {
+        assert.equal(stored.get(marker), 1);
+        const revision = stored.get(IDENTITY_COVERAGE_KEY);
+        const player = players.at(-1);
+        await lookup.save([
+          {
+            type: "player",
+            vendor: "nba",
+            vendorId: `native-${player.id}`,
+            internalId: player.id,
+            evidence: { method: "discovery" },
+            facts: { season: 2025 },
+          },
+        ]);
+        assert.notEqual(stored.get(IDENTITY_COVERAGE_KEY), revision);
+        registered = true;
+      }
+      return result;
+    };
+    for (let step = 0; step < 100; step++) {
+      await store.identities.backfillWhenDue(store.docs);
+      if (registered && (await store.identities.readStatus()).checks.verified) break;
+      clock.now += 60_000;
     }
-    return result;
-  };
-  for (let step = 0; step < 100; step++) {
-    await store.identities.backfillWhenDue(store.docs);
-    if (registered && (await store.identities.readStatus()).checks.verified) break;
-    clock.now += 60_000;
-  }
-  assert.equal(registered, true);
-  assert.equal((await store.identities.readStatus()).checks.verified, true);
-  assert.equal(stored.has(marker), false);
-  assert.deepEqual(stored.get(key), before);
-  const player = players.at(-1);
-  assert.deepEqual((await lookup.readEntry("player", player.id)).facts, {
-    season: 2025,
-    firstName: player.firstName,
-    lastName: player.lastName,
-    team: player.team,
+    assert.equal(registered, true);
+    assert.equal((await store.identities.readStatus()).checks.verified, true);
+    assert.equal(stored.has(marker), false);
+    assert.deepEqual(stored.get(key), before);
+    const player = players.at(-1);
+    assert.deepEqual((await lookup.readEntry("player", player.id)).facts, {
+      season: 2025,
+      firstName: player.firstName,
+      lastName: player.lastName,
+      team: player.team,
+    });
+    assert.ok(
+      [
+        ...(
+          await ctx.storage.list({ prefix: nameIdentityCandidatePrefix("nba", "player", player) })
+        ).values(),
+      ].includes(player.id),
+    );
   });
-  assert.ok(
-    [
-      ...(
-        await ctx.storage.list({ prefix: nameIdentityCandidatePrefix("nba", "player", player) })
-      ).values(),
-    ].includes(player.id),
-  );
-});
 
 test("deleting a missing native source clears its demand without restarting healthy coverage", async () => {
   const { ctx, stored } = createDurableObjectContext();

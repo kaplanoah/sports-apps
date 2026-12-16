@@ -102,13 +102,14 @@ function countSourceRejections(source, pending) {
 
 /**
  * @param {any} storage
- * @param {{ lookup: any, policy: any, describeSource: (key: string, value: any, phase: string, docs: any) => Promise<any>, saveErrors: (key: string, count: number, kind?: string, processedRetry?: any) => Promise<void>, hasFailedSources: () => Promise<boolean>, forgetSource: (key: string) => Promise<void>, saveGameMatches: (results: any[], docs: any) => Promise<void>, registerObservations: (observations: any[], source: import("./identity.js").IdentitySource) => Promise<any[]> }} options
+ * @param {{ lookup: any, policy: any, isInternalMode: (reader: any) => Promise<boolean>, describeSource: (key: string, value: any, phase: string, docs: any) => Promise<any>, saveErrors: (key: string, count: number, kind?: string, processedRetry?: any) => Promise<void>, hasFailedSources: () => Promise<boolean>, forgetSource: (key: string) => Promise<void>, saveGameMatches: (results: any[], docs: any) => Promise<void>, registerObservations: (observations: any[], source: import("./identity.js").IdentitySource) => Promise<any[]> }} options
  * @param {() => number} now
  */
 export function createIdentityBackfill(storage, options, now) {
   const {
     lookup,
     policy,
+    isInternalMode,
     describeSource,
     saveErrors,
     hasFailedSources,
@@ -373,7 +374,7 @@ export function createIdentityBackfill(storage, options, now) {
         )
           return false;
         if (source.kind !== "mappings") {
-          if (policy.nativeIdMode === "internal")
+          if (await isInternalMode(transaction))
             await saveIdentitySourceProblems(
               transaction,
               key,

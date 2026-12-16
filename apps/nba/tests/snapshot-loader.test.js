@@ -22,7 +22,9 @@ function createLoader(espn, now, { storage = createDurableObjectContext().ctx.st
     fetchImpl: espn.fetchImpl,
     now: () => now,
     storage,
-    identityLookup: createIdentityLookup(storage, "nba", { nativeVendor: ESPN_VENDOR }),
+    identityLookup: createIdentityLookup(storage, "nba", {
+      readNativeVendor: async () => ESPN_VENDOR,
+    }),
   });
 }
 
