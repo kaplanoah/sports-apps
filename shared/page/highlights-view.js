@@ -1,9 +1,10 @@
 // A finished game's Highlights section, as highlights.css lays it out: the league's recap video
 // across the top, its written recap under it with a button that opens the whole story, and the clip
 // of each play, in the order they came, each its still beside its title and where in the game it
-// came. A tap on a clip plays it full screen (clip-player.js). A clip the league has taken down
-// leaves the list.
+// came. A tap on a clip plays it full screen (clip-player.js). A clip taken down leaves the list,
+// and once every clip has, the section says when the last came down.
 
+import { formatShortDateWithOtherYear } from "./days.js";
 import { hasImageFailed } from "./failed-images.js";
 import { html, isWebAddress, joinWithSeparator } from "./html.js";
 import { renderReadButton } from "./news-view.js";
@@ -16,7 +17,7 @@ import { renderSheetPart } from "./sheet-part.js";
  * @property {number | null} length in seconds
  * @property {string | null} still
  * @property {string} video
- * @property {string | null} [expiresAt] when the league takes it down
+ * @property {string | null} [expiresAt] when ESPN takes it down
  */
 
 /**
@@ -144,9 +145,14 @@ function renderPlay(clip, describePlay) {
  */
 export function renderHighlights(highlights, { describePlay, now }) {
   const { recap, plays } = pickPlayable(highlights, now);
-  if (!recap && !highlights.story && plays.length === 0)
-    return html`<p class="sheet-message">No highlights for this game yet</p>`;
+  const takenDown = recap || plays.length > 0 ? null : readLastTakenDown(highlights, now);
+  if (!highlights.story && !recap && plays.length === 0)
+    return takenDown
+      ? renderTakenDown("Highlights", takenDown, now)
+      : html`<p class="sheet-message">No highlights for this game yet</p>`;
   return html`${recap && renderRecap(recap)}${highlights.story && renderStory(highlights.story)}${
+    takenDown && renderSheetPart("Plays", renderTakenDown("Video clips", takenDown, now))
+  }${
     plays.length > 0 &&
     renderSheetPart(
       "Plays",
@@ -154,6 +160,30 @@ export function renderHighlights(highlights, { describePlay, now }) {
     )
   }`;
 }
+
+/**
+ * When the last of a game's clips came down, or null when none has.
+ * @param {Highlights} highlights
+ * @param {number} now
+ */
+function readLastTakenDown(highlights, now) {
+  const times = [highlights.recap, ...(highlights.plays ?? [])]
+    .flatMap((clip) => (clip?.expiresAt && isWebAddress(clip.video) ? [clip.expiresAt] : []))
+    .map((expiresAt) => Date.parse(expiresAt))
+    .filter((time) => time <= now);
+  return times.length > 0 ? new Date(Math.max(...times)) : null;
+}
+
+/**
+ * @param {string} what
+ * @param {Date} takenDown
+ * @param {number} now
+ */
+const renderTakenDown = (what, takenDown, now) =>
+  html`<p class="sheet-message">
+    ${what} are no longer available. ESPN keeps highlights up for a limited time, and removed these
+    on ${formatShortDateWithOtherYear(takenDown, new Date(now))}.
+  </p>`;
 
 const renderPendingRow = () =>
   html`<div class="clip-row">
