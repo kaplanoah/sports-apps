@@ -191,8 +191,7 @@ export function describeSeasonParts(listedGames, series, { teams, countWinsNeede
  */
 
 /**
- * Every game a season's snapshot names, the schedule's first, as each part has it. A series names
- * its next game by its id and start alone.
+ * Every game a season's snapshot names, the schedule's first, as each part has it.
  * @param {SeasonGameParts} snapshot
  */
 export const listSeasonGames = (snapshot) => [
@@ -203,12 +202,42 @@ export const listSeasonGames = (snapshot) => [
   ...(snapshot.series ?? []).flatMap((series) => (series.nextGame ? [series.nextGame] : [])),
 ];
 
+// A series names its next game by its id and start alone, so a fact a game doesn't carry is left
+// out rather than written to the ledger as missing.
+/**
+ * What the ledger keeps of a game the store names.
+ * @param {Pick<import("./identity-documents.js").IdentityPolicy, "readGameFacts">} policy
+ * @param {any} game the league's game as built
+ * @param {number} season
+ */
+const describeGameFacts = (policy, game, season) => ({
+  ...policy.readGameFacts(game, season),
+  ...(game.away?.team && { away: game.away.team }),
+  ...(game.home?.team && { home: game.home.team }),
+  ...(game.start && { start: game.start }),
+});
+
+/**
+ * The id the store keeps each of a season's games under, by the league's, minted as the ledger
+ * first sees a game while the store keeps minted IDs.
+ * @param {ReturnType<typeof import("./identity.js").createIdentityLookup>} lookup
+ * @param {Pick<import("./identity-documents.js").IdentityPolicy, "readGameFacts">} policy
+ * @param {any[]} games the league's games as built
+ * @param {number} season
+ * @returns {Promise<Map<string, string>>}
+ */
+export const nameStoreGameIds = (lookup, policy, games, season) =>
+  lookup.nameStoreIds(
+    "game",
+    games.map((game) => ({ vendorId: game.id, facts: describeGameFacts(policy, game, season) })),
+  );
+
 /**
  * The id the store keeps a game of the season under.
  * @param {Map<string, string>} ids the store's id for each game, by the league's
  * @param {string} id the league's id for the game
  */
-export function readStoreGameId(ids, id) {
+function readStoreGameId(ids, id) {
   const named = ids.get(id);
   if (named === undefined) throw new Error("The store has no id for a game of the season");
   return named;

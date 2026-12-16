@@ -527,11 +527,6 @@ export function createIdentityLookup(
         if (entry) await saveCandidateIndex(transaction, null, entry);
       });
     },
-    /** @param {{ type: "game" | "player", vendor: string, vendorId: string, facts?: object }} asked */
-    discover: (asked) =>
-      storage.transaction(async (transaction) =>
-        discoverIn(transaction, asked, await readNativeVendor(transaction)),
-      ),
     /**
      * The ID the store keeps each of the league's records under, by the ID mode it holds: the
      * league's own while it keeps the league's IDs, and otherwise its ID in the ledger, minted as

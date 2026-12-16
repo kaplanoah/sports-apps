@@ -429,10 +429,7 @@ for (const configured of [false, true]) {
       await seen.snapshot.save([ASSOCIATION]);
       const guard = await seen.detail.readEligible("game", "espn", ASSOCIATION.vendorId);
       assert.equal(guard.internalId, ASSOCIATION.internalId);
-      assert.equal(
-        await seen.job.discover({ type: "game", vendor: "espn", vendorId: ASSOCIATION.vendorId }),
-        guard.internalId,
-      );
+      assert.equal(await seen.job.read("game", "espn", ASSOCIATION.vendorId), guard.internalId);
     } else
       assert.equal(
         await store.docs.replaceIfUnchanged(

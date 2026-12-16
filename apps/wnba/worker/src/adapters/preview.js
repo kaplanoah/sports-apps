@@ -18,7 +18,6 @@ const hasGameDates = (answer) => Array.isArray(answer?.leagueSchedule?.gameDates
 const describeMeetingSide = (side) => ({ team: side.teamTricode, score: side.score });
 
 const describeMeeting = (game) => ({
-  id: String(game.gameId),
   start: game.gameDateTimeUTC ?? game.gameTimeUTC ?? null,
   away: describeMeetingSide(game.awayTeam),
   home: describeMeetingSide(game.homeTeam),

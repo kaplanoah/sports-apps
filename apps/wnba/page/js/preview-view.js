@@ -28,7 +28,7 @@ import {
 // their shape with placeholders, and meetings that didn't load say so over a Try again button.
 
 /** @typedef {{ team: string, score: number }} MeetingSide */
-/** @typedef {{ id: string, start: string, away: MeetingSide, home: MeetingSide }} Meeting */
+/** @typedef {{ start: string, away: MeetingSide, home: MeetingSide }} Meeting */
 /** @typedef {{ wins: number, losses: number, pointsFor: number, pointsAgainst: number, margin: number, home: string, road: string, lastTen: string }} TeamSeason */
 /** @typedef {import("./team-view.js").Season} Season */
 /** @typedef {Record<"away" | "home", string>} Teams */

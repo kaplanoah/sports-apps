@@ -16,7 +16,7 @@ import { createEspnMonthReader, formatEspnMonth } from "../../../../shared/worke
 import { trimEspnStandings } from "../../../../shared/worker/espn-standings.js";
 import {
   listSeasonGames,
-  readStoreGameId,
+  nameStoreGameIds,
   renameSeasonGames,
   SNAPSHOT_REUSE_MS,
 } from "../../../../shared/worker/basketball-season.js";
@@ -108,36 +108,6 @@ const hasSeasonBegun = (snapshot, savedSchedule) =>
     ? !snapshot.isBeforeSeason
     : (savedSchedule?.games ?? []).some((game) => game.state !== "pre");
 
-/**
- * What the ledger keeps of a game the store names, from the league's game as built. A series names
- * its next game by its id and start alone.
- * @param {any} game
- * @param {number} season
- */
-const describeGameFacts = (game, season) => ({
-  ...identityPolicy.readGameFacts(game, season),
-  ...(game.away?.team && { away: game.away.team }),
-  ...(game.home?.team && { home: game.home.team }),
-  ...(game.start && { start: game.start }),
-});
-
-/**
- * Each pair's meetings with each game named by the store's id for it, from the schedule the season
- * was named from.
- * @param {ReturnType<typeof listUpcomingMeetings>} pairs
- * @param {Map<string, string> | null} ids
- */
-const renameMeetings = (pairs, ids) =>
-  ids
-    ? pairs.map((pair) => ({
-        ...pair,
-        meetings: (pair.meetings ?? []).map((game) => ({
-          ...game,
-          id: readStoreGameId(ids, game.id),
-        })),
-      }))
-    : pairs;
-
 /** @param {Map<string, string>} ends */
 const addEnd = (ends) => (/** @type {any} */ game) =>
   ends.has(game.id) ? { ...game, end: ends.get(game.id) } : game;
@@ -149,7 +119,8 @@ const addEnd = (ends) => (/** @type {any} */ game) =>
  * @param {() => number} [options.now]
  * @param {import("../../../../shared/worker/feed-keeper.js").FeedStorage} [options.storage]
  * @param {import("../../../../shared/worker/store-reads.js").ReadDoc} [options.readDoc]
- * @param {any} [options.identityLookup] the store's identity lookup, which vouches for ESPN's games
+ * @param {any} [options.identityLookup] the store's identity lookup, which names the season's games
+ *   and vouches for ESPN's
  */
 export function createSnapshotLoader({
   fetchImpl = (input, init) => fetch(input, init),
@@ -409,16 +380,10 @@ export function createSnapshotLoader({
   // after the build names a game as the store does.
   /** @param {ReturnType<typeof WNBASnapshot.buildSnapshot>} built */
   async function nameSeasonGames(built) {
-    if (!identityLookup) return { built, ids: null };
-    /** @type {Map<string, string>} */
-    const ids = await identityLookup.nameStoreIds(
-      "game",
-      listSeasonGames(built).map((game) => ({
-        vendorId: game.id,
-        facts: describeGameFacts(game, built.season),
-      })),
-    );
-    return { built: renameSeasonGames(built, ids), ids };
+    if (!identityLookup) return built;
+    const games = listSeasonGames(built);
+    const ids = await nameStoreGameIds(identityLookup, identityPolicy, games, built.season);
+    return renameSeasonGames(built, ids);
   }
 
   /**
@@ -428,7 +393,7 @@ export function createSnapshotLoader({
    */
   async function fetchSnapshot(season, requestedAt, verify = false) {
     const { responses, saved, status } = await fetchResponses(season, verify);
-    const { built, ids } = await nameSeasonGames(
+    const built = await nameSeasonGames(
       WNBASnapshot.buildSnapshot(responses, { season, now: requestedAt }),
     );
     const reads = saved && (await readEspnSeasonReads(season, responses, saved, built, status));
@@ -455,7 +420,7 @@ export function createSnapshotLoader({
       },
       nextReadAt,
       failures: coverageGap ? { ...failures, backup: coverageGap } : failures,
-      meetings: renameMeetings(listUpcomingMeetings(responses.schedule, snapshot), ids),
+      meetings: listUpcomingMeetings(responses.schedule, snapshot),
     };
   }
 
