@@ -41,11 +41,24 @@ const MENU_GLYPH = `<svg class="menu-glyph" viewBox="0 0 24 24" fill="currentCol
   <circle cx="12" cy="19" r="2" />
 </svg>`;
 
+/** @typedef {"ios-share-in-menu" | "ios" | "android"} TouchDevice */
+
 // The same tests of the device as device.js makes for the page's modules, with pick-theme.js's of
 // the Home Screen. An iPad says it's a Mac, so its touch screen gives it away.
 const isIosDevice = () =>
   /iPhone|iPad|iPod/.test(navigator.userAgent) ||
   (navigator.platform === "MacIntel" && navigator.maxTouchPoints > 1);
+// Safari 26 moved an iPhone's Share into the menu at the left of the address bar, unless the
+// viewer picks a layout whose toolbar shows it, where the drawn Share still leads them. Safari's
+// own version is the one to read, since its agent names every later iOS as 18.
+const isShareInMenu = () =>
+  /iPhone|iPod/.test(navigator.userAgent) &&
+  Number(/Version\/(\d+)/.exec(navigator.userAgent)?.[1]) >= 26;
+/** @returns {TouchDevice} */
+function readTouchDevice() {
+  if (!isIosDevice()) return "android";
+  return isShareInMenu() ? "ios-share-in-menu" : "ios";
+}
 const isBrowserOnTouchDevice = () =>
   matchMedia("(hover: none) and (pointer: coarse)").matches && !isOnHomeScreen();
 
@@ -66,27 +79,44 @@ const parseMarkup = (markup) =>
     document.importNode(node, true),
   );
 
-/** @param {boolean} isOnIos */
-const listBrowserSteps = (isOnIos) =>
-  isOnIos
-    ? [`Tap ${SHARE_GLYPH} Share`, "Tap Add to Home Screen"]
-    : [`Tap ${MENU_GLYPH} Menu`, "Tap Add to Home screen"];
+// The menu's own icon changes with the page and the viewer's extensions, so the step names where
+// it sits.
+const PAGE_MENU_STEP = "Tap the button at the left of the address bar";
 
-/** @param {boolean} isOnIos */
-const writeTipSteps = (isOnIos) =>
-  isOnIos
-    ? `Tap ${SHARE_GLYPH} <b>Share</b> then <b>Add to Home Screen</b>. ${BENEFIT}.`
-    : `Tap ${MENU_GLYPH} <b>Menu</b> then <b>Add to Home screen</b>. ${BENEFIT}.`;
+/** @param {TouchDevice} device */
+function listBrowserSteps(device) {
+  if (device === "android") return [`Tap ${MENU_GLYPH} Menu`, "Tap Add to Home screen"];
+  const steps = [`Tap ${SHARE_GLYPH} Share`, "Tap Add to Home Screen"];
+  return device === "ios-share-in-menu" ? [PAGE_MENU_STEP, ...steps] : steps;
+}
+
+/** @param {TouchDevice} device */
+function writeTipSteps(device) {
+  if (device === "android")
+    return `Tap ${MENU_GLYPH} <b>Menu</b> then <b>Add to Home screen</b>. ${BENEFIT}.`;
+  if (device === "ios")
+    return `Tap ${SHARE_GLYPH} <b>Share</b> then <b>Add to Home Screen</b>. ${BENEFIT}.`;
+  return `${PAGE_MENU_STEP}, then ${SHARE_GLYPH} <b>Share</b> and <b>Add to Home Screen</b>. ${BENEFIT}.`;
+}
+
+/**
+ * @param {TouchDevice} device
+ * @param {string} [attributes]
+ */
+const writeBrowserItems = (device, attributes = "") =>
+  listBrowserSteps(device)
+    .map((step) => `<li${attributes}><span class="welcome-step">${step}</span></li>`)
+    .join("");
 
 const isFinishingMove = () => readPageMove() !== null;
 
 const isReAdding = () => readPageMove()?.reAdd === true;
 
 // A re-add's two apps share a name, and an icon too where the fan keeps their look.
-/** @param {boolean} isOnIos */
-function writeDeleteNote(isOnIos) {
+/** @param {TouchDevice} device */
+function writeDeleteNote(device) {
   const which = isReAdding() ? " the older one, not the one you just added" : "";
-  return `Press and hold${which}, then ${isOnIos ? "tap Delete Bookmark" : "remove it"}`;
+  return `Press and hold${which}, then ${device === "android" ? "remove it" : "tap Delete Bookmark"}`;
 }
 
 /** @param {string} name */
@@ -121,39 +151,35 @@ function writeTitle(appName) {
 }
 
 /**
- * @param {boolean} isOnIos
+ * @param {TouchDevice} device
  * @param {string} appName
  */
-function writeMoveSteps(isOnIos, appName) {
-  const [shareStep, addStep] = listBrowserSteps(isOnIos);
+function writeMoveSteps(device, appName) {
   const oldApp = isReAdding() ? `old ${appName} app` : `old ${appName} Site`;
   return `<li>
       <span class="welcome-step" id="welcomePickTitle">Pick your icon</span>
       <span class="welcome-note">You can change your theme later in Settings</span>
       <span class="welcome-step-body"></span>
     </li>
-    <li><span class="welcome-step">${shareStep}</span></li>
-    <li><span class="welcome-step">${addStep}</span></li>
+    ${writeBrowserItems(device)}
     <li>
       <span class="welcome-step">Delete the ${oldApp}</span>
-      <span class="welcome-note">${writeDeleteNote(isOnIos)}</span>
+      <span class="welcome-note">${writeDeleteNote(device)}</span>
     </li>`;
 }
 
 /**
- * @param {boolean} isOnIos
+ * @param {TouchDevice} device
  * @param {string} appName
  */
-function writeSteps(isOnIos, appName) {
-  if (isFinishingMove()) return writeMoveSteps(isOnIos, appName);
-  const [shareStep, addStep] = listBrowserSteps(isOnIos);
+function writeSteps(device, appName) {
+  if (isFinishingMove()) return writeMoveSteps(device, appName);
   return `<li>
       <span class="welcome-step" id="welcomePickTitle">Pick your theme</span>
       <span class="welcome-note">You can change it later in Settings</span>
       <span class="welcome-step-body"></span>
     </li>
-    <li data-ask="browser"><span class="welcome-step">${shareStep}</span></li>
-    <li data-ask="browser"><span class="welcome-step">${addStep}</span></li>
+    ${writeBrowserItems(device, ' data-ask="browser"')}
     <li data-ask="install" hidden>
       <span class="welcome-step">Tap to install</span>
       <span class="welcome-step-body">
@@ -162,8 +188,8 @@ function writeSteps(isOnIos, appName) {
     </li>`;
 }
 
-/** @param {boolean} isOnIos */
-function drawWelcome(isOnIos) {
+/** @param {TouchDevice} device */
+function drawWelcome(device) {
   const welcome = /** @type {HTMLDialogElement} */ (document.getElementById("homeScreenWelcome"));
   const appName = document
     .querySelector('meta[name="apple-mobile-web-app-title"]')
@@ -179,7 +205,7 @@ function drawWelcome(isOnIos) {
         <span class="sheet-close-label">Close</span>
       </button>
       <h1 class="gate-title welcome-title" id="welcomeTitle"></h1>
-      <ol class="welcome-steps">${writeSteps(isOnIos, appName)}</ol>
+      <ol class="welcome-steps">${writeSteps(device, appName)}</ol>
       <button type="button" class="welcome-continue">Continue in browser</button>`),
   );
   welcome.querySelector(".welcome-title").textContent = writeTitle(appName);
@@ -196,20 +222,20 @@ function keepWelcomeChoice(choice) {
   else keepPickedAppearance(choice.value);
 }
 
-/** @param {boolean} isOnIos */
-function finishMove(isOnIos) {
+/** @param {TouchDevice} device */
+function finishMove(device) {
   if (!isFinishingMove()) return;
   forgetPageMove();
-  drawWelcome(isOnIos);
+  drawWelcome(device);
 }
 
 // appearance.js also shows the icons and bar that go with the theme picked, once it has loaded.
 // Each listener is on the welcome itself, which keeps it as its steps are drawn again.
 /**
  * @param {HTMLDialogElement} welcome
- * @param {boolean} isOnIos
+ * @param {TouchDevice} device
  */
-function wireWelcome(welcome, isOnIos) {
+function wireWelcome(welcome, device) {
   welcome.addEventListener("change", (event) =>
     keepWelcomeChoice(/** @type {HTMLInputElement} */ (event.target)),
   );
@@ -225,20 +251,20 @@ function wireWelcome(welcome, isOnIos) {
   new MutationObserver(() => {
     if (welcome.open) return;
     keepWelcomeClosed();
-    finishMove(isOnIos);
+    finishMove(device);
   }).observe(welcome, { attributeFilter: ["open"] });
   // Opened again from settings, it rises, even when it closed before the modules arrived.
   welcome.addEventListener("close", () => welcome.removeAttribute("data-reopened"));
 }
 
-/** @param {boolean} isOnIos */
-function drawTip(isOnIos) {
+/** @param {TouchDevice} device */
+function drawTip(device) {
   const tip = /** @type {HTMLElement} */ (document.getElementById("homeScreenTip"));
   tip.replaceChildren(
     ...parseMarkup(`<span class="home-screen-icon theme-shown-icon" aria-hidden="true"></span>
       <span class="home-screen-copy">
         <span class="home-screen-title">${TIP_TITLE}</span>
-        <span class="home-screen-steps" data-ask="browser">${writeTipSteps(isOnIos)}</span>
+        <span class="home-screen-steps" data-ask="browser">${writeTipSteps(device)}</span>
         <span class="home-screen-steps" data-ask="install" hidden>${BENEFIT}</span>
         <button type="button" class="accent-button home-screen-install" data-ask="install" data-install hidden>
           Install
@@ -257,10 +283,10 @@ const isWelcomeOpening = () =>
 // A computer, or the page open from the Home Screen, asks nothing.
 function drawHomeScreenAsks() {
   if (!isBrowserOnTouchDevice()) return;
-  const isOnIos = isIosDevice();
-  drawTip(isOnIos);
-  const welcome = drawWelcome(isOnIos);
-  wireWelcome(welcome, isOnIos);
+  const device = readTouchDevice();
+  drawTip(device);
+  const welcome = drawWelcome(device);
+  wireWelcome(welcome, device);
   if (!isWelcomeOpening()) return;
   // It shows before the first paint, so it's already there, and doesn't rise as it does from
   // settings.

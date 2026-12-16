@@ -13,6 +13,15 @@ import { listTapsOffButtons } from "./tap-states.mjs";
 import { drag } from "./touch.mjs";
 
 export const WELCOME = "#homeScreenWelcome";
+
+// An iPhone's Safari keeps Share in the menu at the left of its address bar.
+export const IPHONE_BROWSER_STEPS = [
+  "Tap the button at the left of the address bar",
+  "Tap Share",
+  "Tap Add to Home Screen",
+];
+export const IPHONE_TIP_STEPS =
+  "Tap the button at the left of the address bar, then Share and Add to Home Screen";
 const HOME_SCREEN_NOTE = /add this site to your home screen/;
 
 /**
@@ -428,6 +437,25 @@ export async function checkNoHelpWithoutTouch({ page, openApp, openSettings }) {
   await openSettings(page);
   await expect(page.locator("#notifyNote")).toHaveText(HOME_SCREEN_NOTE);
   await expect(findHelp(page)).toHaveCount(0);
+}
+
+/**
+ * Where Safari's toolbar shows Share, as an iPad's and Safari 18's do, the welcome and the
+ * settings' box start at Share.
+ * @param {App} app
+ */
+export async function checkShareFirst({ page, openApp, openSettings }) {
+  await openApp(page, { isShowingWelcome: true });
+  await expect(page.locator(`${WELCOME} .welcome-steps > li:visible > .welcome-step`)).toHaveText([
+    /^Pick your theme/,
+    "Tap Share",
+    "Tap Add to Home Screen",
+  ]);
+  await page.locator(WELCOME).getByRole("button", { name: "Continue in browser" }).click();
+  await openSettings(page);
+  await expect(page.locator("#homeScreenTip .home-screen-steps:visible")).toHaveText(
+    "Tap Share then Add to Home Screen. It'll open full screen, without the browser's bars.",
+  );
 }
 
 /**

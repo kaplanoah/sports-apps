@@ -1,5 +1,9 @@
 import { ANDROID_PHONE, IPHONE } from "../../../../tests/browser/devices.mjs";
-import { WELCOME } from "../../../../tests/browser/home-screen-help.mjs";
+import {
+  IPHONE_BROWSER_STEPS,
+  IPHONE_TIP_STEPS,
+  WELCOME,
+} from "../../../../tests/browser/home-screen-help.mjs";
 import { drawIcon, measureIconRedraw } from "../../../../tests/browser/home-screen-icons.mjs";
 import { MIDDLE_ALLOWANCE, measureStepNumbers } from "../../../../tests/browser/step-numbers.mjs";
 import { test, expect, openApp } from "./harness.mjs";
@@ -52,11 +56,7 @@ test.describe("on an iPhone, in the browser", () => {
     const welcome = page.locator(WELCOME);
     await expect(welcome).toBeVisible();
     await expect(welcome.getByRole("heading")).toHaveText("Add WNBA to your home screen");
-    await expect(listWelcomeSteps(page)).toHaveText([
-      PICK_STEP,
-      "Tap Share",
-      "Tap Add to Home Screen",
-    ]);
+    await expect(listWelcomeSteps(page)).toHaveText([PICK_STEP, ...IPHONE_BROWSER_STEPS]);
     await expect(welcome.getByRole("radio", { name: "System" })).toBeChecked();
     await expect(welcome.getByRole("button", CONTINUE)).toBeVisible();
     expect(await listTextOffRoles(page)).toEqual([]);
@@ -113,11 +113,7 @@ test.describe("on an iPhone, in the browser", () => {
     );
     await openApp(page, { isShowingWelcome: true });
     await expect(page.locator(WELCOME)).toBeVisible();
-    await expect(listWelcomeSteps(page)).toHaveText([
-      PICK_STEP,
-      "Tap Share",
-      "Tap Add to Home Screen",
-    ]);
+    await expect(listWelcomeSteps(page)).toHaveText([PICK_STEP, ...IPHONE_BROWSER_STEPS]);
   });
 
   test("where Safari refuses the page its storage, a theme picked on the welcome still shows, without loading the page again", async ({
@@ -191,7 +187,7 @@ test.describe("on an iPhone, in the browser", () => {
     await expect(page.locator(WELCOME)).toBeHidden();
     await openSettings(page);
     await expect(page.locator("#homeScreenTip")).toHaveText(
-      "Use this site like an app Tap Share then Add to Home Screen. It'll open full screen, without the browser's bars.",
+      `Use this site like an app ${IPHONE_TIP_STEPS}. It'll open full screen, without the browser's bars.`,
       { useInnerText: true },
     );
   });

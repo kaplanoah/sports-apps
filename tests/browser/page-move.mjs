@@ -16,7 +16,7 @@ import { listLowContrastText } from "./contrast.mjs";
 import { ANDROID_PHONE, IPHONE, takeAwayPush } from "./devices.mjs";
 import { LOCKED_PAGE_PATH, matchPath } from "./harness.mjs";
 import { holdRequests } from "./hold-requests.mjs";
-import { WELCOME, watchStoredAsWelcomeCloses } from "./home-screen-help.mjs";
+import { IPHONE_BROWSER_STEPS, WELCOME, watchStoredAsWelcomeCloses } from "./home-screen-help.mjs";
 import { PUSH_STUB, stubPushManager, stubPushRegistration } from "./push-stub.mjs";
 import { waitForLoadToSettle } from "./at-rest.mjs";
 import { findCenter } from "./season-scroll.mjs";
@@ -402,7 +402,7 @@ export async function checkMovingWelcome(app) {
   const welcome = safariPage.locator(WELCOME);
   await expect(welcome).toBeVisible();
   await expect(welcome.getByRole("heading")).toHaveText(`Finish moving ${appName}`);
-  await expect(welcome.locator(".welcome-steps > li")).toHaveCount(4);
+  await expect(welcome.locator(".welcome-steps > li")).toHaveCount(5);
   const deleteStep = welcome.locator(".welcome-steps > li").last();
   await expect(deleteStep.locator(".welcome-step")).toHaveText(`Delete the old ${appName} Site`);
   await expect(deleteStep.locator(".welcome-note")).toHaveText(
@@ -667,8 +667,7 @@ export async function checkReAddWelcome(app) {
   await expect(welcome.getByRole("heading")).toHaveText(`Reinstall ${appName}`);
   await expect(welcome.locator(".welcome-steps > li > .welcome-step")).toHaveText([
     "Pick your icon",
-    "Tap Share",
-    "Tap Add to Home Screen",
+    ...IPHONE_BROWSER_STEPS,
     `Delete the old ${appName} app`,
   ]);
   await expect(welcome.locator(".welcome-steps > li").last().locator(".welcome-note")).toHaveText(
