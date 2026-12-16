@@ -1,7 +1,11 @@
 // Which game a notification asks the page to open, from its message or the page's address.
+
+// `VENDOR_ID` in `store-path.js`, which a classic script can't import; a test keeps them the same.
+const NOTIFIED_GAME_ID = /^\d{1,12}$/;
+
 function readGameIntent(message) {
   if (
-    !/^\d{1,12}$/.test(String(message?.game ?? "")) ||
+    !NOTIFIED_GAME_ID.test(String(message?.game ?? "")) ||
     !Number.isInteger(message?.season) ||
     message.season < 1900 ||
     message.season > 2200

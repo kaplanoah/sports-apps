@@ -23,7 +23,7 @@ export const isStoreName = (name) => typeof name === "string" && NAME_PATTERN.te
 
 // A record's ID is a vendor's number for it or the one the identity ledger mints, so no record can
 // share a name with the store's own documents beside it, like `games/status`.
-const VENDOR_ID = /^\d{1,12}$/;
+export const VENDOR_ID = /^\d{1,12}$/;
 const MINTED_DIGITS = 12;
 const MINTED_PREFIXES = { game: "g", player: "p" };
 

@@ -1678,7 +1678,15 @@ test("a reader's ID resolves through an eligible association, and a vendor is as
 
 test("a record's ID is a vendor's number or a minted ID of its type, never a store document's name", () => {
   for (const id of ["1022600001", "3", "g_0123456789ab"]) assert.ok(isRecordId("game", id), id);
-  for (const id of ["status", "", "../x", "g_0123456789a", "g_0123456789AB", "p_0123456789ab"])
+  for (const id of [
+    "status",
+    "",
+    "../x",
+    "1".repeat(13),
+    "g_0123456789a",
+    "g_0123456789AB",
+    "p_0123456789ab",
+  ])
     assert.ok(!isRecordId("game", id), id);
   assert.ok(isRecordId("player", "p_0123456789ab"));
   assert.ok(!isMintedId("game", "1022600001"));

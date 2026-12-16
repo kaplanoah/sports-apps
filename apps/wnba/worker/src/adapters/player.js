@@ -513,14 +513,15 @@ export function describeSeasonPlayers({
  * null when neither her roster nor the feeds have her.
  * @param {object} saved
  * @param {string} saved.id
+ * @param {string} saved.rosterId the ID her roster's row names her by
  * @param {string} saved.team
  * @param {number} saved.season
  * @param {PlayerNumbers | null} saved.numbers
  * @param {{ players: any[] } | null} saved.roster
  * @param {Ranks} saved.ranks
  */
-export function composePlayer({ id, team, season, numbers, roster, ranks }) {
-  const facts = roster?.players.find((player) => player.id === id) ?? null;
+export function composePlayer({ id, rosterId, team, season, numbers, roster, ranks }) {
+  const facts = roster?.players.find((player) => player.id === rosterId) ?? null;
   const names = facts ? { firstName: facts.firstName, lastName: facts.lastName } : numbers?.name;
   if (!names) return null;
   return {
@@ -618,7 +619,7 @@ export function createPlayerReader({
       readTable(teamGames, "LeagueGameLog"),
     );
     const ranks = describeRanks(totals, teamRegularGames);
-    return composePlayer({ id, team, season, numbers, roster, ranks });
+    return composePlayer({ id, rosterId: leagueId, team, season, numbers, roster, ranks });
   }
 
   return readPlayerFromLeague;

@@ -366,16 +366,12 @@ async function mintStewart(vendor = "wnba") {
 }
 
 /**
- * What a player's sheet shows from her game logs and totals.
+ * Everything a player's sheet shows but the ID it names her by.
  * @param {any} body
  */
-const pickNumbers = ({ lastGame, playoffPoints, regularSeason }) => ({
-  lastGame,
-  playoffPoints,
-  regularSeason,
-});
+const omitId = ({ id, ...shown }) => shown;
 
-test("a player asked by her minted ID reads the league by its own ID, with the same numbers", async () => {
+test("a player asked by her minted ID reads the league by its own ID, with the same sheet", async () => {
   const { recordIds } = await mintStewart();
   const byLeague = await askForPlayer(listAnswers(), `id=${STEWART}&team=NYL&season=2026`);
   const byMinted = await askForPlayer(listAnswers(), `id=${MINTED_STEWART}&team=NYL&season=2026`, {
@@ -384,7 +380,8 @@ test("a player asked by her minted ID reads the league by its own ID, with the s
 
   assert.equal(byMinted.status, 200);
   assert.equal(byMinted.body.id, MINTED_STEWART);
-  assert.deepEqual(pickNumbers(byMinted.body), pickNumbers(byLeague.body));
+  assert.ok(byLeague.body.facts);
+  assert.deepEqual(omitId(byMinted.body), omitId(byLeague.body));
   assert.ok(byMinted.reads.includes(nameGameLogRequest(2026, "Regular Season", STEWART)));
 });
 
@@ -417,8 +414,11 @@ test("an old link's league ID opens the player under her minted ID", async () =>
   const response = await readDetail(
     new URL(`https://app.example/player?id=${STEWART}&team=NYL&season=2026`),
   );
+  const byLeague = await askForPlayer(listAnswers(), `id=${STEWART}&team=NYL&season=2026`);
 
   assert.equal(response.status, 200);
-  assert.equal((await response.json()).id, MINTED_STEWART);
+  const body = await response.json();
+  assert.equal(body.id, MINTED_STEWART);
+  assert.deepEqual(omitId(body), omitId(byLeague.body));
   assert.ok(reads.includes(nameGameLogRequest(2026, "Regular Season", STEWART)));
 });

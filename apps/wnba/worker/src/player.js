@@ -37,7 +37,9 @@ export function createPlayerServer({
     ]);
     const [ranks, numbers, roster] = kept.docs;
     return {
-      player: ranks ? composePlayer({ id, team, season, numbers, roster, ranks }) : undefined,
+      player: ranks
+        ? composePlayer({ id, rosterId: id, team, season, numbers, roster, ranks })
+        : undefined,
       isCurrentSeason: kept.isCurrentSeason,
       unavailable: kept.unavailable,
     };

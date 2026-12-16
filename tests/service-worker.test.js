@@ -2,6 +2,7 @@ import { readPageFiles } from "../worker/page-files.mjs";
 import { findPageRoot } from "../worker/apps.mjs";
 import { createAppWorker } from "../shared/worker/app-worker.js";
 import { OFFLINE_HEADER_NAMES } from "../shared/page/security-headers.js";
+import { VENDOR_ID } from "../shared/page/store-path.js";
 import test from "node:test";
 import assert from "node:assert/strict";
 import { createContext, runInContext } from "node:vm";
@@ -738,6 +739,15 @@ test("page and service worker share game intent validation, including invalid re
     assert.deepEqual(read(`${SCOPE}?${query}`), { isRequested: true, target: null });
   }
   assert.deepEqual(read(SCOPE), { isRequested: false, target: null });
+});
+
+test("a notification opens a game by the same vendor IDs the store reads a record by", () => {
+  const context = createContext({ URL });
+  runInContext(readRepoFile("shared/page/notification-intent.js"), context);
+  for (const game of ["1", "123", "1".repeat(12), "1".repeat(13), "", "abc", "12x", "-1", "1.5"]) {
+    const { target } = context.readNotificationIntent(`${SCOPE}?game=${game}&season=2026`);
+    assert.equal(target !== null, VENDOR_ID.test(game), game);
+  }
 });
 
 test("an old offline copy keeps working until a complete new release preserves its security policy", async () => {
