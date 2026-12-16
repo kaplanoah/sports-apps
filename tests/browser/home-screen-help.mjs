@@ -14,14 +14,15 @@ import { drag } from "./touch.mjs";
 
 export const WELCOME = "#homeScreenWelcome";
 
-// An iPhone's Safari keeps Share in the menu at the left of its address bar.
+// An iPhone's Safari keeps Share in the menu at the left of its address bar, which the menu's step
+// says under it.
 export const IPHONE_BROWSER_STEPS = [
-  "Tap the button at the left of the address bar",
+  "Tap Page menu At the left of the address bar",
   "Tap Share",
   "Tap Add to Home Screen",
 ];
 export const IPHONE_TIP_STEPS =
-  "Tap the button at the left of the address bar, then Share and Add to Home Screen";
+  "Tap Page menu at the left of the address bar, then Share and Add to Home Screen";
 const HOME_SCREEN_NOTE = /add this site to your home screen/;
 
 /**

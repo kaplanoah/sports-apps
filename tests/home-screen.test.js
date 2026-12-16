@@ -38,7 +38,8 @@ test("the welcome tells a phone, its Home Screen, and an iPhone or iPad as devic
 });
 
 /**
- * Runs the welcome's plain script in a browser's place, as a device with this agent.
+ * Runs the welcome's plain script in a browser's place, as a device with this agent, naming each
+ * step's icon by its class.
  * @param {string} userAgent
  * @param {{ platform?: string, maxTouchPoints?: number }} [device]
  */
@@ -47,13 +48,19 @@ function readStepsFor(userAgent, { platform = "", maxTouchPoints = 5 } = {}) {
   runInContext(readRepoFile("shared/page/draw-home-screen-asks.js"), context);
   const device = runInContext("readTouchDevice()", context);
   const steps = [...runInContext(`listBrowserSteps("${device}")`, context)].map(
-    (/** @type {string} */ step) => step.replace(/<svg[\s\S]*?<\/svg>\s*/, ""),
+    (/** @type {{ step: string, note?: string }} */ { step, note }) => ({
+      step: step.replace(/<svg\s+class="([\w-]+)"[\s\S]*?<\/svg>/, "[$1]"),
+      ...(note && { note }),
+    }),
   );
   return { device, steps };
 }
 
-const SHARE_STEPS = ["Tap Share", "Tap Add to Home Screen"];
-const MENU_STEPS = ["Tap the button at the left of the address bar", ...SHARE_STEPS];
+const SHARE_STEPS = [{ step: "Tap [share-glyph] Share" }, { step: "Tap Add to Home Screen" }];
+const MENU_STEPS = [
+  { step: "Tap [page-menu-glyph] Page menu", note: "At the left of the address bar" },
+  ...SHARE_STEPS,
+];
 
 const SAFARI_26 = IPHONE.userAgent;
 /** @param {string} token what the agent says in place of Safari 26.0's version */
@@ -72,7 +79,7 @@ const OTHER_IPHONE_BROWSERS = {
 };
 
 // Each device and browser, with the device the welcome reads and the steps it shows.
-/** @type {{ name: string, agent: string, platform?: string, device: string, steps: string[] }[]} */
+/** @type {{ name: string, agent: string, platform?: string, device: string, steps: { step: string, note?: string }[] }[]} */
 const DEVICES = [
   ...Object.entries(OTHER_IPHONE_BROWSERS).map(([browser, token]) => ({
     name: `${browser} on an iPhone`,
@@ -121,7 +128,7 @@ const DEVICES = [
     name: "Chrome on Android",
     agent: ANDROID_AGENT,
     device: "android",
-    steps: ["Tap Menu", "Tap Add to Home screen"],
+    steps: [{ step: "Tap [menu-glyph] Menu" }, { step: "Tap Add to Home screen" }],
   },
 ];
 

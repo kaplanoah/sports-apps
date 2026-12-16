@@ -665,10 +665,10 @@ export async function checkReAddWelcome(app) {
   const welcome = safariPage.locator(WELCOME);
   await expect(welcome).toBeVisible();
   await expect(welcome.getByRole("heading")).toHaveText(`Reinstall ${appName}`);
-  await expect(welcome.locator(".welcome-steps > li > .welcome-step")).toHaveText([
-    "Pick your icon",
+  await expect(welcome.locator(".welcome-steps > li")).toHaveText([
+    /^\s*Pick your icon\s/,
     ...IPHONE_BROWSER_STEPS,
-    `Delete the old ${appName} app`,
+    new RegExp(`^\\s*Delete the old ${appName} app\\s+Press and hold`),
   ]);
   await expect(welcome.locator(".welcome-steps > li").last().locator(".welcome-note")).toHaveText(
     "Press and hold the older one, not the one you just added, then tap Delete Bookmark",

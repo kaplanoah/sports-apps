@@ -197,7 +197,7 @@ test.describe("on an iPhone, in the browser", () => {
   }) => {
     await openApp(page);
     await openSettings(page);
-    await expect(page.locator("#homeScreenTip .home-screen-steps svg")).toHaveCSS(
+    await expect(page.locator("#homeScreenTip .home-screen-steps .share-glyph")).toHaveCSS(
       "vertical-align",
       "-0.5px",
     );
@@ -210,7 +210,7 @@ test.describe("on an iPhone, in the browser", () => {
     await openSettings(page);
     const caption = await readRole(page, "caption");
     const names = page.locator("#homeScreenTip .home-screen-steps b");
-    await expect(names).toHaveText(["Share", "Add to Home Screen"]);
+    await expect(names).toHaveText(["Page menu", "Share", "Add to Home Screen"]);
     for (const name of await names.all())
       await expect(name).toHaveCSS("font-weight", String(caption.weight + 100));
   });
