@@ -262,7 +262,7 @@ Pages link these before their own stylesheet, and theme them with the tokens the
 - `timeout.js`: giving up on a call that doesn't answer in time
 - `highlights-job.js`: keeping each final's highlights
 - `game-details-job.js`: keeping each finished game's details
-- `espn-adapter.js`: shared ESPN requests, yesterday's and today's scoreboards, parsing, and a season's games, with league-supplied mappings and basketball rules
+- `espn-adapter.js`: shared ESPN requests and parsing of scoreboards, a season's games, and rosters, with league mappings and basketball rules
 - `espn-months.js`: a league's ESPN scoreboard for each month, kept, read every few hours, and final a day after it ends
 - `espn-standings.js`: ESPN's standings tables read into a league's, placed by conference and, where the league seeds league-wide, in the league
 - `basketball-season.js`: a basketball season's parts, series from its games, if-needed games, when to read again, and reuse of reads

@@ -36,6 +36,7 @@ import { createDocs, createJobStorage } from "../../../tests/job-context.js";
 import { findTeamLeaders } from "../page/js/team-view.js";
 import { SeasonStore } from "../worker/src/store.js";
 import { createDurableObjectContext } from "../../../tests/durable-object-context.js";
+import { nameEspnRosterRequest } from "../worker/src/adapters/espn-roster.js";
 
 // Every player's totals and every team's games as the league answered the morning after the
 // Liberty's last game, with the game logs of a few players standing in for every player's, beside
@@ -48,6 +49,10 @@ const ROSTERS = JSON.parse(
 );
 const INJURIES = JSON.parse(
   readFileSync(`${import.meta.dirname}/fixtures/2026-10-11-espn-injuries.json`, "utf8"),
+);
+// Every team's roster as ESPN answered it on December 16.
+const ESPN_ROSTERS = JSON.parse(
+  readFileSync(`${import.meta.dirname}/fixtures/2026-12-16-espn-rosters.json`, "utf8"),
 );
 const NOW = Date.parse(ROSTERS.recordedAt);
 const MINUTE_MS = 60 * 1000;
@@ -177,6 +182,8 @@ function createRun({ series = [], answers = listAnswers(), job = createPlayerJob
   const storage = createJobStorage();
   const league = createLeagueFetch(answers);
   const clock = { now: NOW };
+  /** @type {Record<string, string>[]} */
+  const feedFailures = [];
   const runJob = async () => {
     const context = {
       docs,
@@ -186,7 +193,12 @@ function createRun({ series = [], answers = listAnswers(), job = createPlayerJob
       fetchImpl: league.fetchImpl,
       now: () => clock.now,
     };
-    await job.updateStore(context);
+    await job.updateStore({
+      ...context,
+      saveFeedFailures: async (/** @type {Record<string, string>} */ failures) => {
+        feedFailures.push(failures);
+      },
+    });
     await job.updateHistory(context);
   };
   /** @param {number} minutes */
@@ -203,7 +215,7 @@ function createRun({ series = [], answers = listAnswers(), job = createPlayerJob
     }));
     docs.stored.set("schedules/2026", { ...schedule, games });
   };
-  return { docs, storage, league, runJob, wait, endGames };
+  return { docs, storage, league, feedFailures, runJob, wait, endGames };
 }
 
 /** @param {any} docs */
@@ -844,7 +856,8 @@ test("actual live player writes and historical refills reject malformed feeds an
       const job = createPlayerJob();
       await (historical ? job.updateHistory(context) : job.updateStore(context));
       assert.equal(docs.stored.get(statusKey).requests, league.requests.length - before);
-      assert.ok(league.requests.length - before <= STATS_FEEDS + TEAM_COUNT + 2);
+      const rosterReads = (historical ? 1 : 2) * TEAM_COUNT;
+      assert.ok(league.requests.length - before <= STATS_FEEDS + rosterReads + 2);
       time += Math.max(...Object.values(FEEDS).map((feed) => feed.maxAgeMs)) + 1;
     };
     totals.rowSet[0][pointsColumn] = -1;
@@ -1561,4 +1574,140 @@ test("a malformed historical feed that spends the last request backs off so olde
   await update(NOW + 5 * MINUTE_MS, HISTORY_REQUESTS_PER_RUN);
   assert.ok(run.league.requests.length > before);
   assert.ok(run.league.requests.slice(before).every((url) => url.includes("Season=2024")));
+});
+
+const NYL_LEAGUE_ROSTER = nameLeagueRosterRequest("NYL", 2026);
+const NYL_ESPN_ROSTER = nameEspnRosterRequest("NYL", 2026);
+
+/** @param {string} url */
+const isEspnRosterRead = (url) => /\/teams\/\d+\/roster\?/.test(url);
+
+/** @param {any} leagueRoster */
+function readLeagueRows(leagueRoster) {
+  const table = leagueRoster.resultSets.find(
+    (/** @type {any} */ set) => set.name === "CommonTeamRoster",
+  );
+  return table.rowSet.map((/** @type {any[]} */ row) =>
+    Object.fromEntries(table.headers.map((header, index) => [header, row[index]])),
+  );
+}
+
+/** @param {any} leagueRoster */
+function readLeagueCoach(leagueRoster) {
+  const table = leagueRoster.resultSets.find((/** @type {any} */ set) => set.name === "Coaches");
+  const row = table.rowSet.find((/** @type {any[]} */ row) => row.includes("Head Coach"));
+  return row[table.headers.indexOf("COACH_NAME")];
+}
+
+test("while the league refuses a team's roster for the season being played, ESPN's stands in under the league's ids, and the league's takes it back once it answers", async () => {
+  const answers = listAnswers();
+  const leagueRoster = answers[NYL_LEAGUE_ROSTER];
+  delete answers[NYL_LEAGUE_ROSTER];
+  answers[NYL_ESPN_ROSTER] = ESPN_ROSTERS.rosters["NYL:2026"];
+  const run = createRun({ answers });
+  const espnPlayers = ESPN_ROSTERS.rosters["NYL:2026"].athletes;
+  const leagueIds = new Set(readLeagueRows(leagueRoster).map((row) => String(row.PLAYER_ID)));
+
+  await run.runJob();
+  const standIn = run.docs.stored.get(nameRosterKey(2026, "NYL"));
+  assert.equal(standIn.coach, "James Wade");
+  assert.deepEqual(
+    standIn.players.map((/** @type {any} */ player) => player.number),
+    espnPlayers.map((/** @type {any} */ athlete) => athlete.jersey),
+  );
+  assert.ok(standIn.players.every((/** @type {any} */ player) => leagueIds.has(player.id)));
+  assert.deepEqual(run.league.requests.filter(isEspnRosterRead), [NYL_ESPN_ROSTER]);
+  assert.deepEqual(Object.keys(run.feedFailures.at(-1) ?? {}), ["roster"]);
+
+  answers[NYL_LEAGUE_ROSTER] = leagueRoster;
+  run.wait(FAILED_FEED_WAIT_MS / MINUTE_MS);
+  await run.runJob();
+  const taken = run.docs.stored.get(nameRosterKey(2026, "NYL"));
+  assert.equal(taken.coach, readLeagueCoach(leagueRoster));
+  assert.deepEqual(
+    taken.players.map((/** @type {any} */ player) => player.id),
+    readLeagueRows(leagueRoster).map((row) => String(row.PLAYER_ID)),
+  );
+  assert.deepEqual(run.league.requests.filter(isEspnRosterRead), [NYL_ESPN_ROSTER]);
+  assert.deepEqual(run.feedFailures.at(-1), {});
+});
+
+test("ESPN's rosters are read only for the season being played, and only for a team whose roster the league refuses", async () => {
+  const answers = listAnswers();
+  for (const [key, answer] of Object.entries(ESPN_ROSTERS.rosters)) {
+    const [team, season] = key.split(":");
+    answers[nameEspnRosterRequest(team, Number(season))] = answer;
+    answers[nameEspnRosterRequest(team, Number(season) - 1)] = answer;
+  }
+  delete answers[nameLeagueRosterRequest("NYL", 2025)];
+  const run = createRun({ answers });
+
+  await run.runJob();
+
+  assert.ok(run.league.requests.includes(nameLeagueRosterRequest("NYL", 2025)));
+  assert.deepEqual(run.league.requests.filter(isEspnRosterRead), []);
+});
+
+for (const [espn, failure] of /** @type {const} */ ([
+  [
+    "lists a player the league doesn't",
+    /Matching NYL's 2026 ESPN roster failed: A player has no league id/,
+  ],
+  ["doesn't answer", /Reading 2026's NYL ESPN roster failed/],
+])) {
+  test(`while the league refuses a team's roster and ESPN's ${espn}, the roster stays as the league last gave it, saying why`, async () => {
+    const answers = listAnswers();
+    const run = createRun({ answers });
+    await run.runJob();
+    const kept = run.docs.stored.get(nameRosterKey(2026, "NYL"));
+    delete answers[NYL_LEAGUE_ROSTER];
+    if (espn.startsWith("lists")) {
+      const roster = structuredClone(ESPN_ROSTERS.rosters["NYL:2026"]);
+      roster.athletes.push({
+        ...roster.athletes[0],
+        id: "999999999",
+        firstName: "Someone",
+        lastName: "Unlisted",
+        displayName: "Someone Unlisted",
+      });
+      answers[NYL_ESPN_ROSTER] = roster;
+    }
+
+    run.wait(FEEDS.roster.maxAgeMs / MINUTE_MS + 1);
+    await run.runJob();
+
+    assert.deepEqual(run.docs.stored.get(nameRosterKey(2026, "NYL")), kept);
+    assert.deepEqual(run.league.requests.filter(isEspnRosterRead), [NYL_ESPN_ROSTER]);
+    assert.match(run.docs.stored.get(STATUS_KEY).lastFailure.message, failure);
+  });
+}
+
+test("an ESPN roster the store can't keep is turned away as ESPN's answer, not the league's, and read again once its retry is due", async () => {
+  const answers = listAnswers();
+  delete answers[NYL_LEAGUE_ROSTER];
+  const roster = structuredClone(ESPN_ROSTERS.rosters["NYL:2026"]);
+  const birthday = roster.athletes[0].dateOfBirth;
+  roster.athletes[0].dateOfBirth = "2030-01-01T08:00Z";
+  answers[NYL_ESPN_ROSTER] = roster;
+  const run = createRun({ answers });
+  const espnReads = () => run.league.requests.filter(isEspnRosterRead).length;
+
+  await run.runJob();
+  assert.equal(run.docs.stored.get(nameRosterKey(2026, "NYL")), undefined);
+  assert.match(
+    run.docs.stored.get(STATUS_KEY).lastFailure.message,
+    /Keeping NYL's 2026 roster failed/,
+  );
+  const record = run.storage.stored.get(await nameFeedKey("espnRoster", NYL_ESPN_ROSTER));
+  assert.equal(typeof record.reason, "string");
+
+  run.wait(1);
+  await run.runJob();
+  assert.equal(espnReads(), 1);
+
+  roster.athletes[0].dateOfBirth = birthday;
+  run.wait(FAILED_FEED_WAIT_MS / MINUTE_MS);
+  await run.runJob();
+  assert.equal(espnReads(), 2);
+  assert.equal(run.docs.stored.get(nameRosterKey(2026, "NYL")).coach, "James Wade");
 });
