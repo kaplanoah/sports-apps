@@ -401,24 +401,37 @@ test("a tap anywhere on a play's row plays its clip full screen in the browser's
     .toEqual([{ src: video, isFullscreen: "true" }]);
 });
 
-test("a final's Highlights connect to each server their clips play from before a tap", async ({
-  page,
-}) => {
-  const { body } = await openHighlights(page);
+/** @param {import("@playwright/test").Page} page */
+const readPreconnects = (page) =>
+  page
+    .locator('head link[rel="preconnect"]')
+    .evaluateAll((links) => links.map((link) => link.getAttribute("href")));
 
-  const videos = await body
-    .locator(".clip-open")
-    .evaluateAll((buttons) =>
-      buttons.map((button) => /** @type {HTMLElement} */ (button).dataset.video),
-    );
-  const servers = [...new Set(videos.map((video) => new URL(video ?? "").origin))];
-  expect(servers.length).toBeGreaterThan(0);
-  expect(
-    await page
-      .locator('head link[rel="preconnect"]')
-      .evaluateAll((links) => links.map((link) => link.getAttribute("href"))),
-  ).toEqual(servers);
-});
+for (const viewport of [
+  { width: 390, height: 844 },
+  { width: 1280, height: 900 },
+]) {
+  test(`a final's Highlights connect to each server their clips play from once they show, not while its Game does, at ${viewport.width}px`, async ({
+    page,
+  }) => {
+    await page.setViewportSize(viewport);
+    const { sheet } = await openOctoberGame(page, "Brewers at Padres, Tue, Oct 6");
+    const body = sheet.locator("#highlightsBody");
+    await expect(body.locator(".clip-row")).toHaveCount(15);
+    expect(await readPreconnects(page)).toEqual([]);
+
+    await sheet.getByRole("tab", { name: "Highlights" }).click();
+
+    const videos = await body
+      .locator(".clip-open")
+      .evaluateAll((buttons) =>
+        buttons.map((button) => /** @type {HTMLElement} */ (button).dataset.video),
+      );
+    const servers = [...new Set(videos.map((video) => new URL(video ?? "").origin))];
+    expect(servers.length).toBeGreaterThan(0);
+    await expect.poll(() => readPreconnects(page)).toEqual(servers);
+  });
+}
 
 test("a still that doesn't load leaves its box's plain color, with no broken picture", async ({
   page,
