@@ -186,6 +186,17 @@ export function createFeedKeeper({ feeds, now, storage = createMemoryStorage() }
     rejectFeed,
 
     /**
+     * When the feed was last read for a request, whether that read answered or failed, or
+     * -Infinity when it never was.
+     * @param {string} name the feed's
+     * @param {string} key the request
+     */
+    async findLastReadTime(name, key) {
+      const record = await readRecord(await nameFeedKey(name, key));
+      return record?.failedAt ?? record?.answer?.at ?? -Infinity;
+    },
+
+    /**
      * The feed's kept answer while it's still good, or a new one from `load`.
      * @param {string} name which feed's limit applies
      * @param {string} key the request, so that each season's answers are kept apart

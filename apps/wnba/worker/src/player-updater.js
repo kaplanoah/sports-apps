@@ -1,4 +1,7 @@
-import { RequestBudgetExhausted } from "../../../../shared/worker/request-budget.js";
+import {
+  createRequestBudget,
+  RequestBudgetExhausted,
+} from "../../../../shared/worker/request-budget.js";
 import { isSameJson } from "#shared/compare.js";
 import { settleReads } from "../../../../shared/worker/upstream.js";
 import {
@@ -47,18 +50,26 @@ import {
   nameRosterKey,
 } from "./adapters/roster.js";
 import { fetchWnbaJson, hasTable, trimColumns } from "./wnba.js";
+import {
+  describeEspnLeagueRoster,
+  fetchEspnRoster,
+  mapEspnPlayers,
+  nameEspnRosterRequest,
+} from "./adapters/espn-roster.js";
+import { EspnRoster, validateSportsData } from "../../../../shared/worker/sports-schema.js";
 
 // Keeps what player and roster sheets show, and the list of players search finds, so a tap reads
 // only the store and never waits on the league. Each run reads only the feeds that may have
 // changed: every player's totals and game logs and every team's games as a game ends, each team's
-// roster every few hours, the league's list of every player once a day, and ESPN's injury report,
-// once for the whole league, every hour while a team still plays. It keeps each feed trimmed to the
-// columns the sheets read, and saves only the documents that changed: each team's roster, each
-// player's numbers, and the season's ranked numbers, which go after them, so a season that has them
-// is whole, every player's averages, for her team's Roster, and with them each team's leading
-// scorers in the season's record, from the totals her sheet is worked out from, the finals that
-// went to overtime, for search, and, once every team's roster has answered, the season's list of
-// players. Live runs report in `players/status`, including how often a sheet needed a league read.
+// roster every few hours, ESPN's in place of one of the current season's while the league refuses
+// it, the league's list of every player once a day, and ESPN's injury report, once for the whole
+// league, every hour while a team still plays. It keeps each feed trimmed to the columns the sheets
+// read, and saves only the documents that changed: each team's roster, each player's numbers, and
+// the season's ranked numbers, which go after them, so a season that has them is whole, every
+// player's averages, for her team's Roster, and with them each team's leading scorers in the
+// season's record, from the totals her sheet is worked out from, the finals that went to overtime,
+// for search, and, once every team's roster has answered, the season's list of players. Live runs
+// report in `players/status`, including how often a sheet needed a league read.
 // A separate historical run fills one past season at a time, newest first, and reports its active
 // work in `players-history/status`. A completed season is read again only when its required
 // columns change.
@@ -69,12 +80,19 @@ const RUN_DELAY_MS = 5 * MINUTE_MS;
 const STATUS_KEY = "players/status";
 export const PLAYER_JOB = "players";
 const TEAM_KEYS = Object.keys(TEAMS);
+// While the league refuses every roster, a run already makes one request per team, so ESPN's
+// rosters come a few a run to keep the alarm's requests under the store's allowance.
+export const ESPN_ROSTER_READS_PER_RUN = 3;
+
+/** @param {{ at: number }} first @param {{ at: number }} second */
+const compareReadTimes = (first, second) => (first.at === second.at ? 0 : first.at - second.at);
 
 export const FEEDS = {
   totals: { maxAgeMs: 6 * HOUR_MS, changesWithGames: true },
   playerGames: { maxAgeMs: 6 * HOUR_MS, changesWithGames: true },
   teamGames: { maxAgeMs: 6 * HOUR_MS, changesWithGames: true },
   roster: { maxAgeMs: 6 * HOUR_MS, changesWithGames: false },
+  espnRoster: { maxAgeMs: 6 * HOUR_MS, changesWithGames: false },
   playerList: { maxAgeMs: 24 * HOUR_MS, changesWithGames: false },
   out: { maxAgeMs: HOUR_MS, changesWithGames: false },
 };
@@ -105,6 +123,7 @@ const NO_ONE_OUT = [];
 const NO_TEAM_OUT = {};
 
 /** @typedef {import("../../../../shared/worker/season-store.js").JobContext} JobContext */
+/** @typedef {ReturnType<typeof createRequestBudget>} RequestBudget */
 /**
  * What a run did, for its status: how many times it read each feed, how many documents it saved
  * in each collection, and the past season it filled.
@@ -124,6 +143,25 @@ const createRunLog = () => ({ feeds: {}, saved: {}, pastSeason: null });
  */
 const addOne = (counts, name) => {
   counts[name] = (counts[name] ?? 0) + 1;
+};
+
+/**
+ * A fetch that counts each read of a feed that went out, answered or not, and none the run's
+ * budget refused.
+ * @param {Record<string, number>} feeds
+ * @param {string} name
+ * @param {typeof fetch} fetchImpl
+ * @returns {typeof fetch}
+ */
+const countFeedReads = (feeds, name, fetchImpl) => async (input, init) => {
+  try {
+    const response = await fetchImpl(input, init);
+    addOne(feeds, name);
+    return response;
+  } catch (error) {
+    if (!(error instanceof RequestBudgetExhausted)) addOne(feeds, name);
+    throw error;
+  }
 };
 
 /** @param {number} season */
@@ -153,6 +191,12 @@ const countFinals = (schedule) =>
 /** @param {string} url @param {string[]} columns */
 const nameStatsFeedKey = (url, columns) => `${url} ${columns.join(" ")}`;
 
+/**
+ * A team's roster as the league writes it, and the feed it came from, so a roster that can't be
+ * kept rejects that feed's answer.
+ * @typedef {{ answer: any, feed: string, key: string }} RosterAnswer
+ */
+
 // Each season's totals as they were kept without each player's team, under a key no run reads,
 // written out as they were kept, since a change to how the totals are read now can't change it.
 /** @param {number} season */
@@ -176,21 +220,25 @@ function createStoreUpdate(historyOnly = false) {
 
   /**
    * @param {RunContext} context
-   * @param {{ season: number, name: string, label: string, url: string, table: string, columns: string[], validate: (answer: any) => unknown }} feed
+   * @param {{ season: number, name: string, label: string, url: string, table: string, columns: string[], validate: (answer: any) => unknown, onFailure?: () => void }} feed
    */
-  const readStats = (context, { season, name, label, url, table, columns, validate }) =>
+  const readStats = (context, { season, name, label, url, table, columns, validate, onFailure }) =>
     readJobFeed(context, /** @type {ReturnType<typeof createFeedKeeper>} */ (keeper), {
       name,
       key: nameStatsFeedKey(url, columns),
       label: `${season}'s ${label}`,
       validate,
-      load: async () => {
-        addOne(context.log.feeds, name);
-        return trimColumns(
-          await fetchWnbaJson(context.fetchImpl, url, null, hasTable(table)),
+      onFailure,
+      load: async () =>
+        trimColumns(
+          await fetchWnbaJson(
+            countFeedReads(context.log.feeds, name, context.fetchImpl),
+            url,
+            null,
+            hasTable(table),
+          ),
           columns,
-        );
-      },
+        ),
     });
 
   /**
@@ -218,12 +266,15 @@ function createStoreUpdate(historyOnly = false) {
    * @param {RunContext} context
    */
   const readOutPlayers = (context) =>
-    /** @type {ReturnType<typeof createFeedKeeper>} */ (keeper)
-      .readFeed("out", "league", async () => {
-        addOne(context.log.feeds, "out");
-        return listOutPlayers(await fetchInjuries(context.fetchImpl, null));
-      })
-      .catch(() => NO_TEAM_OUT);
+    readJobFeed(context, /** @type {ReturnType<typeof createFeedKeeper>} */ (keeper), {
+      name: "out",
+      key: "league",
+      label: "the injury report",
+      load: async () =>
+        listOutPlayers(
+          await fetchInjuries(countFeedReads(context.log.feeds, "out", context.fetchImpl), null),
+        ),
+    }).catch(() => NO_TEAM_OUT);
 
   /** @param {number} season */
   const forgetOldTotals = (season) =>
@@ -273,25 +324,141 @@ function createStoreUpdate(historyOnly = false) {
   }
 
   /**
-   * Each team's roster answer, or null for one the league hasn't answered.
+   * A team's roster as the league last answered it, or null when it never has, and whether the
+   * league's last read of it answered.
    * @param {RunContext} context
    * @param {number} season
+   * @param {string} team
+   * @returns {Promise<{ roster: RosterAnswer | null, isFresh: boolean }>}
    */
-  const readRosterFeeds = (context, season) =>
-    Promise.all(
-      TEAM_KEYS.map((team) =>
-        readStats(context, {
-          season,
-          name: "roster",
-          label: `${team} roster`,
-          url: nameLeagueRosterRequest(team, season),
-          table: "CommonTeamRoster",
-          columns: ROSTER_COLUMNS,
-          validate: (answer) =>
-            validateRosterFeed(answer, "CommonTeamRoster", { season, now: context.now() }),
-        }).catch(() => null),
-      ),
+  async function readLeagueRoster(context, season, team) {
+    const url = nameLeagueRosterRequest(team, season);
+    let isFresh = true;
+    const markStale = () => {
+      isFresh = false;
+    };
+    const answer = await readStats(context, {
+      season,
+      name: "roster",
+      label: `${team} roster`,
+      url,
+      table: "CommonTeamRoster",
+      columns: ROSTER_COLUMNS,
+      validate: (answer) =>
+        validateRosterFeed(answer, "CommonTeamRoster", { season, now: context.now() }),
+      onFailure: markStale,
+    }).catch(() => {
+      markStale();
+      return null;
+    });
+    return {
+      roster: answer && { answer, feed: "roster", key: nameStatsFeedKey(url, ROSTER_COLUMNS) },
+      isFresh,
+    };
+  }
+
+  /**
+   * ESPN's roster of a team, written as the league's, or null when ESPN has no usable answer, lists
+   * no one, or its players can't each be given a league id of her own.
+   * @param {RunContext} context
+   * @param {number} season
+   * @param {string} team
+   * @param {{ playerList: any, espnRosterBudget: RequestBudget }} reads
+   * @returns {Promise<RosterAnswer | null>}
+   */
+  async function readEspnStandIn(context, season, team, { playerList, espnRosterBudget }) {
+    const key = nameEspnRosterRequest(team, season);
+    const roster = await readJobFeed(
+      context,
+      /** @type {ReturnType<typeof createFeedKeeper>} */ (keeper),
+      {
+        name: "espnRoster",
+        key,
+        label: `${season}'s ${team} ESPN roster`,
+        validate: (answer) => validateSportsData(EspnRoster, answer),
+        load: () =>
+          fetchEspnRoster(
+            countFeedReads(context.log.feeds, "espnRoster", espnRosterBudget.fetchImpl),
+            team,
+            season,
+          ),
+      },
+    ).catch(() => null);
+    if (!roster?.players.length) return null;
+    const ids = await matchEspnPlayers(context, season, team, roster, playerList);
+    return ids && { answer: describeEspnLeagueRoster(roster, ids), feed: "espnRoster", key };
+  }
+
+  /**
+   * The league's id for each player on ESPN's roster of a team, or null, noting why, when matching
+   * fails, which leaves the rest of the run to go on.
+   * @param {RunContext} context
+   * @param {number} season
+   * @param {string} team
+   * @param {import("./adapters/espn-roster.js").EspnRoster} roster
+   * @param {any} playerList
+   */
+  async function matchEspnPlayers(context, season, team, roster, playerList) {
+    const what = `Matching ${team}'s ${season} ESPN roster`;
+    try {
+      return await mapEspnPlayers(roster, {
+        playerList,
+        kept: await savedDocs.readDoc(context.docs, nameRosterKey(season, team)),
+        lookup: context.identityLookup ?? null,
+      });
+    } catch (error) {
+      noteFailure(context.failures, what, error);
+      return null;
+    }
+  }
+
+  /**
+   * ESPN's stand-in for each team whose roster the league refused, by team. The teams go one at a
+   * time, the one ESPN was read for longest ago first, so a team whose read keeps failing waits its
+   * turn behind the others rather than taking the run's few reads each time.
+   * @param {RunContext} context
+   * @param {number} season
+   * @param {string[]} refusedTeams
+   * @param {any} playerList
+   * @returns {Promise<Map<string, RosterAnswer | null>>}
+   */
+  async function readEspnStandIns(context, season, refusedTeams, playerList) {
+    const espnKeeper = /** @type {ReturnType<typeof createFeedKeeper>} */ (keeper);
+    const lastReads = await Promise.all(
+      refusedTeams.map(async (team) => ({
+        team,
+        at: await espnKeeper.findLastReadTime("espnRoster", nameEspnRosterRequest(team, season)),
+      })),
     );
+    const espnRosterBudget = createRequestBudget(context.fetchImpl, ESPN_ROSTER_READS_PER_RUN);
+    const standIns = new Map();
+    for (const { team } of lastReads.toSorted(compareReadTimes))
+      standIns.set(
+        team,
+        await readEspnStandIn(context, season, team, { playerList, espnRosterBudget }),
+      );
+    return standIns;
+  }
+
+  /**
+   * Each team's roster answer: the league's while it answers, and otherwise, for the current
+   * season, ESPN's where it stands in, or the league's kept answer, or null when neither has one.
+   * @param {RunContext} context
+   * @param {number} season
+   * @param {{ isCurrent: boolean, playerListRead: Promise<any> }} reads
+   * @returns {Promise<(RosterAnswer | null)[]>}
+   */
+  async function readRosters(context, season, { isCurrent, playerListRead }) {
+    const leagueRosters = await Promise.all(
+      TEAM_KEYS.map((team) => readLeagueRoster(context, season, team)),
+    );
+    const refusedTeams = TEAM_KEYS.filter((_, index) => !leagueRosters[index].isFresh);
+    const playerList = isCurrent && refusedTeams.length > 0 ? await playerListRead : null;
+    const standIns = playerList
+      ? await readEspnStandIns(context, season, refusedTeams, playerList)
+      : new Map();
+    return TEAM_KEYS.map((team, index) => standIns.get(team) ?? leagueRosters[index].roster);
+  }
 
   /**
    * Who is out on each team, kept only for a team that still plays this season, since a page shows
@@ -310,16 +477,16 @@ function createStoreUpdate(historyOnly = false) {
   /**
    * @param {RunContext} context
    * @param {number} season
-   * @param {{ leagueRosters: any[], outPlayers: import("./injuries.js").OutPlayer[][], playerList: any }} answers
+   * @param {{ rosterAnswers: (RosterAnswer | null)[], outPlayers: import("./injuries.js").OutPlayer[][], playerList: any }} answers
    * @returns {Promise<{ rosters: ReturnType<typeof describeRoster>[], isWhole: boolean }>}
    */
-  async function saveRosters(context, season, { leagueRosters, outPlayers, playerList }) {
+  async function saveRosters(context, season, { rosterAnswers, outPlayers, playerList }) {
     const rosters = [];
     let isWhole = true;
     for (const [index, team] of TEAM_KEYS.entries()) {
-      const leagueRoster = leagueRosters[index];
+      const rosterAnswer = rosterAnswers[index];
       const key = nameRosterKey(season, team);
-      if (!leagueRoster || !playerList) {
+      if (!rosterAnswer || !playerList) {
         isWhole = false;
         continue;
       }
@@ -327,7 +494,7 @@ function createStoreUpdate(historyOnly = false) {
         const roster = describeRoster({
           team,
           season,
-          leagueRoster,
+          leagueRoster: rosterAnswer.answer,
           playerList,
           outPlayers: outPlayers[index],
           now: context.now(),
@@ -343,8 +510,8 @@ function createStoreUpdate(historyOnly = false) {
         isWhole = false;
         noteFailure(context.failures, `Keeping ${team}'s ${season} roster`, error);
         await /** @type {ReturnType<typeof createFeedKeeper>} */ (keeper).rejectFeed(
-          "roster",
-          nameStatsFeedKey(nameLeagueRosterRequest(team, season), ROSTER_COLUMNS),
+          rosterAnswer.feed,
+          rosterAnswer.key,
           error,
         );
       }
@@ -419,7 +586,6 @@ function createStoreUpdate(historyOnly = false) {
     };
     const reads = { ...context, fetchImpl: readWithBudget };
     await forgetOldTotals(season);
-    const rosterReads = readRosterFeeds(reads, season);
     const playerListRead = readStats(reads, {
       season,
       name: "playerList",
@@ -430,14 +596,14 @@ function createStoreUpdate(historyOnly = false) {
       validate: (answer) =>
         validateRosterFeed(answer, "PlayerIndex", { season, now: context.now() }),
     }).catch(() => null);
-    const [stats, leagueRosters, outPlayers, playerList] = await Promise.all([
+    const [stats, rosterAnswers, outPlayers, playerList] = await Promise.all([
       readSeasonFeeds(reads, season).catch(() => null),
-      rosterReads,
+      readRosters(reads, season, { isCurrent: !!series, playerListRead }),
       readOutFeeds(reads, series),
       playerListRead,
     ]);
     const { rosters, isWhole } = await saveRosters(reads, season, {
-      leagueRosters,
+      rosterAnswers,
       outPlayers,
       playerList,
     });

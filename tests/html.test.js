@@ -10,6 +10,12 @@ import {
   joinWithSeparator,
 } from "../shared/page/html.js";
 
+test("markup's text can't change once built, so nothing swaps in text unescaped", () => {
+  const markup = html`<b>${"Mets"}</b>`;
+  assert.throws(() => Object.assign(markup, { text: "<img src=x onerror=alert(1)>" }), TypeError);
+  assert.equal(String(markup), "<b>Mets</b>");
+});
+
 test("each fact in a line of facts keeps the dot after it, so a line breaks only after a dot", () => {
   assert.equal(
     joinWithSeparator(["Lead changes: 15", "Ties: 14", "Timeouts left: 1"]).text,

@@ -23,6 +23,15 @@ export async function openIssue(github, title, body) {
 /**
  * @param {GitHub} github
  * @param {number} number
+ * @param {string} body
+ */
+export async function editIssueBody(github, number, body) {
+  await github(`/issues/${number}`, { method: "PATCH", body: { body } });
+}
+
+/**
+ * @param {GitHub} github
+ * @param {number} number
  * @param {string} comment
  */
 export async function closeIssue(github, number, comment) {

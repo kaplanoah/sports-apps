@@ -7,10 +7,12 @@ const HTML_ESCAPES = { "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'
 const escapeHtml = (value) =>
   String(value ?? "").replace(/[&<>"']/g, (character) => HTML_ESCAPES[character]);
 
+// Text written as markup is never escaped, so it can't change after html`` builds it.
 export class Markup {
   /** @param {string} text */
   constructor(text) {
     this.text = text;
+    Object.freeze(this);
   }
   toString() {
     return this.text;

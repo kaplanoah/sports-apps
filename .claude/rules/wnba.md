@@ -28,6 +28,7 @@ paths:
 - The roster and the player's sheet:
   - The roster (`worker/src/roster.js`, `season-averages.js`, `page/js/roster-section.js`, and `roster-view.js`):
     - Each team's roster for any season comes from the league's roster of that season and its list of every player it has had.
+    - While the league refuses a team's roster for the current season, ESPN's roster stands in, only when it lists players and each has a league id of her own from that list (`worker/src/adapters/espn-roster.js`); otherwise the roster stays as the league last gave it. ESPN's is read every six hours, a few teams a run, the team read longest ago first, and the league's takes it back once it answers.
     - It shows each player's averages.
     - With ESPN's injury report, it marks each player who is out, only while the team still plays (see Injuries below).
     - The store keeps the averages apart from the season, worked out once for the Roster, the leaders, and her sheet.

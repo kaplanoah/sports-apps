@@ -182,6 +182,7 @@ The Worker serves every file here, its `networks/` logos too, under `shared/`, b
 - `highlights-view.js`: a finished game's Highlights, its recap and clips
 - `highlights-section.js`: a game sheet's Highlights section, read from the Worker
 - `clip-player.js`: playing a clip full screen in the device's own player
+- `clip-servers.js`: connecting to the servers a game's clips play from before a tap
 
 ### The store and reading
 
@@ -262,7 +263,7 @@ Pages link these before their own stylesheet, and theme them with the tokens the
 - `timeout.js`: giving up on a call that doesn't answer in time
 - `highlights-job.js`: keeping each final's highlights
 - `game-details-job.js`: keeping each finished game's details
-- `espn-adapter.js`: shared ESPN requests, yesterday's and today's scoreboards, parsing, and a season's games, with league-supplied mappings and basketball rules
+- `espn-adapter.js`: shared ESPN requests and parsing of scoreboards, a season's games, and rosters, with league mappings and basketball rules
 - `espn-months.js`: a league's ESPN scoreboard for each month, kept, read every few hours, and final a day after it ends
 - `espn-standings.js`: ESPN's standings tables read into a league's, placed by conference and, where the league seeds league-wide, in the league
 - `basketball-season.js`: a basketball season's parts, series from its games, if-needed games, when to read again, and reuse of reads
@@ -279,7 +280,7 @@ Pages link these before their own stylesheet, and theme them with the tokens the
 - `source-merge.js`: which source each part of a stored document takes, in the league, ESPN, Balldontlie order
 - `detail-merge.js`: saving a game's read details onto the latest, a part a newer write changed keeping the latest
 - `detail-reads.js`: sharing store-owned detail reads and retaining usable answers across restarts
-- `request-budget.js`: bounding historical requests after live work and reminders
+- `request-budget.js`: the alarm's request allowance, and capping a run's requests, like history's or ESPN rosters'
 - `story-lead.js`: a story's first lines as plain text
 - `news-updater.js`: keeping a league's news from its outlets' feeds
 - `news-feeds.js`: reading a league's news outlets

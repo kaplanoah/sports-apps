@@ -215,13 +215,21 @@ export function formatMinutesIntoDay(minutes) {
 }
 
 /**
+ * @param {Date} date
+ * @param {Date} now
+ * @returns {"numeric" | undefined}
+ */
+const readOtherYear = (date, now) =>
+  date.getFullYear() === now.getFullYear() ? undefined : "numeric";
+
+/**
  * A moment's date and clock time, naming its year only when it isn't the year of `now`.
  * @param {Date} moment
  * @param {Date} now
  */
 export const formatDateAndTime = (moment, now) =>
   moment.toLocaleString([], {
-    year: moment.getFullYear() === now.getFullYear() ? undefined : "numeric",
+    year: readOtherYear(moment, now),
     month: "short",
     day: "numeric",
     hour: "numeric",
@@ -231,6 +239,14 @@ export const formatDateAndTime = (moment, now) =>
 /** @param {Date} date */
 export const formatShortDate = (date) =>
   date.toLocaleDateString([], { month: "short", day: "numeric" });
+
+/**
+ * A date as "Nov 30", or "Nov 30, 2025" when its year isn't the year of `now`.
+ * @param {Date} date
+ * @param {Date} now
+ */
+export const formatShortDateWithOtherYear = (date, now) =>
+  date.toLocaleDateString([], { year: readOtherYear(date, now), month: "short", day: "numeric" });
 
 /** @param {Date} date */
 export const formatShortMonth = (date) => date.toLocaleDateString([], { month: "short" });

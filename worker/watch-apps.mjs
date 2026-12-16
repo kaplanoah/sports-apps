@@ -4,7 +4,8 @@
 // isn't answering them, too, and one for each that answers but needs its owner. An app or service
 // that fails once is checked again a minute later, so a moment's hiccup opens nothing. It keeps one
 // for each app whose health says its league's feeds are failing, which the health says only once
-// they've failed for a while. Each issue closes once its app, service, or feeds are right again.
+// they've failed for a while, and lists them again as a feed starts or stops failing. Each issue
+// closes once its app, service, or feeds are right again.
 import { fileURLToPath } from "node:url";
 import { listApps, listServices } from "./apps.mjs";
 import { checkAppPage } from "./check-page.mjs";
@@ -13,7 +14,7 @@ import { checkFeeds } from "./check-feeds.mjs";
 import { checkService } from "./check-service.mjs";
 import { listAppWorkers, readWorkersSubdomain } from "./deploy.mjs";
 import { createGitHub, readAllPages } from "./github-api.mjs";
-import { closeIssue, findOpenIssue, openIssue } from "./issues.mjs";
+import { closeIssue, editIssueBody, findOpenIssue, openIssue } from "./issues.mjs";
 
 const RECHECK_DELAY_MS = 60 * 1000;
 
@@ -59,6 +60,22 @@ const listFeeds = (feeds) =>
   Object.entries(feeds)
     .map(([feed, { since, reason }]) => `- \`${feed}\`: ${reason} (failing since ${since})`)
     .join("\n");
+
+/**
+ * The feeds an issue's body lists, sorted, read back from the lines `listFeeds` writes.
+ * @param {string | null | undefined} body
+ */
+const readListedFeeds = (body) =>
+  [...String(body ?? "").matchAll(/^- `([^`]+)`: /gm)].map((match) => match[1]).sort();
+
+/**
+ * Whether an issue lists other feeds than the ones failing now, which a reason or a time alone
+ * doesn't make it, so the body changes only as a feed starts or stops failing.
+ * @param {any} issue
+ * @param {Record<string, import("./check-feeds.mjs").FeedFailure>} feeds
+ */
+const listsOtherFeeds = (issue, feeds) =>
+  readListedFeeds(issue.body).join("\n") !== Object.keys(feeds).sort().join("\n");
 
 /**
  * @param {Record<string, import("./check-feeds.mjs").FeedFailure>} feeds
@@ -151,7 +168,8 @@ export async function reportCheck({ app, check, openIssues, github, runUrl }) {
 }
 
 /**
- * Keeps the app's one feed issue open while its health says its league's feeds are failing.
+ * Keeps the app's one feed issue open while its health says its league's feeds are failing, its
+ * list following the feeds failing now.
  * @param {object} options
  * @param {string} options.app
  * @param {import("./check-feeds.mjs").FeedCheck} options.check
@@ -166,8 +184,12 @@ async function reportFeedCheck({ app, check, openIssues, github, runUrl }) {
   const issue = findOpenIssue(openIssues, nameFeedIssue(app));
   if (check.status === "failing") {
     const names = Object.keys(check.feeds).join(", ");
-    if (issue) return [`::warning::${app}: feeds failing: ${names}; #${issue.number} is open`];
     const body = describeFeedFailures(check.feeds, runUrl);
+    if (issue && listsOtherFeeds(issue, check.feeds)) {
+      await editIssueBody(github, issue.number, body);
+      return [`::warning::${app}: feeds failing: ${names}; #${issue.number} now lists them`];
+    }
+    if (issue) return [`::warning::${app}: feeds failing: ${names}; #${issue.number} is open`];
     const number = await openIssue(github, nameFeedIssue(app), body);
     return [`::warning::${app}: feeds failing: ${names}; opened #${number}`];
   }

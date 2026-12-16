@@ -41,23 +41,34 @@ export function noteFailure(failures, what, error) {
 }
 
 /**
- * @param {Pick<RunContext, "failures">} context
+ * Reads a feed through the keeper, noting a failure both for the run's status and, by the feed's
+ * name, for the Worker's health.
+ * @param {Pick<RunContext, "failures" | "feedFailures">} context
  * @param {ReturnType<typeof import("./feed-keeper.js").createFeedKeeper>} keeper
- * @param {{ name: string, key: string, label: string, load: () => Promise<any>, isBehind?: (answer: any) => boolean, validate?: (answer: any) => unknown }} feed
+ * @param {{ name: string, key: string, label: string, load: () => Promise<any>, isBehind?: (answer: any) => boolean, validate?: (answer: any) => unknown, onFailure?: (reason: string) => void }} feed
  */
-export async function readJobFeed({ failures }, keeper, { name, key, label, load, ...options }) {
+export async function readJobFeed(
+  { failures, feedFailures },
+  keeper,
+  { name, key, label, load, onFailure, ...options },
+) {
   let reported = false;
   try {
     return await keeper.readFeed(name, key, load, {
       ...options,
       onFailure: (reason) => {
         reported = true;
+        feedFailures[name] = reason;
+        onFailure?.(reason);
         noteFailure(failures, `Reading ${label}`, new Error(reason));
       },
     });
   } catch (error) {
     if (error instanceof RequestBudgetExhausted) throw error;
-    if (!reported) noteFailure(failures, `Reading ${label}`, error);
+    if (!reported) {
+      feedFailures[name] = describeError(error);
+      noteFailure(failures, `Reading ${label}`, error);
+    }
     throw new ReportedJobError(describeError(error), { cause: error });
   }
 }
@@ -98,13 +109,14 @@ function describeJobRun({ startedAt, endedAt, requests, failure }, stored) {
 
 /**
  * What a job's run gets: the store's context, its fetch counted, the store's reading of the league
- * on that fetch, and what failed so far.
- * @typedef {import("./season-store.js").JobContext & { claude: import("./claude.js").Claude, failures: string[], loadSnapshot: (season: number) => Promise<any> }} RunContext
+ * on that fetch, what failed so far, and why each feed that failed did, by the feed's name.
+ * @typedef {import("./season-store.js").JobContext & { claude: import("./claude.js").Claude, failures: string[], feedFailures: Record<string, string>, loadSnapshot: (season: number) => Promise<any> }} RunContext
  */
 
 /**
  * Does one run of a job and saves how it went in the job's status document, with what the job
- * adds of its own. A failure the run doesn't catch is noted as the run's.
+ * adds of its own, and hands the store the feeds that failed in a run that ended. A failure the
+ * run doesn't catch is noted as the run's.
  * @param {import("./season-store.js").JobContext} context
  * @param {object} job
  * @param {string} job.statusKey where the job saves its status, as `<name>/status`
@@ -155,8 +167,12 @@ export async function runWithStatus(
     loadSnapshot: (season) =>
       (loadSnapshot ??= context.createLoadSnapshot(counter.fetchImpl))(season),
     failures: [],
+    feedFailures: {},
   };
-  await catchFailure(runContext.failures, "The run", () => updateStore(runContext));
+  await catchFailure(runContext.failures, "The run", async () => {
+    await updateStore(runContext);
+    await context.saveFeedFailures?.(runContext.feedFailures);
+  });
   if (onlyWhenActive && !counter.count && !changed && !runContext.failures.length) return;
   const stored = await context.docs.read(statusKey);
   const failure = runContext.failures.join("; ");
