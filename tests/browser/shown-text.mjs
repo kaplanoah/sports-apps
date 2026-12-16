@@ -6,9 +6,11 @@
  */
 export async function listShownTexts(page) {
   // A page still loading has no body until its parser reaches it, and a page held on its code
-  // finishes parsing well before it fires DOMContentLoaded.
-  await page.waitForFunction(() => document.readyState !== "loading");
-  return page.evaluate(() => {
+  // finishes parsing well before it fires DOMContentLoaded. The check and the read are one call, so
+  // a navigation can't commit between them.
+  const texts = await page.waitForFunction(() => {
+    if (document.readyState === "loading") return null;
+
     /** @param {Element} element */
     const isScreenReaderOnly = (element) => {
       const box = element.getBoundingClientRect();
@@ -33,4 +35,5 @@ export async function listShownTexts(page) {
     }
     return [...blocks].map((block) => block.textContent.replace(/\s+/g, " ").trim());
   });
+  return /** @type {string[]} */ (await texts.jsonValue());
 }
