@@ -43,6 +43,17 @@ export const isMintedId = (type, id) =>
 export const isRecordId = (type, id) =>
   (typeof id === "string" && VENDOR_ID.test(id)) || isMintedId(type, id);
 
+/**
+ * @param {unknown} type
+ * @returns {type is "game" | "player"}
+ */
+export const isRecordType = (type) =>
+  typeof type === "string" && Object.hasOwn(MINTED_PREFIXES, type);
+
+// Where a page asks for the ID the store keeps a record under, by any ID it has for it, like an old
+// notification's.
+export const RECORD_ID_PATH = "record-id";
+
 /** @param {unknown} path */
 export function isStoreDocumentPath(path) {
   if (typeof path !== "string") return false;

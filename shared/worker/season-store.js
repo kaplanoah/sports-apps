@@ -19,7 +19,10 @@ import { isSameJson } from "../page/compare.js";
 import { readEasternDay } from "../page/days.js";
 import {
   CURRENT_SEASON_PATH,
+  RECORD_ID_PATH,
   STATUS_PATH,
+  isRecordId,
+  isRecordType,
   isStoreDocumentPath,
   isStoreName,
 } from "../page/store-path.js";
@@ -391,6 +394,7 @@ export function createSeasonStore(league) {
         }
         return response;
       }
+      if (pathname === `/${RECORD_ID_PATH}`) return this.serveRecordId(request, searchParams);
       if (this.readDetail && !pathname.startsWith("/store/")) {
         if (request.method !== "GET") return respondMethodNotAllowed(["GET"]);
         const response = await this.readDetail(new URL(request.url));
@@ -401,6 +405,17 @@ export function createSeasonStore(league) {
       if (request.method !== "GET") return respondMethodNotAllowed(["GET"]);
       if (path.id === undefined) return this.listDocs(path.collection, searchParams);
       return this.readDoc(`${path.collection}/${path.id}`);
+    }
+
+    // Answers the ID the store keeps a record under for any ID the ledger holds for it, and an ID
+    // it doesn't hold as it is, so a page can open what an old link names.
+    async serveRecordId(request, searchParams) {
+      if (request.method !== "GET") return respondMethodNotAllowed(["GET"]);
+      const type = searchParams.get("type");
+      const id = searchParams.get("id");
+      if (!isRecordType(type) || !isRecordId(type, id))
+        return respondError(400, "invalid_argument", "Name a game or player and its ID.");
+      return respondJson({ id: await this.recordIds.resolve(type, id) });
     }
 
     async acceptWatcher(request) {

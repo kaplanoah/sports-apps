@@ -1716,3 +1716,67 @@ test("a store on the league's IDs asks the league by a record's own ID, whatever
   assert.equal(await lookup.readEligible("game", "league", "777"), null);
   assert.equal(await createRecordIds(lookup, "league").nameLeagueId("game", "777"), "777");
 });
+
+/**
+ * A WNBA store whose ledger keeps a game under a minted ID, beside the league's ID for it.
+ * @param {string} leagueId
+ * @param {string} mintedId
+ */
+async function createMintedStore(leagueId, mintedId) {
+  const { ctx } = createDurableObjectContext();
+  const Store = createSeasonStore({
+    identity: wnbaIdentityPolicy,
+    createLoadSnapshot: () => async () => ({ season: 2026 }),
+    loadCurrentSnapshot: async () => ({ season: 2026 }),
+    readUpdates: async () => null,
+    saveSnapshot: async () => {},
+    describeSnapshotStatus: () => ({}),
+    choosePollDelay: () => 60000,
+    listNotifications: () => [],
+  });
+  const store = new Store(ctx, {});
+  await store.identities.lookup.save([
+    {
+      type: "game",
+      vendor: "wnba",
+      vendorId: leagueId,
+      internalId: mintedId,
+      facts: { ...createGame(mintedId), season: 2026, isCupFinal: false },
+      evidence: { method: "existing-id" },
+    },
+  ]);
+  return store;
+}
+
+/** @param {any} store @param {string} query */
+const askRecordId = (store, query) =>
+  store.fetch(new Request(`https://store.example/record-id?${query}`));
+
+test("a store answers the minted ID a record is kept under, for the league's ID or the minted one", async () => {
+  const store = await createMintedStore("1022600001", "g_5f2a9c41d07e");
+  for (const id of ["1022600001", "g_5f2a9c41d07e"]) {
+    const response = await askRecordId(store, `type=game&id=${id}`);
+    assert.equal(response.status, 200);
+    assert.deepEqual(await response.json(), { id: "g_5f2a9c41d07e" });
+  }
+  assert.deepEqual(await (await askRecordId(store, "type=game&id=1022600002")).json(), {
+    id: "1022600002",
+  });
+});
+
+test("a store's record ID route takes only a GET naming a game or player and its record ID", async () => {
+  const store = await createMintedStore("1022600001", "g_5f2a9c41d07e");
+  for (const query of [
+    "type=game&id=status",
+    "type=game&id=p_5f2a9c41d07e",
+    "type=team&id=1022600001",
+    "type=constructor&id=1022600001",
+    "id=1022600001",
+    "type=game",
+  ])
+    assert.equal((await askRecordId(store, query)).status, 400, query);
+  const posted = await store.fetch(
+    new Request("https://store.example/record-id?type=game&id=1022600001", { method: "POST" }),
+  );
+  assert.equal(posted.status, 405);
+});

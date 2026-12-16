@@ -193,7 +193,29 @@ test("an app's own read gets the Worker's bindings, so it can read the store", a
   assert.deepEqual(handed, [["NYL", "the store"]]);
 });
 
-const DATA_PATHS = ["/box-score", "/store/seasons/2026", "/watch", "/push/key"];
+const DATA_PATHS = ["/box-score", "/store/seasons/2026", "/watch", "/push/key", "/record-id"];
+
+test("a page's ask for a record's ID goes to the store, as the store names it", async () => {
+  /** @type {string[]} */
+  const forwarded = [];
+  const worker = createAppWorker({
+    name: "wnba",
+    pageFiles: PAGE_FILES,
+    forwardToStore: (request, env, storePath) => {
+      forwarded.push(`${storePath}${new URL(request.url).search}`);
+      return answerOk();
+    },
+    readStoreHealth: storeAnswers,
+  });
+
+  const response = await worker.fetch(
+    new Request("https://worker.example/key/record-id?type=game&id=1022600001"),
+    { APP_KEY: "key" },
+  );
+
+  assert.equal(response.status, 200);
+  assert.deepEqual(forwarded, ["/record-id?type=game&id=1022600001"]);
+});
 
 test("without an access code, the page and its data open as they always have", async () => {
   const env = { APP_KEY: "key" };
