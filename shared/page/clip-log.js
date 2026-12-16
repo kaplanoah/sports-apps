@@ -95,8 +95,7 @@ function readTapTimes(button, openedAt) {
 
 /**
  * Logs a clip's open from `button`, then each step of `video`'s load, once each, until the next
- * open, while Diagnostics is on. It runs before the video is handed the clip, so no step comes
- * before it listens.
+ * open, while Diagnostics is on.
  * @param {HTMLVideoElement} video
  * @param {Element} button
  */
