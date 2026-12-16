@@ -11,7 +11,7 @@ import {
   nameEspnStandingsRequest,
   readEspnStandingsTables,
 } from "../../../../../shared/worker/espn-standings.js";
-import { findTeamCodeByEspnId } from "../../../page/js/teams.js";
+import { findTeamCodeByEspnId, TEAMS } from "../../../page/js/teams.js";
 
 /** @typedef {import("../../../../../shared/worker/espn-adapter.js").EspnCompetitionFacts} EspnCompetitionFacts */
 
@@ -30,7 +30,10 @@ export const nameStandingsRequest = (season) => nameEspnStandingsRequest(ESPN_SP
  * @param {any[] | undefined} savedStandings
  */
 export const readStandings = (answers, savedStandings) =>
-  readEspnStandingsTables(answers, savedStandings, { findTeam: findTeamCodeByEspnId });
+  readEspnStandingsTables(answers, savedStandings, {
+    findTeam: findTeamCodeByEspnId,
+    teams: Object.keys(TEAMS),
+  });
 
 const PHASES = { 1: "preseason", 2: "regular", 3: "playoffs", 5: "play-in" };
 const ROUNDS = { RD16: 1, QTR: 2, SEMI: 3, FINAL: 4 };

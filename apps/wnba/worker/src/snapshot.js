@@ -295,7 +295,7 @@ export function createSnapshotLoader({
    * @param {number} season
    * @param {{ onFailure: (reason: string) => void, onNextRead: (at: number) => void }} options
    */
-  async function readEspnStandingsTables(season, options) {
+  async function fetchEspnStandingsTables(season, options) {
     /** @param {boolean} isLeagueWide */
     const readTable = (isLeagueWide) => {
       const url = WNBASnapshot.ESPN_STANDINGS_REQUEST(season, { isLeagueWide });
@@ -390,7 +390,7 @@ export function createSnapshotLoader({
   async function readEspnSeasonReads(season, responses, saved, snapshot, status) {
     const standings =
       "standings" in status.failures && hasSeasonBegun(snapshot, saved.schedule)
-        ? await readEspnStandingsTables(season, {
+        ? await fetchEspnStandingsTables(season, {
             onFailure: status.noteFailure("espnStandings"),
             onNextRead: status.noteNextRead,
           }).catch(noteFailedRead(status, "espnStandings"))

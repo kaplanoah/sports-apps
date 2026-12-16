@@ -11,6 +11,7 @@ import {
 import { mapById } from "../page/js/nearest-games.js";
 import { nameGamePart, readEspnSeason } from "../worker/src/adapters/espn-season.js";
 import { nameSummaryRequest } from "../worker/src/adapters/lead.js";
+import { findTeamCodeByEspnId } from "../page/js/teams.js";
 import { createSnapshotLoader } from "../worker/src/snapshot.js";
 import { SeasonStore } from "../worker/src/store.js";
 import { createDurableObjectContext } from "../../../tests/durable-object-context.js";
@@ -665,4 +666,32 @@ test("ESPN's standings stand in only while its tables list every team once, each
     null,
   );
   assert.equal(withoutPlace.recordParts.standings, undefined);
+});
+
+test("ESPN's WNBA standings take each team's record from the league-wide table and its conference place from the conference one", async () => {
+  const { reads } = await readMorningSeason();
+  const [leader, ...rest] = reads.record.standings;
+  const record = { ...reads.record, standings: [{ ...leader, wins: leader.wins - 1 }, ...rest] };
+  const league = structuredClone(ESPN_SEASON.standings.league);
+  const [first] = league.standings.entries;
+  /** @param {string} name @param {string} value */
+  const setStat = (name, value) => {
+    first.stats.find((/** @type {any} */ stat) => stat.name === name).displayValue = value;
+  };
+  setStat("clincher", "e");
+  setStat("streak", "L9");
+  setStat("gamesBehind", "2");
+  const { recordParts } = await readEspnSeason(
+    { ...reads, record, standings: { ...reads.standings, league } },
+    null,
+  );
+  const listed = recordParts.standings.find(
+    (/** @type {any} */ row) => row.team === findTeamCodeByEspnId(String(first.team.id)),
+  );
+  const saved = reads.record.standings.find((/** @type {any} */ row) => row.team === listed.team);
+  assert.equal(listed.clinch, "o");
+  assert.equal(listed.streak, "L 9");
+  assert.equal(listed.gamesBack, 2);
+  assert.equal(listed.conferencePlace, saved.conferencePlace);
+  assert.equal(listed.conferenceGamesBack, saved.conferenceGamesBack);
 });

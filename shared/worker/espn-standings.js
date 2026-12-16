@@ -138,16 +138,17 @@ function readMargin(row) {
 }
 
 /**
- * @param {any} row a conference table's row
+ * @param {any} row the team's row in the table that places the league's teams
+ * @param {any} conferenceRow the team's row in its conference's table
  * @param {(clincher: string | null) => string | null} readClinch
  */
-const readConferenceRow = (row, readClinch) => ({
+const readStandingsRow = (row, conferenceRow, readClinch) => ({
   team: row.team,
-  conference: CONFERENCES[/** @type {keyof typeof CONFERENCES} */ (row.group)],
+  conference: CONFERENCES[/** @type {keyof typeof CONFERENCES} */ (conferenceRow.group)],
   wins: row.wins,
   losses: row.losses,
-  conferencePlace: row.seed,
-  conferenceGamesBack: row.gamesBack,
+  conferencePlace: conferenceRow.seed,
+  conferenceGamesBack: conferenceRow.gamesBack,
   clinch: readClinch(row.clincher),
   streak: row.streak,
   lastTen: row.lastTen,
@@ -165,32 +166,36 @@ const listsEachTeamOnce = (rows, teams) =>
   rows.every((row) => teams.has(row.team) && row.seed !== null);
 
 // A table missing a team would drop that team's row from the standings the store saves, so ESPN's
-// count only when each table lists every team once, the saved ones too, each with its place and in
-// a conference.
+// count only when each table lists every team once, each with its place and in a conference: every
+// team the league names, and every team the saved standings hold.
 /**
  * @param {any[]} conferenceRows
  * @param {any[] | undefined} leagueRows
- * @param {any[] | undefined} savedStandings
+ * @param {string[]} expectedTeams
  */
-function isWholeTable(conferenceRows, leagueRows, savedStandings) {
+function isWholeTable(conferenceRows, leagueRows, expectedTeams) {
   const teams = new Set(conferenceRows.map((row) => row.team));
   const tables = leagueRows ? [conferenceRows, leagueRows] : [conferenceRows];
   return (
     teams.size > 0 &&
     conferenceRows.every((row) => Object.hasOwn(CONFERENCES, row.group)) &&
     tables.every((rows) => listsEachTeamOnce(rows, teams)) &&
-    (savedStandings ?? []).every((row) => teams.has(row.team))
+    expectedTeams.every((team) => teams.has(team))
   );
 }
 
-/** @param {any[]} rows @param {any[]} leagueRows */
-function placeLeagueWide(rows, leagueRows) {
-  const byTeam = new Map(leagueRows.map((row) => [row.team, row]));
-  return rows
+/**
+ * @param {any[]} conferenceRows
+ * @param {any[]} leagueRows
+ * @param {(clincher: string | null) => string | null} readClinch
+ */
+function placeLeagueWide(conferenceRows, leagueRows, readClinch) {
+  const conferenceRowByTeam = new Map(conferenceRows.map((row) => [row.team, row]));
+  return leagueRows
     .map((row) => ({
-      ...row,
-      place: byTeam.get(row.team).seed,
-      gamesBack: byTeam.get(row.team).gamesBack,
+      ...readStandingsRow(row, conferenceRowByTeam.get(row.team), readClinch),
+      place: row.seed,
+      gamesBack: row.gamesBack,
     }))
     .sort((first, second) => first.place - second.place);
 }
@@ -208,24 +213,27 @@ const compareConferencePlaces = (first, second) =>
  * @param {any[] | undefined} savedStandings
  * @param {object} league
  * @param {(id: string) => string | null} league.findTeam
+ * @param {string[]} [league.teams] the teams every season of the league has, for each table to list
  * @param {(clincher: string | null) => string | null} [league.readClinch] the league's letter for
  *   how a team clinched or was eliminated, ESPN's unless the league writes its own
  */
 export function readEspnStandingsTables(
   answers,
   savedStandings,
-  { findTeam, readClinch = (clincher) => clincher },
+  { findTeam, teams = [], readClinch = (clincher) => clincher },
 ) {
   if (!answers) return { standings: null, rejected: 0 };
   const conferences = readEspnStandings(answers.conferences, findTeam);
   const league = answers.league ? readEspnStandings(answers.league, findTeam) : null;
   const rejected = conferences.rejected + (league?.rejected ?? 0);
-  if (!isWholeTable(conferences.rows, league?.rows, savedStandings))
+  const expectedTeams = [...teams, ...(savedStandings ?? []).map((row) => row.team)];
+  if (!isWholeTable(conferences.rows, league?.rows, expectedTeams))
     return { standings: null, rejected };
-  const rows = conferences.rows.map((row) => readConferenceRow(row, readClinch));
   const standings = league
-    ? placeLeagueWide(rows, league.rows)
-    : rows.sort(compareConferencePlaces);
+    ? placeLeagueWide(conferences.rows, league.rows, readClinch)
+    : conferences.rows
+        .map((row) => readStandingsRow(row, row, readClinch))
+        .sort(compareConferencePlaces);
   const isNewer = countGamesPlayed(standings) > countGamesPlayed(savedStandings);
   return { standings: isNewer ? standings : null, rejected };
 }

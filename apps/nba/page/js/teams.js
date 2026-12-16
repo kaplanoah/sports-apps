@@ -2,7 +2,7 @@ import { createTeamFinder } from "#shared/team-finder.js";
 
 // Keyed by the league's own three-letter codes. `id` is the league's team ID, and `espnId` is
 // ESPN's, which its scoreboards and standings name teams by.
-const TEAMS = {
+export const TEAMS = {
   ATL: { id: 1610612737, espnId: 1, city: "Atlanta", name: "Hawks" },
   BOS: { id: 1610612738, espnId: 2, city: "Boston", name: "Celtics" },
   BKN: { id: 1610612751, espnId: 17, city: "Brooklyn", name: "Nets" },

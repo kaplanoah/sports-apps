@@ -7,6 +7,7 @@ import {
   readNbaGames,
   readStandings,
 } from "../worker/src/adapters/espn-season.js";
+import { findTeamCodeByEspnId } from "../page/js/teams.js";
 
 /** @param {string} name */
 const readFixture = (name) =>
@@ -158,9 +159,12 @@ test("ESPN's NBA standings stand in only while they list every team once, each w
     entry.stats.find((/** @type {any} */ stat) => stat.name === "playoffSeed").displayValue = "-";
     return [entry, ...entries];
   });
-  const missing = changeEast(([, ...entries]) => entries);
-  for (const answers of [listedTwice, unplaced, missing])
+  for (const answers of [listedTwice, unplaced])
     assert.equal(readStandings(answers, behind).standings, null);
+  const missing = changeEast(([, ...entries]) => entries);
+  const missingTeam = findTeamCodeByEspnId(String(east.standings.entries[0].team.id));
+  for (const saved of [undefined, behind.filter((row) => row.team !== missingTeam)])
+    assert.equal(readStandings(missing, saved).standings, null);
   assert.equal(
     readStandings(SEASON.standings, [...behind, { ...leader, team: "SEA" }]).standings,
     null,
