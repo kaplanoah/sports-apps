@@ -89,6 +89,7 @@
     "tests/access.test.js",
     "tests/app-worker.test.js",
     "tests/background-job.test.js",
+    "tests/basketball-season.test.js",
     "tests/beta-claim.test.js",
     "tests/bracket-standings-log.test.js",
     "tests/bracket-standings.test.js",

@@ -265,6 +265,42 @@ test("a store's ID mode switching takes effect at its next write without a resta
   assert.equal((await store.identities.readStatus()).errors, 1);
 });
 
+test("a store on the league's IDs names each record by the league's ID and mints none", async () => {
+  const { ctx, stored } = createDurableObjectContext();
+  const lookup = new HeldModeStore(ctx, {}, OPTIONS).identities.lookup;
+  const ids = await lookup.nameStoreIds("game", [
+    { vendorId: "1022600001", facts: { season: 2026 } },
+    { vendorId: "1022600002" },
+  ]);
+  assert.deepEqual(
+    [...ids],
+    [
+      ["1022600001", "1022600001"],
+      ["1022600002", "1022600002"],
+    ],
+  );
+  assert.equal([...stored.keys()].filter((key) => key.startsWith("identity:")).length, 0);
+});
+
+test("a store on minted IDs names each record by the ledger's ID, minting one only for a record it hasn't seen", async () => {
+  const { ctx, stored } = createDurableObjectContext();
+  stored.set(nameIdentityModeKey("nba"), "internal");
+  const lookup = new HeldModeStore(ctx, {}, OPTIONS).identities.lookup;
+  const known = await lookup.discover({ type: "game", vendor: "nba", vendorId: "1022600001" });
+  const records = [
+    { vendorId: "1022600001", facts: { season: 2026 } },
+    { vendorId: "1022600002", facts: { season: 2026 } },
+    { vendorId: "1022600002", facts: { season: 2026 } },
+  ];
+  const first = await lookup.nameStoreIds("game", records);
+  const minted = first.get("1022600002");
+  assert.equal(first.get("1022600001"), known);
+  assert.match(minted, /^g_[0-9a-f]{12}$/);
+  assert.equal(first.size, 2);
+  assert.equal(await lookup.read("game", "nba", "1022600002"), minted);
+  assert.deepEqual([...(await lookup.nameStoreIds("game", records))], [...first]);
+});
+
 test("discovery under a held internal ID mode resets coverage as an opaque-ID league's does", async () => {
   for (const mode of ["vendor", "internal"]) {
     const { ctx, stored } = createDurableObjectContext();

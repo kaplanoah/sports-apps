@@ -123,6 +123,10 @@ function createStore() {
       if (refusing.identity) throw new Error("The identity ledger failed");
       return store.identities.lookup.readEligible(type, vendor, id);
     },
+    nameStoreIds: (
+      /** @type {"game" | "player"} */ type,
+      /** @type {{ vendorId: string, facts: object }[]} */ records,
+    ) => store.identities.lookup.nameStoreIds(type, records),
   };
   store = new SeasonStore(
     ctx,

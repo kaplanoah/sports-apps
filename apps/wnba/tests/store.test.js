@@ -9,6 +9,9 @@ import { createDeferred } from "../../../tests/deferred.js";
 import { createDurableObjectContext } from "../../../tests/durable-object-context.js";
 import { createMemoryStorage, FAILED_FEED_WAIT_MS } from "../../../shared/worker/feed-keeper.js";
 import { readAfternoonEspn } from "./espn-fixtures.js";
+import { createIdentityLookup, nameIdentityModeKey } from "../../../shared/worker/identity.js";
+import { listSeasonGames } from "../../../shared/worker/basketball-season.js";
+import { isMintedId, VENDOR_ID } from "../../../shared/page/store-path.js";
 
 for (const withHistory of [false, true]) {
   test(`${withHistory ? "active" : "idle"} history reports only background work that ran to Diagnostics`, async () => {
@@ -72,6 +75,62 @@ test("the real league store saves confirmed playoff reminder facts from its snap
     },
   );
 });
+
+/**
+ * The id of each game a stored document names: anything with an id and a start.
+ * @param {unknown} value
+ * @returns {string[]}
+ */
+const listNamedGameIds = (value) =>
+  value && typeof value === "object"
+    ? [
+        ...("id" in value && "start" in value ? [String(value.id)] : []),
+        ...Object.values(value).flatMap(listNamedGameIds),
+      ]
+    : [];
+
+const isGameDocument = (key) => /^(seasons|schedules|meetings)\//.test(key);
+
+/** @param {Map<string, unknown>} stored */
+const listStoredGameIds = (stored) =>
+  [...stored]
+    .filter(([key]) => isGameDocument(key))
+    .flatMap(([, value]) => listNamedGameIds(value))
+    .sort();
+
+for (const mode of ["vendor", "internal"]) {
+  test(`a store on ${mode === "vendor" ? "the league's" : "minted"} IDs saves every game by the ledger's ID for it, in each document, from one update to the next`, async () => {
+    const fixture = JSON.parse(
+      readFileSync(new URL("./fixtures/2026-09-30-afternoon.json", import.meta.url), "utf8"),
+    );
+    const { preview } = JSON.parse(
+      readFileSync(new URL("./fixtures/2026-10-01-games.json", import.meta.url), "utf8"),
+    );
+    const now = Date.parse(fixture.now);
+    const responses = { ...fixture.responses, schedule: preview.schedule };
+    const feeds = {
+      [REQUESTS.scoreboard]: responses.scoreboard,
+      [REQUESTS.schedule]: responses.schedule,
+      [REQUESTS.bracket(fixture.season)]: responses.bracket,
+      [REQUESTS.standings(fixture.season)]: responses.standings,
+    };
+    const fetchImpl = async (url) =>
+      url in feeds ? Response.json(feeds[url]) : new Response("", { status: 404 });
+    const { ctx, stored } = createDurableObjectContext();
+    stored.set(nameIdentityModeKey("wnba"), mode);
+    await new SeasonStore(ctx, {}, { now: () => now, fetchImpl }).updateSeason();
+    const lookup = createIdentityLookup(ctx.storage, "wnba");
+    const league = buildSnapshot(responses, { season: fixture.season, now });
+    const leagueIds = new Set(listSeasonGames(league).map((game) => game.id));
+    const ids = await Promise.all([...leagueIds].map((id) => lookup.read("game", "wnba", id)));
+    const saved = listStoredGameIds(stored);
+    assert.ok([...stored.keys()].some((key) => key.startsWith("meetings/")));
+    assert.deepEqual([...new Set(saved)].sort(), ids.sort());
+    assert.ok(ids.every((id) => (mode === "vendor" ? VENDOR_ID.test(id) : isMintedId("game", id))));
+    await new SeasonStore(ctx, {}, { now: () => now + 60_000, fetchImpl }).updateSeason();
+    assert.deepEqual(listStoredGameIds(stored), saved);
+  });
+}
 
 test("the real league store keeps what its last update saved when a reminder verification can't read the schedule", async () => {
   const fixture = JSON.parse(

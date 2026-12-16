@@ -180,6 +180,65 @@ export function describeSeasonParts(listedGames, series, { teams, countWinsNeede
   };
 }
 
+/**
+ * @typedef {object} SeasonGameParts the parts of a basketball season's snapshot that name games
+ * @property {any[]} games
+ * @property {any[]} nearestGames
+ * @property {any[]} schedule
+ * @property {any[] | null} series
+ * @property {string[]} behindGames
+ * @property {any[]} followedBehindGames
+ */
+
+/**
+ * Every game a season's snapshot names, the schedule's first, as each part has it. A series names
+ * its next game by its id and start alone.
+ * @param {SeasonGameParts} snapshot
+ */
+export const listSeasonGames = (snapshot) => [
+  ...snapshot.schedule,
+  ...snapshot.games,
+  ...snapshot.nearestGames,
+  ...snapshot.followedBehindGames,
+  ...(snapshot.series ?? []).flatMap((series) => (series.nextGame ? [series.nextGame] : [])),
+];
+
+/**
+ * The id the store keeps a game of the season under.
+ * @param {Map<string, string>} ids the store's id for each game, by the league's
+ * @param {string} id the league's id for the game
+ */
+export function readStoreGameId(ids, id) {
+  const named = ids.get(id);
+  if (named === undefined) throw new Error("The store has no id for a game of the season");
+  return named;
+}
+
+/**
+ * A season's snapshot with each game named by the id the store keeps it under, in every part that
+ * names one.
+ * @template {SeasonGameParts} T
+ * @param {T} snapshot
+ * @param {Map<string, string>} ids the store's id for each game, by the league's
+ * @returns {T}
+ */
+export function renameSeasonGames(snapshot, ids) {
+  const rename = (/** @type {string} */ id) => readStoreGameId(ids, id);
+  const renameGame = (/** @type {any} */ game) => ({ ...game, id: rename(game.id) });
+  return {
+    ...snapshot,
+    games: snapshot.games.map(renameGame),
+    nearestGames: snapshot.nearestGames.map(renameGame),
+    schedule: snapshot.schedule.map(renameGame),
+    series:
+      snapshot.series?.map((series) =>
+        series.nextGame ? { ...series, nextGame: renameGame(series.nextGame) } : series,
+      ) ?? null,
+    behindGames: snapshot.behindGames.map(rename),
+    followedBehindGames: snapshot.followedBehindGames.map(renameGame),
+  };
+}
+
 const POLL_LIVE_MS = 15 * 1000;
 // The last minutes of the 4th quarter and all of overtime are followed as fast as the Worker's
 // copy of the scoreboard turns over.

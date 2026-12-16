@@ -14,7 +14,12 @@ import {
 } from "../../../../shared/worker/espn-adapter.js";
 import { createEspnMonthReader, formatEspnMonth } from "../../../../shared/worker/espn-months.js";
 import { trimEspnStandings } from "../../../../shared/worker/espn-standings.js";
-import { SNAPSHOT_REUSE_MS } from "../../../../shared/worker/basketball-season.js";
+import {
+  listSeasonGames,
+  readStoreGameId,
+  renameSeasonGames,
+  SNAPSHOT_REUSE_MS,
+} from "../../../../shared/worker/basketball-season.js";
 import { createReusedLoader, LIVE_CACHE_SECONDS } from "../../../../shared/worker/upstream.js";
 import { createBackupReader } from "./backup-probe.js";
 import { createGameEnds } from "./game-ends.js";
@@ -23,6 +28,7 @@ import { createEspnGameReader, readEndTime } from "./adapters/lead.js";
 import { listUpcomingMeetings } from "./adapters/preview.js";
 import { nameSchedulePath, nameSeasonPath } from "../../../../shared/page/store-path.js";
 import { fetchEspnDay, fetchEspnJson, fetchWnbaJson } from "./wnba.js";
+import { identityPolicy } from "./identity-policy.js";
 
 const HOUR_MS = 60 * 60 * 1000;
 const DAY_MS = 24 * HOUR_MS;
@@ -101,6 +107,36 @@ const hasSeasonBegun = (snapshot, savedSchedule) =>
   snapshot.listsSeason
     ? !snapshot.isBeforeSeason
     : (savedSchedule?.games ?? []).some((game) => game.state !== "pre");
+
+/**
+ * What the ledger keeps of a game the store names, from the league's game as built. A series names
+ * its next game by its id and start alone.
+ * @param {any} game
+ * @param {number} season
+ */
+const describeGameFacts = (game, season) => ({
+  ...identityPolicy.readGameFacts(game, season),
+  ...(game.away?.team && { away: game.away.team }),
+  ...(game.home?.team && { home: game.home.team }),
+  ...(game.start && { start: game.start }),
+});
+
+/**
+ * Each pair's meetings with each game named by the store's id for it, from the schedule the season
+ * was named from.
+ * @param {ReturnType<typeof listUpcomingMeetings>} pairs
+ * @param {Map<string, string> | null} ids
+ */
+const renameMeetings = (pairs, ids) =>
+  ids
+    ? pairs.map((pair) => ({
+        ...pair,
+        meetings: (pair.meetings ?? []).map((game) => ({
+          ...game,
+          id: readStoreGameId(ids, game.id),
+        })),
+      }))
+    : pairs;
 
 /** @param {Map<string, string>} ends */
 const addEnd = (ends) => (/** @type {any} */ game) =>
@@ -369,6 +405,22 @@ export function createSnapshotLoader({
     }
   }
 
+  // The store names each of the league's games by the id the ledger keeps for it, so every read
+  // after the build names a game as the store does.
+  /** @param {ReturnType<typeof WNBASnapshot.buildSnapshot>} built */
+  async function nameSeasonGames(built) {
+    if (!identityLookup) return { built, ids: null };
+    /** @type {Map<string, string>} */
+    const ids = await identityLookup.nameStoreIds(
+      "game",
+      listSeasonGames(built).map((game) => ({
+        vendorId: game.id,
+        facts: describeGameFacts(game, built.season),
+      })),
+    );
+    return { built: renameSeasonGames(built, ids), ids };
+  }
+
   /**
    * @param {number} season
    * @param {number} requestedAt
@@ -376,7 +428,9 @@ export function createSnapshotLoader({
    */
   async function fetchSnapshot(season, requestedAt, verify = false) {
     const { responses, saved, status } = await fetchResponses(season, verify);
-    const built = WNBASnapshot.buildSnapshot(responses, { season, now: requestedAt });
+    const { built, ids } = await nameSeasonGames(
+      WNBASnapshot.buildSnapshot(responses, { season, now: requestedAt }),
+    );
     const reads = saved && (await readEspnSeasonReads(season, responses, saved, built, status));
     const ends = await gameEnds.readEnds(listWatchedGames(built, reads));
     const espn = reads && (await readEspnCopy(reads, ends, status));
@@ -401,7 +455,7 @@ export function createSnapshotLoader({
       },
       nextReadAt,
       failures: coverageGap ? { ...failures, backup: coverageGap } : failures,
-      meetings: listUpcomingMeetings(responses.schedule, snapshot),
+      meetings: renameMeetings(listUpcomingMeetings(responses.schedule, snapshot), ids),
     };
   }
 
