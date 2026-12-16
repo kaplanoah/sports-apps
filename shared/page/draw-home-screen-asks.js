@@ -22,7 +22,8 @@ const TIP_TITLE = "Use this site like an app";
 const BENEFIT = "It'll open full screen, without the browser's bars";
 
 // The browser's own Share, Page menu, Add to Home Screen, and menu buttons, copied so people find
-// them.
+// them. The Page menu's and Add to Home Screen's sit lower in their squares than Safari's, so their
+// ink centers on their words' capitals.
 const SHARE_GLYPH = `<svg
   class="share-glyph"
   viewBox="0 0 24 24"
@@ -38,9 +39,9 @@ const SHARE_GLYPH = `<svg
 </svg>`;
 const PAGE_MENU_GLYPH = `<svg class="page-menu-glyph" viewBox="0 0 24 24" fill="currentColor" aria-hidden="true">
   <path
-    d="M5.25 2H11a1.5 1.5 0 0 1 1.5 1.5v1.93a1.6 1.6 0 1 1 0 2.64V10a1.5 1.5 0 0 1-1.5 1.5H5.25A1.5 1.5 0 0 1 3.75 10V7.75a1.6 1.6 0 1 0 0-2V3.5A1.5 1.5 0 0 1 5.25 2Z"
+    d="M5.25 2.75H11a1.5 1.5 0 0 1 1.5 1.5v1.93a1.6 1.6 0 1 1 0 2.64V10.75a1.5 1.5 0 0 1-1.5 1.5H5.25A1.5 1.5 0 0 1 3.75 10.75V8.5a1.6 1.6 0 1 0 0-2V4.25A1.5 1.5 0 0 1 5.25 2.75Z"
   />
-  <path d="M4.85 14.5h14.3a1.1 1.1 0 0 1 0 2.2H4.85a1.1 1.1 0 0 1 0-2.2ZM4.85 19.65h9.2a1.1 1.1 0 0 1 0 2.2h-9.2a1.1 1.1 0 0 1 0-2.2Z" />
+  <path d="M4.85 15.25h14.3a1.1 1.1 0 0 1 0 2.2H4.85a1.1 1.1 0 0 1 0-2.2ZM4.85 20.4h9.2a1.1 1.1 0 0 1 0 2.2h-9.2a1.1 1.1 0 0 1 0-2.2Z" />
 </svg>`;
 const ADD_GLYPH = `<svg
   class="add-glyph"
@@ -51,8 +52,8 @@ const ADD_GLYPH = `<svg
   stroke-linecap="round"
   aria-hidden="true"
 >
-  <path d="M7 3.75h10A3.25 3.25 0 0 1 20.25 7v10A3.25 3.25 0 0 1 17 20.25H7A3.25 3.25 0 0 1 3.75 17V7A3.25 3.25 0 0 1 7 3.75Z" />
-  <path d="M12 8.5v7M8.5 12h7" />
+  <path d="M7 4.5h10A3.25 3.25 0 0 1 20.25 7.75v10A3.25 3.25 0 0 1 17 21H7A3.25 3.25 0 0 1 3.75 17.75V7.75A3.25 3.25 0 0 1 7 4.5Z" />
+  <path d="M12 9.25v7M8.5 12.75h7" />
 </svg>`;
 const MENU_GLYPH = `<svg class="menu-glyph" viewBox="0 0 24 24" fill="currentColor" aria-hidden="true">
   <circle cx="12" cy="5" r="2" />

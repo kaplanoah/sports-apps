@@ -455,19 +455,29 @@ export async function checkSafariIconsInBox(page) {
 }
 
 /**
- * How far down its step each of Safari's icons in `container` carries its weight: the middle of its
- * ink, each pixel counted by how much ink it holds, in CSS pixels below the top of its word's first
- * letter, whose box spans its font's line.
+ * How far below its word's capitals' middle each of Safari's icons in `container` centers its ink,
+ * in CSS pixels.
  * @param {import("@playwright/test").Page} page
  * @param {string} container
  */
-const measureSafariIconWeights = (page, container) =>
+const measureSafariIconCentering = (page, container) =>
   page.evaluate(
     async ([selector, icons]) => {
       const scale = 8;
+      /** @param {OffscreenCanvas} canvas */
+      function findInkMiddleRow(canvas) {
+        const context = /** @type {OffscreenCanvasRenderingContext2D} */ (canvas.getContext("2d"));
+        const { data } = context.getImageData(0, 0, canvas.width, canvas.height);
+        const inkedRows = [];
+        for (let row = 0; row < canvas.height; row += 1) {
+          const rowData = data.subarray(row * canvas.width * 4, (row + 1) * canvas.width * 4);
+          if (rowData.some((value, at) => at % 4 === 3 && value > 0)) inkedRows.push(row);
+        }
+        return (inkedRows[0] + inkedRows[inkedRows.length - 1] + 1) / 2;
+      }
       /** @param {SVGSVGElement} svg */
-      async function findWeightMiddle(svg) {
-        const { width, height } = svg.getBoundingClientRect();
+      async function findIconMiddle(svg) {
+        const { top, width, height } = svg.getBoundingClientRect();
         const picture = /** @type {SVGSVGElement} */ (svg.cloneNode(true));
         picture.setAttribute("xmlns", "http://www.w3.org/2000/svg");
         picture.setAttribute("width", String(width * scale));
@@ -477,20 +487,28 @@ const measureSafariIconWeights = (page, container) =>
         image.src = `data:image/svg+xml,${encodeURIComponent(picture.outerHTML)}`;
         await image.decode();
         const canvas = new OffscreenCanvas(width * scale, height * scale);
-        const context = /** @type {OffscreenCanvasRenderingContext2D} */ (canvas.getContext("2d"));
-        context.drawImage(image, 0, 0);
-        const { data } = context.getImageData(0, 0, canvas.width, canvas.height);
-        let ink = 0;
-        let weightedRows = 0;
-        for (let at = 3; at < data.length; at += 4) {
-          const row = Math.floor((at - 3) / 4 / canvas.width);
-          ink += data[at];
-          weightedRows += data[at] * (row + 0.5);
-        }
-        return weightedRows / ink / scale;
+        /** @type {OffscreenCanvasRenderingContext2D} */ (canvas.getContext("2d")).drawImage(
+          image,
+          0,
+          0,
+        );
+        return top + findInkMiddleRow(canvas) / scale;
+      }
+      /** @param {Text} word */
+      function findBaseline(word) {
+        // A flex step makes its text an item of its own, so the mark joins the text in a wrapper
+        // that lays it out the same.
+        const wrapper = document.createElement("span");
+        const baselineMark = document.createElement("span");
+        baselineMark.style.display = "inline-block";
+        word.replaceWith(wrapper);
+        wrapper.append(baselineMark, word);
+        const baseline = baselineMark.getBoundingClientRect().bottom;
+        wrapper.replaceWith(word);
+        return baseline;
       }
       /** @param {SVGSVGElement} svg */
-      function findWordTop(svg) {
+      function findCapitalMiddle(svg) {
         const walker = document.createTreeWalker(
           /** @type {HTMLElement} */ (svg.parentElement),
           NodeFilter.SHOW_TEXT,
@@ -499,38 +517,44 @@ const measureSafariIconWeights = (page, container) =>
         let text = walker.nextNode();
         while (text && !text.textContent?.trim()) text = walker.nextNode();
         const word = /** @type {Text} */ (text);
-        const start = word.data.search(/\S/);
-        const letter = document.createRange();
-        letter.setStart(word, start);
-        letter.setEnd(word, start + 1);
-        return letter.getBoundingClientRect().top;
+        const style = getComputedStyle(/** @type {HTMLElement} */ (word.parentElement));
+        const fontSize = parseFloat(style.fontSize);
+        const canvas = new OffscreenCanvas(fontSize * 2 * scale, fontSize * 2 * scale);
+        const context = /** @type {OffscreenCanvasRenderingContext2D} */ (canvas.getContext("2d"));
+        context.scale(scale, scale);
+        context.font = style.font;
+        context.fillText(word.data.trim()[0], 0, fontSize * 1.5);
+        return findBaseline(word) + findInkMiddleRow(canvas) / scale - fontSize * 1.5;
       }
       /** @type {Record<string, number>} */
-      const weights = {};
+      const offsets = {};
       for (const icon of icons) {
         const svg = /** @type {SVGSVGElement} */ (document.querySelector(`${selector} .${icon}`));
-        weights[icon] =
-          svg.getBoundingClientRect().top - findWordTop(svg) + (await findWeightMiddle(svg));
+        offsets[icon] = (await findIconMiddle(svg)) - findCapitalMiddle(svg);
       }
-      return weights;
+      return offsets;
     },
     [container, SAFARI_ICONS],
   );
 
 /**
- * Safari's icons carry their weight at one height on their words, in the welcome and the settings'
- * box, though Share's tray sits low in its square and the Page menu's page high in its own.
+ * The Page menu's and Add to Home Screen's icons center their ink on their words level with Share's
+ * or up to half a pixel lower, never above, in the welcome and the settings' box, as the owner set
+ * them by eye.
  * @param {App} app
  */
-export async function checkSafariIconWeights({ page, openApp, openSettings }) {
+export async function checkSafariIconsBesideShare({ page, openApp, openSettings }) {
   await openApp(page, { isShowingWelcome: true });
-  const welcomeWeights = await measureSafariIconWeights(page, `${WELCOME} .welcome-step`);
+  const welcomeOffsets = await measureSafariIconCentering(page, `${WELCOME} .welcome-step`);
   await page.locator(WELCOME).getByRole("button", { name: "Continue in browser" }).click();
   await openSettings(page);
-  const boxWeights = await measureSafariIconWeights(page, "#homeScreenTip .home-screen-steps");
-  for (const weights of [welcomeWeights, boxWeights])
-    for (const icon of SAFARI_ICONS)
-      expect(Math.abs(weights[icon] - weights["share-glyph"]), icon).toBeLessThan(0.2);
+  const boxOffsets = await measureSafariIconCentering(page, "#homeScreenTip .home-screen-steps");
+  for (const offsets of [welcomeOffsets, boxOffsets])
+    for (const icon of ["page-menu-glyph", "add-glyph"]) {
+      const belowShare = offsets[icon] - offsets["share-glyph"];
+      expect(belowShare, icon).toBeGreaterThanOrEqual(0);
+      expect(belowShare, icon).toBeLessThan(0.5);
+    }
 }
 
 /**

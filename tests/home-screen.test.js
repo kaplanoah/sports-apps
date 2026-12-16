@@ -227,7 +227,7 @@ test("the Add to Home Screen icon's plus spans less than half its square, as Saf
   const icon = runInContext("ADD_GLYPH", context);
   const [, side, corner] = icon.match(/<path d="M[\d.]+ [\d.]+h([\d.]+)A([\d.]+)/).map(Number);
   const [, down, across] = icon
-    .match(/<path d="M12 [\d.]+v([\d.]+)M[\d.]+ 12h([\d.]+)"/)
+    .match(/<path d="M12 [\d.]+v([\d.]+)M[\d.]+ [\d.]+h([\d.]+)"/)
     .map(Number);
   const square = side + 2 * corner;
   assert.ok(

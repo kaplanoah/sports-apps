@@ -11,10 +11,10 @@ import {
   checkCaretPlaceOnTablet,
   checkHelpOpensWelcome,
   checkMenuDots,
-  checkSafariIconWeights,
   checkNoHelpWithoutTouch,
   checkPickKeepsWelcome,
   checkRiseAfterEarlyClose,
+  checkSafariIconsBesideShare,
   checkWelcomeRises,
   checkWelcomeClosesOnTap,
   checkWelcomeSwipesDown,
@@ -74,10 +74,10 @@ test.describe("on an iPhone, in the browser", () => {
     await checkCaretBeforeCode({ page, openApp, openSettings });
   });
 
-  test("Safari's icons carry their weight at one height on their words in the welcome and the settings' box", async ({
+  test("the Page menu's and Add to Home Screen's icons sit level with Share's on their words, or a touch lower, in the welcome and the settings' box", async ({
     page,
   }) => {
-    await checkSafariIconWeights({ page, openApp, openSettings });
+    await checkSafariIconsBesideShare({ page, openApp, openSettings });
   });
 });
 
