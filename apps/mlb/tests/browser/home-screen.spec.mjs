@@ -166,7 +166,7 @@ test.describe("on an iPhone, in the browser", () => {
     expect(nightGame.receding).toBe(nightGame.dim);
   });
 
-  test("Safari's icons sit as set by eye for Libre Franklin, 1.5px up in the welcome and Share 1px up in the settings' box", async ({
+  test("Safari's icons sit as set by eye, 1.5px up for Libre Franklin in the welcome and 1px down in the settings' box", async ({
     page,
   }) => {
     await openApp(page, { isShowingWelcome: true });
@@ -175,10 +175,11 @@ test.describe("on an iPhone, in the browser", () => {
       await expect(welcome.locator(`.welcome-step .${icon}`)).toHaveCSS("top", "-1.5px");
     await welcome.getByRole("button", { name: "Continue in browser" }).click();
     await openSettings(page);
-    await expect(page.locator("#homeScreenTip .home-screen-steps .share-glyph")).toHaveCSS(
-      "vertical-align",
-      "-1px",
-    );
+    for (const icon of ["page-menu-glyph", "share-glyph", "add-glyph"])
+      await expect(page.locator(`#homeScreenTip .home-screen-steps .${icon}`)).toHaveCSS(
+        "vertical-align",
+        "-1px",
+      );
   });
 
   test("the settings' box sets its buttons' names three quarters of a step over its caption's weight", async ({

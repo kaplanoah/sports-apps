@@ -195,15 +195,14 @@ test.describe("on an iPhone, in the browser", () => {
     );
   });
 
-  test("the settings' box's Share icon sits as set by eye for Barlow, 1.5px over the other icons' place", async ({
-    page,
-  }) => {
+  test("the settings' box's Safari icons sit as set by eye, each 1px down", async ({ page }) => {
     await openApp(page);
     await openSettings(page);
-    await expect(page.locator("#homeScreenTip .home-screen-steps .share-glyph")).toHaveCSS(
-      "vertical-align",
-      "-0.5px",
-    );
+    for (const icon of ["page-menu-glyph", "share-glyph", "add-glyph"])
+      await expect(page.locator(`#homeScreenTip .home-screen-steps .${icon}`)).toHaveCSS(
+        "vertical-align",
+        "-1px",
+      );
   });
 
   test("the settings' box sets its buttons' names a step over its caption's weight", async ({

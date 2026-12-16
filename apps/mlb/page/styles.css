@@ -1442,9 +1442,6 @@ body.kbd .rank-item .grip:focus {
   position: relative;
   top: -1.5px;
 }
-.home-screen-steps .share-glyph {
-  vertical-align: -1px;
-}
 /* The Home Screen box and Diagnostics, each a step from its role of MLB's own. */
 .home-screen-title {
   font-weight: calc(var(--type-detail-weight) + 100);
