@@ -41,7 +41,7 @@ const RESPONSES = AFTERNOON.responses;
 
 // ESPN's scoreboards and standings for the 2026 season.
 const ESPN_SEASON = JSON.parse(
-  readFileSync(`${import.meta.dirname}/fixtures/2026-12-15-espn-season.json`, "utf8"),
+  readFileSync(`${import.meta.dirname}/fixtures/2026-12-16-espn-season.json`, "utf8"),
 );
 
 // Where ESPN says the afternoon's games, and the day before's, were on.
@@ -960,6 +960,34 @@ for (const failsFirst of [false, true]) {
     assert.equal(countMonthReads(), completedReads);
   });
 }
+
+test("an ended month kept before ESPN's part of the season was saved is read once more", async () => {
+  const league = createLeague();
+  const storage = createMemoryStorage();
+  let now = Date.parse("2026-10-05T16:00:00Z");
+  const restart = () =>
+    createSnapshotLoader({ fetchImpl: league.fetchImpl, storage, now: () => now });
+  await restart().loadSnapshot(2026);
+  const month = "202609";
+  const request = NETWORKS_REQUEST(month);
+  const withoutSeason = trimNetworkAnswer(ESPN_SCOREBOARD.answers[request]);
+  for (const event of withoutSeason.events) delete event.season;
+  await storage.put(`networks:${month}`, {
+    edition: 2,
+    readAt: now,
+    answeredAt: now,
+    data: withoutSeason,
+    failure: null,
+  });
+  const countMonthReads = () => league.reads.filter((read) => read.url === request).length;
+  const before = countMonthReads();
+
+  await restart().loadSnapshot(2026);
+  now += 24 * HOUR_MS;
+  await restart().loadSnapshot(2026, { verify: true });
+
+  assert.equal(countMonthReads(), before + 1);
+});
 
 test("without ESPN's scoreboard, the games still show, with nowhere to watch them", async () => {
   const league = createLeague({ refuse: { networks: "error" } });

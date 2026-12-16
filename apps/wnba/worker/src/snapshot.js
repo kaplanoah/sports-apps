@@ -53,7 +53,7 @@ const nameAveragesRequest = (season) =>
 
 // Broadcast listings rarely change between ordinary season polls.
 export const NETWORKS_MS = 6 * 60 * 60 * 1000;
-const NETWORKS_EDITION = 2;
+const NETWORKS_EDITION = 3;
 
 const formatEspnMonth = (ms) => WNBASnapshot.formatEspnDay(ms).slice(0, 6);
 

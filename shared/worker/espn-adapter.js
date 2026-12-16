@@ -186,15 +186,11 @@ function readBackupGame(event, findTeam) {
 
 const ESPN_PLAYOFFS = 3;
 
-// ESPN hangs a season's playoff series between two teams on every game they play that season, so a
-// game ESPN puts in another part of the season keeps no series wins. A month stored without the
-// part of the season reads its series as it is.
+// ESPN hangs a season's playoff series between two teams on every game they play that season, so
+// only a game ESPN puts in its playoffs keeps its series wins.
 /** @param {any} event */
-function readPlayoffSeries(event) {
-  const seasonType = event.season?.type;
-  const isOutsidePlayoffs = seasonType != null && seasonType !== ESPN_PLAYOFFS;
-  return isOutsidePlayoffs ? undefined : event.competitions?.[0]?.series;
-}
+const readPlayoffSeries = (event) =>
+  event.season?.type === ESPN_PLAYOFFS ? event.competitions?.[0]?.series : undefined;
 
 // ESPN's series on a game counts each team's wins by the team's ESPN id.
 /** @param {any} event */

@@ -196,7 +196,7 @@ test("each league injury report has its own address", () => {
   );
 });
 
-const SEASON = readRecorded("2026-12-15-espn-season");
+const SEASON = readRecorded("2026-12-16-espn-season");
 const PLAYOFF_ID = "401918022";
 
 /** @param {any} answer @param {string} id */
@@ -343,30 +343,35 @@ test("ESPN's scores standing in for the league's carry each playoff team's serie
   );
 });
 
-test("only a game ESPN puts in its playoffs, or a month stored without the part of the season, keeps the series wins ESPN hangs on every game two teams play", () => {
-  /** @param {number | undefined} seasonType */
-  const readSeriesWins = (seasonType) => {
-    const month = structuredClone(SEASON.months["202610"]);
-    const event = findEvent(month, PLAYOFF_ID);
-    if (seasonType !== undefined) event.season = { type: seasonType };
-    const game = readEspnSeasonGames([month], findTeamCodeByEspnId).records.find(
-      (record) => record.id === PLAYOFF_ID,
-    );
-    const backup = readBackupGames({ answers: [month] }, findTeamCodeByEspnId).find(
-      (record) => record.start === game?.start,
-    );
-    return [game, backup].map((record) => [record?.home.seriesWins, record?.away.seriesWins]);
-  };
-  for (const seasonType of [3, undefined])
-    assert.deepEqual(readSeriesWins(seasonType), [
-      [2, 1],
-      [2, 1],
+test("only a game ESPN puts in its playoffs keeps the series wins ESPN hangs on every game two teams play", () => {
+  const months = Object.values(SEASON.months);
+  const games = readEspnSeasonGames(months, findTeamCodeByEspnId).records;
+  const backups = readBackupGames({ answers: months }, findTeamCodeByEspnId);
+  const events = months.flatMap((month) => month.events);
+  const outside = events.filter((event) => event.season.type !== 3 && event.competitions[0].series);
+  assert.ok(outside.length);
+  /** @param {any} event */
+  const readSeriesWins = (event) =>
+    [games.find((game) => game.id === event.id), backups[events.indexOf(event)]].map((game) => [
+      game?.home.seriesWins,
+      game?.away.seriesWins,
     ]);
-  for (const seasonType of [1, 2, 5])
-    assert.deepEqual(readSeriesWins(seasonType), [
+  for (const event of outside)
+    assert.deepEqual(readSeriesWins(event), [
       [null, null],
       [null, null],
     ]);
+  const playoff = findEvent(SEASON.months["202610"], PLAYOFF_ID);
+  assert.deepEqual(readSeriesWins(playoff), [
+    [2, 1],
+    [2, 1],
+  ]);
+  const unmarked = structuredClone(SEASON.months["202610"]);
+  delete findEvent(unmarked, PLAYOFF_ID).season;
+  const [game] = readEspnSeasonGames([unmarked], findTeamCodeByEspnId).records.filter(
+    (record) => record.id === PLAYOFF_ID,
+  );
+  assert.deepEqual([game.home.seriesWins, game.away.seriesWins], [null, null]);
 });
 
 test("ESPN's standings read one row for each team, under its conference or league-wide", () => {
