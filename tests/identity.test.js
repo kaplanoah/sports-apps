@@ -1647,33 +1647,37 @@ test("a superseded coverage revision cannot verify when its in-flight pass finis
 test("a reader's ID resolves through an eligible association, and a vendor is asked only by the ID it names the record by", async () => {
   const { ctx } = createDurableObjectContext();
   const lookup = createIdentityLookup(ctx.storage, "mlb");
-  const facts = createGame("g_minted", { gameNumber: 1 });
+  const facts = createGame("g_5f2a9c41d07e", { gameNumber: 1 });
   await lookup.save([
-    { ...createNative("game", "777", facts), internalId: "g_minted" },
-    { ...createNative("game", "only", createGame("g_espn")), vendor: "espn", internalId: "g_espn" },
+    { ...createNative("game", "777", facts), internalId: "g_5f2a9c41d07e" },
+    {
+      ...createNative("game", "only", createGame("g_7c3e9b2a4f18")),
+      vendor: "espn",
+      internalId: "g_7c3e9b2a4f18",
+    },
   ]);
   const ids = createRecordIds(lookup, "league");
-  assert.equal(await ids.resolve("game", "777"), "g_minted");
-  assert.equal(await ids.resolve("game", "g_minted"), "g_minted");
+  assert.equal(await ids.resolve("game", "777"), "g_5f2a9c41d07e");
+  assert.equal(await ids.resolve("game", "g_5f2a9c41d07e"), "g_5f2a9c41d07e");
   assert.equal(await ids.resolve("game", "unknown"), "unknown");
-  assert.equal(await ids.nameLeagueId("game", "g_minted"), "777");
+  assert.equal(await ids.nameLeagueId("game", "g_5f2a9c41d07e"), "777");
   assert.equal(await ids.nameLeagueId("game", "unknown"), "unknown");
-  assert.equal(await ids.nameLeagueId("game", "g_espn"), null);
+  assert.equal(await ids.nameLeagueId("game", "g_7c3e9b2a4f18"), null);
 
   const match = (record) =>
     reconcileIdentities(lookup, {
       type: "game",
       vendor: "espn",
-      natives: [{ ...facts, id: "g_minted" }],
+      natives: [{ ...facts, id: "g_5f2a9c41d07e" }],
       records: [record],
     });
   await match(createGame("event", { gameNumber: 1 }));
-  assert.equal(await lookup.resolve("game", "espn", "event"), "g_minted");
-  assert.equal(await lookup.readVendorId("game", "espn", "g_minted"), "event");
+  assert.equal(await lookup.resolve("game", "espn", "event"), "g_5f2a9c41d07e");
+  assert.equal(await lookup.readVendorId("game", "espn", "g_5f2a9c41d07e"), "event");
   await match(createGame("event", { gameNumber: 2 }));
   assert.equal((await lookup.readStatus()).disputed, 1);
   assert.equal(await lookup.resolve("game", "espn", "event"), null);
-  assert.equal(await lookup.readVendorId("game", "espn", "g_minted"), null);
+  assert.equal(await lookup.readVendorId("game", "espn", "g_5f2a9c41d07e"), null);
 });
 
 test("a record's ID is a vendor's number or a minted ID of its type, never a store document's name", () => {
