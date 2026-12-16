@@ -2,10 +2,11 @@ import { listSeasonYears } from "#shared/season-picker.js";
 import { createSeasonPicks, createSeasonReader, isReadableSeason } from "#shared/season-reader.js";
 import { namePlayerIndexKey, readPlayerIndex } from "#shared/page-search.js";
 import { createSeasonDocFollower } from "#shared/season-doc-follower.js";
-import { SEASONS_COLLECTION } from "#shared/store-path.js";
+import { createScheduleDue } from "#shared/schedule-due.js";
+import { SEASONS_COLLECTION, nameSchedulePath } from "#shared/store-path.js";
 import { nameOvertimesKey } from "./search-pages.js";
 import { session } from "./session.js";
-import { SNAPSHOT_VERSION, nameScheduleKey } from "./snapshot.js";
+import { SNAPSHOT_VERSION } from "./snapshot.js";
 
 // The Worker keeps each season in the store as it plays out, says which season is current, and
 // pushes every change to the page, which the shared season reader follows.
@@ -19,6 +20,7 @@ let pickSeason = async () => {};
 /** @type {number | null} */
 let scheduleYear = null;
 let unwatchSchedule = () => {};
+const scheduleDue = createScheduleDue((isDue) => (session.isScheduleDue = isDue));
 
 /**
  * Follows every game of the season shown, which the store keeps apart from its record, and redraws
@@ -30,15 +32,19 @@ let unwatchSchedule = () => {};
 function followSchedule(year, showChange) {
   if (year === scheduleYear) return;
   scheduleYear = year;
+  scheduleDue.expectAnswer(showChange);
   unwatchSchedule();
-  unwatchSchedule = session.db.doc(nameScheduleKey(year)).onSnapshot(
+  unwatchSchedule = session.db.doc(nameSchedulePath(year)).onSnapshot(
     (/** @type {any} */ snapshot) => {
       if (year !== scheduleYear) return;
       const schedule = snapshot.exists ? snapshot.data() : null;
       session.schedule = isReadableSeason(schedule, SNAPSHOT_VERSION) ? schedule : null;
+      scheduleDue.noteAnswer();
       showChange();
     },
-    () => {},
+    () => {
+      if (year === scheduleYear) scheduleDue.stopWaiting(showChange);
+    },
   );
 }
 

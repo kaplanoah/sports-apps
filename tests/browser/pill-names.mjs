@@ -1,6 +1,8 @@
 // How a pill's names look: each one's fill, its outline, and its letters' color, and the fades
 // that hand the fill from one name to another.
 
+import { CLEAR_COLOR } from "./clear-color.mjs";
+
 /**
  * Each name in the pill, with its fill, outline, and letters' color.
  * @param {import("@playwright/test").Locator} tabList
@@ -24,7 +26,7 @@ export const readPillNames = (tabList) =>
  */
 export const readFilledNames = async (tabList) =>
   (await readPillNames(tabList))
-    .filter(({ fill }) => fill !== "rgba(0, 0, 0, 0)")
+    .filter(({ fill }) => !new RegExp(CLEAR_COLOR).test(fill))
     .map(({ name }) => name);
 
 /**

@@ -1012,12 +1012,14 @@ body.kbd .notify-help:focus {
   vertical-align: -1.5px;
 }
 .accent-button {
-  padding: 7px 12px;
+  height: 30px;
+  padding: 0 12px;
   border: 0;
   border-radius: var(--radius-control);
   background: var(--accent);
   color: var(--accent-ink);
   font: inherit;
+  align-content: center;
   cursor: pointer;
 }
 .home-screen-install {

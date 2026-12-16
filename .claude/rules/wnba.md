@@ -21,7 +21,7 @@ paths:
   - Shared detail contracts cover rosters, player numbers, and rank records; see `worker.md` for validation policy.
   - The settings pick any season the store keeps, once it keeps more than one.
 - A team's sheet:
-  - It opens on cards of its last game, the one it's playing, and its next, from the whole season, regular season and all (`page/js/nearest-games.js`).
+  - It opens on cards of its last game, the one it's playing, and its next, from the whole season, regular season and all (the shared `nearest-games.js`).
     - Each card opens the game's sheet.
     - The store keeps all of them with the season and reads ahead like the playoffs'.
   - It shows its roster under its Roster pill, beside its stats under its Team pill.

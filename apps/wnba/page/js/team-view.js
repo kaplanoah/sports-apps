@@ -14,7 +14,7 @@ import { renderTitles } from "#shared/team-sheet.js";
 import { renderDot, renderTeamName } from "./clubs.js";
 import { readGameDay } from "./days.js";
 import { describeLiveClock, describeStartTime } from "./games-view.js";
-import { findTeamNearestGames, isToBePlayed, mapById } from "./nearest-games.js";
+import { findTeamNearestGames, isToBePlayed, mapById } from "#shared/nearest-games.js";
 import { nameTeam, readPlayoffRuns } from "./series.js";
 import { formatMarkColors } from "./sheet-colors.js";
 import { renderPlayerTable } from "./sheet-parts.js";

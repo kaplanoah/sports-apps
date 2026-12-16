@@ -78,6 +78,10 @@ test("the league's own answer ranks first, then ESPN's, then Balldontlie's", () 
   assert.deepEqual(listSourceOrder("mlb"), ["mlb", ESPN_VENDOR, "balldontlie"]);
 });
 
+test("a league whose own source is ESPN ranks it once", () => {
+  assert.deepEqual(listSourceOrder(ESPN_VENDOR), [ESPN_VENDOR, "balldontlie"]);
+});
+
 test("each part takes the highest-ranked fresh answer, which outranks the saved part", async () => {
   const merged = await merge({ standings: STANDINGS, [GAME]: PREVIEW }, [
     {

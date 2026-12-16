@@ -178,7 +178,7 @@ function createOffseasonStore(time = "2026-10-30T12:00:00Z") {
     ]),
   );
   const { standings: espnStandings } = JSON.parse(
-    readFileSync(new URL("./fixtures/2026-12-15-espn-season.json", import.meta.url), "utf8"),
+    readFileSync(new URL("./fixtures/2026-12-16-espn-season.json", import.meta.url), "utf8"),
   );
   const espnAnswers = new Map([
     [ESPN_STANDINGS_REQUEST(fixture.season, { isLeagueWide: true }), espnStandings.league],

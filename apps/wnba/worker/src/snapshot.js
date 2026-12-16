@@ -1,27 +1,29 @@
-import { nameNetworkMonthKey } from "./network-storage.js";
-import { nameScheduleKey } from "../../page/js/snapshot.js";
 import { findTeamCodeByEspnId } from "../../page/js/teams.js";
-import { mapById } from "../../page/js/nearest-games.js";
+import { mapById } from "#shared/nearest-games.js";
 import * as WNBASnapshot from "./adapters/wnba.js";
 import { createFeedKeeper, createMemoryStorage } from "../../../../shared/worker/feed-keeper.js";
-import { createFeedReadStatus } from "../../../../shared/worker/feed-failures.js";
 import {
+  createFeedReadStatus,
+  describeFeedFailures,
+} from "../../../../shared/worker/feed-failures.js";
+import {
+  listRecentEspnDays,
+  readEspnDayMonth,
+  readEspnDays,
   readIdentityGames,
-  trimEspnStandings,
-  trimNetworkAnswer,
 } from "../../../../shared/worker/espn-adapter.js";
-import { describeError } from "../../../../shared/worker/responses.js";
-import { createReusedLoader } from "../../../../shared/worker/upstream.js";
+import { createEspnMonthReader, formatEspnMonth } from "../../../../shared/worker/espn-months.js";
+import { trimEspnStandings } from "../../../../shared/worker/espn-standings.js";
+import { SNAPSHOT_REUSE_MS } from "../../../../shared/worker/basketball-season.js";
+import { createReusedLoader, LIVE_CACHE_SECONDS } from "../../../../shared/worker/upstream.js";
 import { createBackupReader } from "./backup-probe.js";
 import { createGameEnds } from "./game-ends.js";
 import { listEspnWatchedGames, readEspnSeason } from "./adapters/espn-season.js";
 import { createEspnGameReader, readEndTime } from "./adapters/lead.js";
 import { listUpcomingMeetings } from "./adapters/preview.js";
-import { nameSeasonPath } from "../../../../shared/page/store-path.js";
-import { fetchEspnDay, fetchEspnJson, fetchWnbaJson, LIVE_CACHE_SECONDS } from "./wnba.js";
+import { nameSchedulePath, nameSeasonPath } from "../../../../shared/page/store-path.js";
+import { fetchEspnDay, fetchEspnJson, fetchWnbaJson } from "./wnba.js";
 
-// No longer than the wait between updates in a game's closing stretch, so each one reads the league.
-const SNAPSHOT_REUSE_MS = 5000;
 const HOUR_MS = 60 * 60 * 1000;
 const DAY_MS = 24 * HOUR_MS;
 // The schedule, bracket, and standings change as games end, and otherwise
@@ -51,12 +53,6 @@ const hasFeedData = (name, answer) => Array.isArray(FEED_DATA[name](answer));
 const nameAveragesRequest = (season) =>
   `https://stats.wnba.com/stats/leaguedashplayerstats?College=&Conference=&Country=&DateFrom=&DateTo=&Division=&DraftPick=&DraftYear=&GameScope=&GameSegment=&Height=&LastNGames=0&LeagueID=10&Location=&MeasureType=Base&Month=0&OpponentTeamID=0&Outcome=&PORound=0&PaceAdjust=N&PerMode=PerGame&Period=0&PlayerExperience=&PlayerPosition=&PlusMinus=N&Rank=N&Season=${season}&SeasonSegment=&SeasonType=Regular+Season&ShotClockRange=&StarterBench=&TeamID=0&VsConference=&VsDivision=&Weight=`;
 
-// Broadcast listings rarely change between ordinary season polls.
-export const NETWORKS_MS = 6 * 60 * 60 * 1000;
-const NETWORKS_EDITION = 2;
-
-const formatEspnMonth = (ms) => WNBASnapshot.formatEspnDay(ms).slice(0, 6);
-
 // The league's feeds, then ESPN's standings, backup scores, channel listings, and copy of the
 // season.
 const FAILURE_ORDER = [
@@ -67,29 +63,14 @@ const FAILURE_ORDER = [
   "espnSeason",
 ];
 
-/**
- * Notes why a read failed under its feed's name, leaving it with no answer.
- * @param {ReturnType<typeof createFeedReadStatus>} status
- * @param {string} name
- */
-const noteFailedRead = (status, name) => (/** @type {unknown} */ error) => {
-  status.noteFailure(name)(describeError(error));
-  return null;
-};
-
 /** @param {Record<string, string>} failures */
 const hasLeagueFailure = (failures) => Object.keys(FEED_DATA).some((name) => name in failures);
 
-// In the feeds' own order rather than the order they failed in, so the store's status doesn't
-// change while the same feeds fail for the same reasons.
 /**
  * Why each feed that didn't answer failed.
  * @param {Record<string, string>} failures
  */
-export const describeFailures = (failures) =>
-  FAILURE_ORDER.filter((name) => name in failures)
-    .map((name) => `${name}: ${failures[name]}`)
-    .join("; ");
+export const describeFailures = (failures) => describeFeedFailures(failures, FAILURE_ORDER);
 
 // ESPN can answer every day and still leave the scoreboard's games uncovered, so while the
 // scoreboard is down and a score is due, days on which it neither lists one of the league's games
@@ -142,7 +123,6 @@ export function createSnapshotLoader({
   identityLookup = null,
 } = {}) {
   const slowFeeds = createFeedKeeper({ feeds: SLOW_FEEDS, now, storage });
-  const networkMonths = new Map();
   const espnGames = createEspnGameReader({ fetchImpl });
   const gameEnds = createGameEnds({
     loadEndTime: (game) =>
@@ -187,100 +167,48 @@ export function createSnapshotLoader({
   /** @param {string} url */
   const fetchEspn = (url) => fetchEspnJson(fetchImpl, url, LIVE_CACHE_SECONDS);
 
-  // Yesterday's games too, since a late game is still being played after midnight Eastern. A day
-  // ESPN didn't answer for is left out, so it doesn't keep the other's games from standing in.
+  const networkMonths = createEspnMonthReader({
+    fetchMonth: async (month) => {
+      const data = await fetchEspn(WNBASnapshot.NETWORKS_REQUEST(month));
+      WNBASnapshot.validateFeedResponse("networks", data);
+      return data;
+    },
+    now,
+    storage,
+  });
+
   async function fetchBackup() {
-    const days = [now() - DAY_MS, now()].map((ms) => WNBASnapshot.formatEspnDay(ms));
-    const reads = await Promise.allSettled(
-      days.map(async (day) => {
-        const answer = await fetchEspnDay(fetchImpl, day);
-        WNBASnapshot.validateFeedResponse("backup", answer);
-        return answer;
-      }),
-    );
-    const answers = reads.flatMap((read) => (read.status === "fulfilled" ? [read.value] : []));
-    const missed = reads.flatMap((read, index) =>
-      read.status === "rejected" ? [{ day: days[index], error: read.reason }] : [],
-    );
+    const days = listRecentEspnDays(now());
+    const { answers, missed } = await readEspnDays(days, async (day) => {
+      const answer = await fetchEspnDay(fetchImpl, day);
+      WNBASnapshot.validateFeedResponse("backup", answer);
+      return answer;
+    });
     if (!answers.length) throw missed[0].error;
     return { days, answers, missed };
   }
 
   const readBackup = createBackupReader({ fetchBackup, now, storage });
 
-  // A current-format answer read after the month ended is final and kept for good. Other answers
-  // refresh now and then; a failed read waits just as long, keeping the last good answer.
-  /**
-   * @param {{ answeredAt: number | null, edition?: number }} kept
-   * @param {string} month
-   */
-  const isFinalAnswer = (kept, month) =>
-    kept.edition === NETWORKS_EDITION &&
-    kept.answeredAt !== null &&
-    formatEspnMonth(kept.answeredAt) > month;
-
-  /** @param {string} month */
-  function isDueForNetworksRead(month) {
-    const kept = networkMonths.get(month);
-    if (!kept) return true;
-    if (kept.edition !== NETWORKS_EDITION && !kept.failure) return true;
-    if (isFinalAnswer(kept, month)) return false;
-    return now() - kept.readAt >= NETWORKS_MS;
-  }
-
-  /** @param {string} month @param {boolean} [verify] */
-  async function readNetworkMonth(month, verify = false) {
-    const key = nameNetworkMonthKey(month);
-    if (!networkMonths.has(month)) networkMonths.set(month, await storage.get(key));
-    const kept = networkMonths.get(month);
-    // A reminder needs current listings, but a finalized month cannot change.
-    if (!isDueForNetworksRead(month) && (!verify || isFinalAnswer(kept, month))) return kept.data;
-    try {
-      const data = await fetchEspn(WNBASnapshot.NETWORKS_REQUEST(month));
-      WNBASnapshot.validateFeedResponse("networks", data);
-      networkMonths.set(month, {
-        edition: NETWORKS_EDITION,
-        readAt: now(),
-        answeredAt: now(),
-        data: trimNetworkAnswer(data),
-        failure: null,
-      });
-    } catch (error) {
-      const answeredAt = kept?.answeredAt ?? null;
-      const data = kept?.data ?? null;
-      networkMonths.set(month, {
-        edition: kept?.edition,
-        readAt: now(),
-        answeredAt,
-        data,
-        failure: describeError(error),
-      });
-    }
-    const updated = networkMonths.get(month);
-    await storage
-      .put(key, updated)
-      .catch((error) => console.error(`Keeping network listings failed: ${describeError(error)}`));
-    return updated.data;
-  }
-
   // Each month with a playoff game or a team's nearest game, as the schedule or the saved record
-  // has them, and yesterday's and today's, since a late game is still being played after midnight
-  // Eastern, and the schedule may not have answered.
+  // has them, and the months of the recent days, since the schedule may not have answered.
   function listNetworkMonths(schedule, season, record) {
     const savedGames = [...(record?.games ?? []), ...(record?.nearestGames ?? [])];
-    const starts = [
+    const gameMonths = [
       ...WNBASnapshot.listScheduledStarts(schedule, season),
       ...savedGames.map((game) => game.start),
-    ].map(Date.parse);
-    const times = [now() - DAY_MS, now(), ...starts].filter(Number.isFinite);
-    return [...new Set(times.map(formatEspnMonth))].sort();
+    ]
+      .map(Date.parse)
+      .filter(Number.isFinite)
+      .map(formatEspnMonth);
+    const recentMonths = listRecentEspnDays(now()).map(readEspnDayMonth);
+    return [...new Set([...recentMonths, ...gameMonths])].sort();
   }
 
   async function readNetworks(schedule, season, verify, failures, record) {
     const months = listNetworkMonths(schedule, season, record);
-    const answers = await Promise.all(months.map((month) => readNetworkMonth(month, verify)));
-    const reasons = months.map((month) => networkMonths.get(month)?.failure).filter(Boolean);
-    if (reasons.length) failures.networks = [...new Set(reasons)].join("; ");
+    const { answers, failure } = await networkMonths.readMonths(months, verify);
+    if (failure) failures.networks = failure;
     return answers.filter(Boolean);
   }
 
@@ -288,7 +216,7 @@ export function createSnapshotLoader({
   async function readSavedSeason(season) {
     const [record, schedule] = await Promise.all([
       readDoc(nameSeasonPath(season)),
-      readDoc(nameScheduleKey(season)),
+      readDoc(nameSchedulePath(season)),
     ]);
     return { record, schedule };
   }
@@ -298,7 +226,7 @@ export function createSnapshotLoader({
    * @param {number} season
    * @param {{ onFailure: (reason: string) => void, onNextRead: (at: number) => void }} options
    */
-  async function readEspnStandingsTables(season, options) {
+  async function fetchEspnStandingsTables(season, options) {
     /** @param {boolean} isLeagueWide */
     const readTable = (isLeagueWide) => {
       const url = WNBASnapshot.ESPN_STANDINGS_REQUEST(season, { isLeagueWide });
@@ -315,12 +243,10 @@ export function createSnapshotLoader({
   async function fetchResponses(season, verify = false) {
     await slowFeeds.forgetFeed("players", nameAveragesRequest(season));
     const status = createFeedReadStatus();
-    const { failures, noteFailure: noteReason, noteNextRead: onNextRead } = status;
-    /** @param {string} name */
-    const noteFailure = (name) => noteFailedRead(status, name);
+    const { failures, noteFailure, noteFailedRead, noteNextRead } = status;
     const scoreboard = await fetchFeed("scoreboard", WNBASnapshot.REQUESTS.scoreboard)
       .then(validateFeed("scoreboard", season))
-      .catch(noteFailure("scoreboard"));
+      .catch(noteFailedRead("scoreboard"));
     await slowFeeds.noteFinalCount(scoreboard ? countFinals(scoreboard) : null);
     const hasGamesLeftLive = (schedule) =>
       WNBASnapshot.listGamesLeftLive(schedule, scoreboard, season).size > 0;
@@ -328,20 +254,20 @@ export function createSnapshotLoader({
       readSlowFeed("schedule", WNBASnapshot.REQUESTS.schedule, season, {
         isBehind: hasGamesLeftLive,
         readAgain: verify,
-        onFailure: noteReason("schedule"),
-        onNextRead,
-      }).catch(noteFailure("schedule")),
+        onFailure: noteFailure("schedule"),
+        onNextRead: noteNextRead,
+      }).catch(noteFailedRead("schedule")),
       // A kept bracket can only hold a reminder back: a series' wins only grow, and the games
       // played count them too.
       readSlowFeed("bracket", WNBASnapshot.REQUESTS.bracket(season), season, {
         readAgain: verify,
-        onFailure: noteReason("bracket"),
-        onNextRead,
-      }).catch(noteFailure("bracket")),
+        onFailure: noteFailure("bracket"),
+        onNextRead: noteNextRead,
+      }).catch(noteFailedRead("bracket")),
       readSlowFeed("standings", WNBASnapshot.REQUESTS.standings(season), season, {
-        onFailure: noteReason("standings"),
-        onNextRead,
-      }).catch(noteFailure("standings")),
+        onFailure: noteFailure("standings"),
+        onNextRead: noteNextRead,
+      }).catch(noteFailedRead("standings")),
     ]);
     /** @param {any} schedule */
     const throwIfNoneAnswered = (schedule) => {
@@ -365,7 +291,7 @@ export function createSnapshotLoader({
         : WNBASnapshot.isTodayOnBackup(scheduleAnswer, backup, season, now()));
     const needsBackup = !scoreboard || (isScheduleConfirmed() && hasGamesLeftLive(scheduleAnswer));
     const { backup, failure, nextReadAt: probeAt } = await readBackup(needsBackup);
-    onNextRead(probeAt);
+    noteNextRead(probeAt);
     if (failure) failures.backup = failure;
     const schedule = isScheduleConfirmed(backup) ? scheduleAnswer : null;
     throwIfNoneAnswered(schedule);
@@ -393,10 +319,10 @@ export function createSnapshotLoader({
   async function readEspnSeasonReads(season, responses, saved, snapshot, status) {
     const standings =
       "standings" in status.failures && hasSeasonBegun(snapshot, saved.schedule)
-        ? await readEspnStandingsTables(season, {
+        ? await fetchEspnStandingsTables(season, {
             onFailure: status.noteFailure("espnStandings"),
             onNextRead: status.noteNextRead,
-          }).catch(noteFailedRead(status, "espnStandings"))
+          }).catch(status.noteFailedRead("espnStandings"))
         : null;
     return {
       months: responses.networks ?? [],
@@ -439,7 +365,7 @@ export function createSnapshotLoader({
         console.error(`ESPN's season answers had ${espn.rejected} rows the store couldn't read`);
       return espn;
     } catch (error) {
-      return noteFailedRead(status, "espnSeason")(error);
+      return status.noteFailedRead("espnSeason")(error);
     }
   }
 

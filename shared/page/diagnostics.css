@@ -65,6 +65,7 @@
   font-weight: calc(var(--type-label-weight) - 100);
   text-transform: uppercase;
   letter-spacing: var(--type-label-tracking);
+  align-content: center;
 }
 .diagnostics-release,
 .diagnostics-empty {

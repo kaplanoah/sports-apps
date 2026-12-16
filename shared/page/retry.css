@@ -19,10 +19,6 @@
   white-space: nowrap;
   cursor: pointer;
 }
-/* Its words center on their capitals, as every button's do. */
-.retry-button > span {
-  text-box: trim-both cap alphabetic;
-}
 .retry-icon {
   flex: none;
 }

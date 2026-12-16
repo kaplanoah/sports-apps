@@ -19,7 +19,7 @@
     "format": "prettier --write .",
     "format:check": "prettier --check .",
     "typecheck": "tsc -p .",
-    "deadcode": "knip",
+    "deadcode": "knip --config knip.config.mjs",
     "check": "npm run lint && npm run format:check && npm run typecheck && npm run deadcode && npm test && npm run test:browser",
     "test:browser": "playwright test",
     "test:mutation": "stryker run",
