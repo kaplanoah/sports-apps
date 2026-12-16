@@ -46,7 +46,7 @@ While a league is being built, a sandbox Worker may try its feeds from Cloudflar
 
    Select the internal-ID preparation mode in the worker rules and register native identities during ingestion before writing opaque records. Test the actual snapshot, detail-answer and background writers, including incomplete registration and backfill restarts.
 
-   Opaque-ID readers and the vendor merge are later prerequisites for the existing apps, not facilities implemented here; per-part provenance is in `shared/worker/part-provenance.js`. Introduce missing shared facilities with contract tests before a new league depends on them. The merge must keep coherent game state, rank eligible fresh answers above saved ones, preserve corrections and expose uncertainty in health.
+   The vendor merge is `docs.merge` in `shared/worker/source-merge.js`, and per-part provenance is in `shared/worker/part-provenance.js`. The worker rules' migration gates say how an existing app moves to minted IDs. Introduce missing shared facilities with contract tests before a new league depends on them. The merge must keep coherent game state, rank eligible fresh answers above saved ones, preserve corrections and expose uncertainty in health.
 
    Route every new league read through its store, including details, search, and reminders. Confirm reminder candidates from fresh start and state facts. Use the app's `createReadDetail` store callback for detail routes, with shared `detail-reads.js` for concurrency and persisted answers. Worker entry points only forward those reads to the store. A failed storage read must not trigger a vendor request outside it.
 
