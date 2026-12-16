@@ -204,6 +204,13 @@ test("a change in a service's folder deploys that service alone, and its tests d
   assert.equal(decideDeploy(["services/accounts/tests/a.test.js"]).isNeeded, false);
 });
 
+test("a league's folder with no Worker config yet deploys nothing", () => {
+  const backend = ["apps/nhl/worker/src/snapshot.js", "apps/nhl/worker/src/store.js"];
+  assert.deepEqual(findDeployedChanges(backend), []);
+  for (const worker of ["mlb", "wnba", "accounts"])
+    assert.equal(decideDeploy(backend, worker).isNeeded, false, worker);
+});
+
 test("adding, renaming, or removing a service deploys every app, which binds it by its config", () => {
   const added = ["services/profiles/worker/wrangler.toml", "services/profiles/worker/src/index.js"];
   for (const worker of ["mlb", "wnba", "profiles"])

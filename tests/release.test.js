@@ -20,7 +20,7 @@ const createGit =
   (args) => {
     if (args[0] === "merge-base") return "";
     if (args.includes("--format=%H")) {
-      assert.deepEqual(args.slice(-2), ["--", "apps/nhl/"]);
+      assert.deepEqual(args.slice(-2), ["--", "apps/nhl/worker/wrangler.toml"]);
       return `${NEW_APP_FIRST}\n`;
     }
     assert.deepEqual(args, [
@@ -151,7 +151,7 @@ test("a merge commit's files are read against its first parent", () => {
   assert.equal(readVersion("mlb", git), "2.32.3");
 });
 
-test("an app with no baseline counts from 1.0.0 at the merge that added its folder", () => {
+test("an app with no baseline counts from 1.0.0 at the merge that added its Worker's config", () => {
   const merges = [
     { subject: "fix: Tidy the baseball page (#132)", files: ["apps/mlb/page/styles.css"] },
     { subject: "feat: Show the hockey scores (#133)", files: ["apps/nhl/page/js/app.js"] },
@@ -159,13 +159,13 @@ test("an app with no baseline counts from 1.0.0 at the merge that added its fold
   assert.equal(readVersion("nhl", createGit(merges, NEW_APP_FIRST)), "1.1.0");
 });
 
-test("a service counts from 1.0.0 at the merge that added its folder, by the merges that change it", () => {
+test("a service counts from 1.0.0 at the merge that added its config, by the merges that change it", () => {
   const { roots, remove } = createServiceRoots();
   try {
     const git = (args) => {
       if (args[0] === "merge-base") return "";
       if (args.includes("--format=%H")) {
-        assert.deepEqual(args.slice(-2), ["--", "services/accounts/"]);
+        assert.deepEqual(args.slice(-2), ["--", "services/accounts/worker/wrangler.toml"]);
         return `${NEW_APP_FIRST}\n`;
       }
       assert.equal(args.at(-1), `${NEW_APP_FIRST}..HEAD`);
@@ -237,6 +237,13 @@ test("a type that doesn't release may change only what the deploy skips", () => 
       "apps/mlb/page/styles.css",
     ]),
     "chore: doesn't release, but this changes what the Worker runs: apps/mlb/page/js/app.js, apps/mlb/page/styles.css. Use feat:, fix:, refactor:, build:.",
+  );
+});
+
+test("a league's backend, merged before its page and Worker config, deploys nothing", () => {
+  assert.equal(
+    findTitleProblem("chore: Read the hockey scores", ["apps/nhl/worker/src/adapters/nhl.js"]),
+    null,
   );
 });
 

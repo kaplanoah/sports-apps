@@ -7,7 +7,11 @@ description: How to add a new league to the repo as a new app, in parts, startin
 
 A new league is a new app. Use `apps/wnba/` as a working example of app composition. Reuse the modules in `shared/` and implement only the league's own adapters and views. Keep the folder structure; adding a league needs no registry or new framework.
 
-A league ships in parts. Its first PR holds what a fan opens the app for, by the steps below: the Worker and its store, the Games tab, the standings and bracket, each game's sheet with its box score, each team's sheet with its numbers, search, settings, the gate, the page's copy on the phone, both themes, and the beta channel. Each later PR adds one more part through the shared modules and the league's adapters, like rosters and players' sheets, a final's Highlights, a game's preview and lead chart, the News tab and its notifications, or the Updates box, with its tests and its places in search.
+A league ships in parts. Its first PR with a page holds what a fan opens the app for, by the steps below: the Worker and its store, the Games tab, the standings and bracket, each game's sheet with its box score, each team's sheet with its numbers, search, settings, the gate, the page's copy on the phone, both themes, and the beta channel. Each later PR adds one more part through the shared modules and the league's adapters, like rosters and players' sheets, a final's Highlights, a game's preview and lead chart, the News tab and its notifications, or the Updates box, with its tests and its places in search.
+
+Its backend may merge before its page, in PRs of its own: its adapters, snapshot, season updater, and store, each with its tests, by steps 2 to 4 and 6 below. Until its page PR, the league's folder has no `page/` and no `worker/wrangler.toml`, so nothing deploys it, no browser test runs it, and its version doesn't start (the root's `worker/deploy-scope.mjs` and `worker/release.mjs`). Title each backend PR `chore:`.
+
+While the league has no `page/`, its code may export what only its page or Worker entry will use, since the root's `knip.config.mjs` skips unused files, exports, and types in its folder. Its page PR ends that allowance, so it deletes whatever the league still doesn't use.
 
 ## Shared contracts and app responsibilities
 
@@ -19,7 +23,7 @@ A league ships in parts. Its first PR holds what a fan opens the app for, by the
 
 ## Adding the app
 
-While a league is being built, a sandbox Worker may try its feeds from Cloudflare, since a league can answer Cloudflare differently than it answers a cloud session. Name it `<app>-sandbox`, upload it from a scratch folder outside git with Cloudflare's API, as the root's `worker/deploy.mjs` does, and give it no page, store, key, or secret. Delete it once the app's first PR merges.
+While a league is being built, a sandbox Worker may try its feeds from Cloudflare, since a league can answer Cloudflare differently than it answers a cloud session. Name it `<app>-sandbox`, upload it from a scratch folder outside git with Cloudflare's API, as the root's `worker/deploy.mjs` does, and give it no page, store, key, or secret. Delete it once the league's page PR merges.
 
 1. **Worker config.** `apps/<app>/worker/wrangler.toml` names the Worker `<app>-app`, binds the store, the gate's rate limit, and each service under `services/` by its name in capitals, and names the beta channel's Worker `<app>-app-beta` under `[env.beta]`, where it binds each service's `<name>-beta`, as the WNBA's does, which the root's `tests/deploy.test.js` checks for every app. The tooling finds apps by this file, and the root's `package.json`'s `#page-files/*` import, the lint, type, and dead code globs, and Playwright's projects all pick the new folder up from `apps/*`. Add `worker/page-files.mjs`, a one-line call to the root's `readPageFiles`.
 2. **The league's data.** Put vendor requests and response parsing in `worker/src/adapters/`, as WNBA's `worker/src/adapters/wnba.js` and MLB's `worker/src/adapters/mlb.js` do. News feeds remain separate. Keep `page/js/snapshot.js` limited to the app-owned format, paths, and rules.
