@@ -129,7 +129,8 @@ export default [
   },
   {
     // Markup reaches the page only through setHtml, which escapes whatever html`` didn't build,
-    // and lists of facts only through joinWithSeparator, so they all read the same way.
+    // and only html.js marks text as markup, so nothing reaches the page unescaped. Lists of facts
+    // join only through joinWithSeparator, so they all read the same way.
     // show-last-drawn.js only puts back markup setHtml wrote.
     files: ["apps/*/page/js/**/*.js", "shared/page/**/*.js"],
     ignores: ["shared/page/html.js", "shared/page/show-last-drawn.js"],
@@ -147,6 +148,11 @@ export default [
         {
           selector: "CallExpression[callee.property.name='insertAdjacentHTML']",
           message: "Write markup with setHtml from html.js.",
+        },
+        {
+          selector:
+            "ImportSpecifier[imported.name='Markup'], NewExpression[callee.property.name='Markup']",
+          message: "Build markup with html from html.js, which escapes what it holds.",
         },
         {
           selector: `Literal[value=${HAND_SEPARATOR}], TemplateElement[value.cooked=${HAND_SEPARATOR}]`,
