@@ -1,5 +1,6 @@
 import { test, expect, openApp, matchPath } from "./harness.mjs";
 import { openSeasonPart } from "../../../../tests/browser/season-tab.mjs";
+import { measureButtonCentering } from "../../../../tests/browser/button-centering.mjs";
 
 test.use({ contextOptions: { reducedMotion: "reduce" } });
 
@@ -22,6 +23,9 @@ test("unfilled history explains availability and retries", async ({ page }) => {
   await roster.getByRole("button", { name: "Breanna Stewart" }).click();
   const sheet = page.locator("#playerSheet");
   await expect(sheet.locator(".retry-title")).toHaveText("Not available yet");
+  const buttons = await measureButtonCentering(page);
+  expect(buttons.measured).toContain("Try again");
+  expect(buttons.offCenter).toEqual([]);
   await page.unroute(matchPath("/player"), unavailable);
   await sheet.getByRole("button", { name: "Try again" }).click();
   await expect(sheet.locator(".player-facts")).toBeVisible();

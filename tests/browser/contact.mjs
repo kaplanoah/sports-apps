@@ -1,5 +1,6 @@
 import { openContact, serveContact } from "./contact-views.mjs";
 import { listTextOffRoles } from "./type-roles.mjs";
+import { measureButtonCentering } from "./button-centering.mjs";
 import { listLowContrastText } from "./contrast.mjs";
 import { showTheme } from "./theme-layout.mjs";
 import { listTapsOffButtons } from "./tap-states.mjs";
@@ -390,9 +391,13 @@ export function testContact(test, expect, { openApp, league }) {
         ).toBe("solid");
         await page.locator("#contactBtn").click();
         const dialog = page.locator("#contactDialog");
+        const measuredButtons = new Set();
         const checkView = async (name) => {
           await page.clock.runFor(1000);
           expect(await listTextOffRoles(page), name).toEqual([]);
+          const buttons = await measureButtonCentering(page);
+          expect(buttons.offCenter, name).toEqual([]);
+          for (const words of buttons.measured) measuredButtons.add(words);
           expect(await listLowContrastText(page), name).toEqual([]);
           expect(await listTapsOffButtons(page), name).toEqual([]);
           expect(
@@ -463,5 +468,15 @@ export function testContact(test, expect, { openApp, league }) {
         delivery.finish();
         await expect(dialog.getByRole("heading", { name: "Message sent" })).toBeVisible();
         await checkView("received-email");
+        expect([...measuredButtons]).toEqual(
+          expect.arrayContaining([
+            "Add screenshot",
+            "Change screenshot",
+            "Send",
+            "Sending\u2026",
+            "Try again",
+            "Done",
+          ]),
+        );
       });
 }

@@ -25,6 +25,8 @@ Object.assign(liveBoxScore.game, { gameStatus: 2, period: 3 });
 /** @param {string} state */
 const createGame = (state) => ({
   id: ID,
+  season: 2026,
+  isCupFinal: false,
   state,
   away: { team: "GSV" },
   home: { team: "DAL" },
@@ -100,6 +102,21 @@ test("while the league refuses a live game's box score, it comes from ESPN's, re
   );
   assert.equal(details.lead.periods, 5);
   assert.equal(reads.filter((url) => url === nameSummaryRequest(eventId)).length, 1);
+});
+
+test("ESPN's stand-in for a live game takes its Cup Final from the game as stored", async () => {
+  const { eventId, scoreboard, summary } = ESPN.games[ID];
+  const { loadWatchedGame } = createLoader({
+    answers: {
+      [nameScoreboardRequest(LEAD.game.start)]: scoreboard,
+      [nameSummaryRequest(eventId)]: summary,
+    },
+  });
+  for (const isCupFinal of [true, false]) {
+    const snapshot = { games: [{ ...createGame("live"), isCupFinal }], nearestGames: [] };
+    const details = await loadWatchedGame(ID, snapshot, null, async () => null);
+    assert.equal(details.boxScore.isCupFinal, isCupFinal);
+  }
 });
 
 test("a read that fails keeps the details saved", async () => {

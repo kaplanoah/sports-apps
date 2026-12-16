@@ -318,6 +318,21 @@ async function updateRegisteredFacts(transaction, league, update) {
 }
 
 /** @typedef {import("zod").infer<typeof IdentityAssociationGuard>} IdentityGuard */
+
+/**
+ * Whether a guard is for an entity, and, given a vendor, for that vendor's association with it.
+ * @param {unknown} guard
+ * @param {{ type: string, id: string }} entity
+ * @param {string | null} [vendor]
+ */
+export const isGuardFor = (guard, entity, vendor = null) => {
+  const candidate = /** @type {Partial<IdentityGuard> | null | undefined} */ (guard);
+  return (
+    candidate?.type === entity.type &&
+    candidate.internalId === entity.id &&
+    (vendor === null || candidate.vendor === vendor)
+  );
+};
 /** @typedef {{ key: string, rejected: number, unregistered?: number, partial?: boolean }} IdentitySource */
 
 async function readEligibleAssociation(transaction, league, type, vendor, vendorId) {

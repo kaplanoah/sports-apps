@@ -3,8 +3,10 @@ import { listSeasonYears } from "#shared/season-picker.js";
 import { buildBracket } from "./bracket.js";
 import { namePlayerIndexKey, readPlayerIndex } from "#shared/page-search.js";
 import { createSeasonDocFollower } from "#shared/season-doc-follower.js";
+import { createScheduleDue } from "#shared/schedule-due.js";
+import { SEASONS_COLLECTION } from "#shared/store-path.js";
 import { SNAPSHOT_VERSION, nameScheduleCollection } from "./snapshot.js";
-import { composeState, guessSeasonYear, session } from "./session.js";
+import { composeState, session } from "./session.js";
 import { TEAMS } from "./teams.js";
 
 // The Worker keeps each season's record in the store as it plays out, says which season is
@@ -21,6 +23,7 @@ let deferredSeason = null;
 /** @type {number | null} */
 let scheduleYear = null;
 let unwatchSchedule = () => {};
+const scheduleDue = createScheduleDue((isDue) => (session.isScheduleDue = isDue));
 // A season's games run from March to November, a month to a document.
 const SCHEDULE_MONTHS = 12;
 
@@ -45,6 +48,10 @@ function readSchedule(docs) {
 function followSchedule(year, showChange) {
   if (year === scheduleYear) return;
   scheduleYear = year;
+  const redrawSchedule = () => {
+    if (!session.isReordering) showChange();
+  };
+  scheduleDue.expectAnswer(redrawSchedule);
   unwatchSchedule();
   unwatchSchedule = session.db
     .collection(nameScheduleCollection(year))
@@ -53,9 +60,12 @@ function followSchedule(year, showChange) {
       (/** @type {{ docs: { data: () => any }[] }} */ result) => {
         if (year !== scheduleYear) return;
         session.schedule = readSchedule(result.docs);
-        if (!session.isReordering) showChange();
+        scheduleDue.noteAnswer();
+        redrawSchedule();
       },
-      () => {},
+      () => {
+        if (year === scheduleYear) scheduleDue.stopWaiting(redrawSchedule);
+      },
     );
 }
 
@@ -73,7 +83,7 @@ const keepKnownClubs = (teams) =>
   Object.fromEntries(Object.entries(teams || {}).filter(([id]) => TEAMS[id]));
 
 /**
- * A season's record as the page reads it, or an empty season for a year with no record.
+ * A season's record as the page reads it, or an empty stand-in for a year with no record read.
  * @param {any} record
  * @param {number} year
  */
@@ -85,6 +95,7 @@ function normalizeSeason(record, year) {
     teams: keepKnownClubs(season.teams),
     series: season.series ?? {},
     log: Array.isArray(season.log) ? season.log : [],
+    ...(!record && { isStandIn: true }),
   };
 }
 
@@ -131,7 +142,6 @@ export function startSeasonData({ showChange, showStamp, showCurrentYear, showUn
     store: session.db,
     readPick: () => session.activeYear,
     version: SNAPSHOT_VERSION,
-    guessYear: guessSeasonYear,
     showUnreadable,
     // The games the page last showed stay until the store answers with the same season's, so the
     // list doesn't drop to the slate's few days in between.
@@ -202,7 +212,7 @@ function collectTrackedTitles(docs) {
 
 // The seasons the store keeps, newest first, and every title they record.
 export async function loadSeasonList() {
-  const result = await session.db.collection("seasons").limit(50).get();
+  const result = await session.db.collection(SEASONS_COLLECTION).limit(50).get();
   session.trackedTitles = collectTrackedTitles(result.docs);
   return listSeasonYears(result.docs);
 }

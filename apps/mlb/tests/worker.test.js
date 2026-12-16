@@ -104,14 +104,10 @@ test("a malformed live answer leaves the schedule's coherent game state and name
 test("recorded season dates and starters reject malformed fields before slow-feed caching", () => {
   const season = structuredClone(RESPONSES.season);
   assert.equal(MLBSnapshot.validateFeedResponse("season", season), season);
-  season.seasons[0].springStartDate = "invalid";
+  season.seasons[0].regularSeasonEndDate = "invalid";
   assert.throws(
     () => MLBSnapshot.validateFeedResponse("season", season),
-    /Invalid sports data at springStart/,
-  );
-  assert.throws(
-    () => MLBSnapshot.buildSnapshot({ ...RESPONSES, season }, { season: 2026, now: NOW }),
-    /Invalid sports data at springStart/,
+    /Invalid sports data at regularSeasonEnd/,
   );
   const pitchers = structuredClone(PLAYOFFS.responses.pitchers);
   assert.equal(MLBSnapshot.validateFeedResponse("pitchers", pitchers), pitchers);
@@ -205,6 +201,32 @@ test("a slow feed that answered and then fails is named with why, while its kept
   assert.equal(mlb.countCalls("standings"), 2);
   assert.deepEqual([failed.failures, waiting.failures], [STANDINGS_FAILURE, STANDINGS_FAILURE]);
   assert.deepEqual(failed.missing, answered.missing);
+});
+
+test("a kept slow feed's answer MLB's check turns away is read again at once", async () => {
+  const mlb = createFakeMlb();
+  const values = new Map();
+  const storage = {
+    get: async (/** @type {string} */ key) => values.get(key),
+    put: async (/** @type {string} */ key, /** @type {any} */ value) => {
+      values.set(key, value);
+    },
+    delete: async (/** @type {string} */ key) => values.delete(key),
+  };
+  let now = NOW;
+  const createLoaderOnStorage = () =>
+    createSnapshotLoader({ fetchImpl: mlb.fetchImpl, now: () => now, storage });
+  await createLoaderOnStorage().loadSnapshot(2026);
+  const kept = [...values.values()].find(
+    (record) => record.answer && "records" in record.answer.data,
+  );
+  kept.answer.data.records[0].teamRecords[0].wins = "many";
+
+  now += 30 * 1000;
+  const snapshot = await createLoaderOnStorage().loadSnapshot(2026);
+
+  assert.deepEqual(snapshot.failures, {});
+  assert.equal(mlb.countCalls("standings"), 2);
 });
 
 test("a verifying read between updates still names each feed that's failing", async () => {
@@ -371,6 +393,27 @@ test("a loader that starts over on the same storage keeps what the last one read
   now += 30 * 1000;
   await createLoaderOnStorage().loadSnapshot(2026);
   assert.deepEqual(["schedule", ...SLOW_REQUESTS].map(mlb.countCalls), [2, 1, 1, 1, 1]);
+});
+
+/** @param {string} time */
+async function countSecondReadCalls(time) {
+  const mlb = createFakeMlb();
+  let now = Date.parse(time);
+  const loader = createSnapshotLoader({ fetchImpl: mlb.fetchImpl, now: () => now });
+  const first = await loader.loadSnapshot(2026);
+  assert.deepEqual(first.missing, []);
+  const before = mlb.calls.length;
+  now += 2 * 24 * HOUR_MS;
+  await loader.loadSnapshot(2026);
+  return mlb.calls.length - before;
+}
+
+test("once the calendar's year is past it, a season read whole is kept and never read again", async () => {
+  assert.equal(await countSecondReadCalls("2027-01-15T17:00:00Z"), 0);
+});
+
+test("in the calendar's own year, a season is read again once its feeds are old, even once next year's is current", async () => {
+  assert.ok((await countSecondReadCalls("2026-11-10T17:00:00Z")) > 0);
 });
 
 test("reminder verification refreshes game facts without rereading every league feed", async () => {

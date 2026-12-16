@@ -732,6 +732,24 @@ test("what to fetch: a past season skips the schedule", () => {
   );
 });
 
+test("next year's season, current once the World Series is over, reads no days around today, and its slate has none of the last season's games", async () => {
+  const now = Date.parse("2026-11-10T17:00:00Z");
+  const requests = MLBSnapshot.listMlbRequests(2027, now);
+  assert.equal(requests.schedule, null);
+  const asked = [];
+  const snapshot = await MLBSnapshot.fetchSnapshot(
+    async (path, name) => {
+      asked.push(name);
+      return name === "schedule" ? DIVISION_SERIES.responses.schedule : { dates: [] };
+    },
+    2027,
+    now,
+  );
+  assert.ok(!asked.includes("schedule"));
+  assert.deepEqual(snapshot.slate.today.games, []);
+  assert.equal(snapshot.slate.lastFinal, null);
+});
+
 test("what to fetch: the postseason and the season's whole schedule ask for each game's inning, so a final says in which it ended", () => {
   const requests = MLBSnapshot.listMlbRequests(2026, Date.parse("2026-10-10T16:00:00Z"));
   for (const request of [requests.postseason, requests.seasonGames]) {
@@ -1055,9 +1073,16 @@ test("the bracket walk seats seeds and advances winners, 1 against the 4/5 winne
   assert.equal(findFeederSeries("WS", 1), "NL_CS");
 });
 
-test("a snapshot carries the day spring training starts", () => {
-  assert.equal(buildSnapshot(EVENING).springStart, "2026-02-20");
-  assert.equal(buildSnapshot(SEASON_2025).springStart, "2025-02-20");
+test("a snapshot says whether MLB lists its season's regular season games", () => {
+  const seasonGames = readFixture("2026-10-09-season");
+  assert.equal(buildSnapshot(seasonGames).listsSeason, true);
+  const unreleased = structuredClone(seasonGames);
+  unreleased.responses.seasonGames = { dates: [] };
+  assert.equal(buildSnapshot(unreleased).listsSeason, false);
+  const spring = structuredClone(seasonGames);
+  for (const day of spring.responses.seasonGames.dates)
+    day.games = day.games.filter((game) => game.gameType !== "R");
+  assert.equal(buildSnapshot(spring).listsSeason, false);
 });
 
 test("a division tied at the top still has a magic number: a tie at the end doesn't clinch", () => {

@@ -136,6 +136,18 @@ test("once the Finals are won, the current season's year is in the title too", a
   await expect(findTitle(page)).toHaveText("WNBA 2026");
 });
 
+test("a current season before its first game has its year in the title", async ({ page }) => {
+  const app = await openApp(page);
+  await expect(findTitle(page)).toHaveText("WNBA");
+
+  await app.changeSeason((season) => ({
+    ...season,
+    standings: season.standings.map((row) => ({ ...row, wins: 0, losses: 0 })),
+  }));
+
+  await expect(findTitle(page)).toHaveText("WNBA 2026");
+});
+
 test("the year is the title's font and size, lighter, dimmer, and its digits 0.04em apart", async ({
   page,
 }) => {

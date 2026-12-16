@@ -3,7 +3,7 @@ import { listLowContrastText } from "../../../../tests/browser/contrast.mjs";
 import { listTextOffRoles } from "../../../../tests/browser/type-roles.mjs";
 import { listChipsOffCenter } from "../../../../tests/browser/chip-centering.mjs";
 import { keepInOtherTab } from "../../../../tests/browser/other-tab.mjs";
-import { countTextLines } from "../../../../tests/browser/text-lines.mjs";
+import { countTextLines } from "../../../../tests/browser/capitals.mjs";
 import { SETTINGS } from "../../../../tests/browser/settings.mjs";
 import { THEMES } from "../../../../tests/browser/theme-layout.mjs";
 

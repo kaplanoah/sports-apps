@@ -5,6 +5,7 @@ import { buildSnapshot, readPlayoffGameId } from "../worker/src/adapters/wnba.js
 import { listUpcomingMeetings } from "../worker/src/adapters/preview.js";
 import {
   describeSnapshotStatus,
+  listFeedFailures,
   listNotifications,
   loadCurrentSnapshot,
   readSchedule,
@@ -14,6 +15,7 @@ import {
 import { createDocs } from "../../../tests/job-context.js";
 import { testSeasonUpdater } from "../../../tests/season-updater-contract.js";
 import { settle } from "../../../tests/settle.js";
+import { moveScheduleToNextSeason } from "./next-season-fixtures.js";
 import { readSeasonAverages } from "./player-fixtures.js";
 
 const AFTERNOON = JSON.parse(
@@ -30,7 +32,6 @@ const SNAPSHOT = buildSnapshot(RESPONSES, { season: 2026, now: NOW });
 testSeasonUpdater({
   snapshot: SNAPSHOT,
   saveSnapshot,
-  nameSeasonKey: (season) => `seasons/${season}`,
   omitStandings: (snapshot) => ({ ...snapshot, standings: [], missing: ["standings"] }),
   advanceStandings: (snapshot) => ({
     ...snapshot,
@@ -87,6 +88,29 @@ test("the season saves its version, games, series, and standings", async () => {
   assert.ok(!("averages" in saved));
 });
 
+test("a season saved before its playoffs lists no playoff games, which the game details job reads its nearest finals beside", async () => {
+  const { scoreboard, backup, bracket, ...withoutScores } = RESPONSES;
+  const { leagueSchedule } = GAMES.preview.schedule;
+  const regularSeason = {
+    leagueSchedule: {
+      ...leagueSchedule,
+      gameDates: leagueSchedule.gameDates.map((day) => ({
+        ...day,
+        games: day.games.filter((game) => !readPlayoffGameId(game.gameId)),
+      })),
+    },
+  };
+  const docs = createDocs();
+  await saveSnapshot(
+    docs,
+    buildSnapshot({ ...withoutScores, schedule: regularSeason }, { season: 2026, now: NOW }),
+  );
+
+  const saved = await readUpdates(docs, 2026);
+  assert.deepEqual(saved.games, []);
+  assert.ok(saved.nearestGames.some((game) => game.state === "final"));
+});
+
 /**
  * @param {any} snapshot
  * @param {string} state
@@ -98,24 +122,53 @@ const setTonightsState = (snapshot, state) => ({
 
 const findTonight = (season) => season.games.find((game) => game.id === "1042600132");
 
-test("without the league's scoreboard, the schedule is saved only on a day with no game for it to score", async () => {
+/**
+ * The schedule with each game's arena renamed, so a test can tell which games it saved.
+ * @param {any} schedule
+ * @param {string} name
+ */
+const renameArenas = (schedule, name) => ({
+  leagueSchedule: {
+    ...schedule.leagueSchedule,
+    gameDates: schedule.leagueSchedule.gameDates.map((day) => ({
+      ...day,
+      games: day.games.map((game) => ({ ...game, arenaName: name })),
+    })),
+  },
+});
+
+// Tonight's first game, under way by its start, and the second, not yet.
+const FIRST_TIP_OFF = Date.parse("2026-09-30T23:30:00Z");
+
+test("without the league's scoreboard, the schedule answers for each game but the ones the scoreboard owes a score", async () => {
   const { scoreboard, backup, ...withoutScores } = RESPONSES;
-  const responses = { ...withoutScores, schedule: GAMES.preview.schedule };
   const afterLastGame = Date.parse("2026-10-01T03:30:00Z");
-  const noGame = buildSnapshot(responses, { season: 2026, now: afterLastGame });
+  const noGame = buildSnapshot(
+    { ...withoutScores, schedule: GAMES.preview.schedule },
+    { season: 2026, now: afterLastGame },
+  );
   assert.deepEqual(noGame.missing, ["scoreboard"]);
-  assert.equal(noGame.hasNoScoreboardGame, true);
+  assert.deepEqual(noGame.behindGames, []);
   const noGameDocs = createDocs();
   await saveSnapshot(noGameDocs, noGame);
   assert.deepEqual(noGameDocs.writes, ["seasons/2026", "schedules/2026"]);
   assert.equal(findTonight(await readUpdates(noGameDocs, 2026)).state, "final");
 
-  const gameDay = buildSnapshot(responses, { season: 2026, now: Date.parse(GAMES.now) });
-  assert.equal(gameDay.hasNoScoreboardGame, false);
-  const gameDayDocs = createDocs();
-  await saveSnapshot(gameDayDocs, gameDay);
-  assert.ok(!gameDayDocs.writes.includes("schedules/2026"));
-  assert.equal((await readUpdates(gameDayDocs, 2026)).games, undefined);
+  const docs = createDocs();
+  await saveSnapshot(docs, SNAPSHOT);
+  const savedArena = SNAPSHOT.games.find((game) => game.id === "1042600132").arena.name;
+  const gameDay = buildSnapshot(
+    { ...withoutScores, schedule: renameArenas(RESPONSES.schedule, "Renamed Arena") },
+    { season: 2026, now: FIRST_TIP_OFF },
+  );
+  assert.deepEqual(gameDay.behindGames, ["1042600132"]);
+  await saveSnapshot(docs, gameDay);
+  const arenas = new Map(
+    (await readSchedule(docs, 2026)).games.map((game) => [game.id, game.arena?.name]),
+  );
+  assert.equal(arenas.get("1042600132"), savedArena);
+  assert.equal(arenas.get("1042600112"), "Renamed Arena");
+  assert.equal(arenas.get("1042600101"), "Renamed Arena");
 });
 
 test("the status calls a missing scoreboard idle only while the schedule says no game is due for it to score", () => {
@@ -324,53 +377,18 @@ test("a saved final stays final when a later read has the game under way again",
   );
 });
 
-test("on a game day, the season's games stay as they were unless both the scoreboard and the schedule answered", async () => {
+test("while the schedule doesn't answer, the season's games stay as they were", async () => {
   const docs = createDocs();
   await saveSnapshot(docs, buildTonight(3, [84, 79]));
   const saved = await readSchedule(docs, 2026);
 
-  for (const feed of ["scoreboard", "schedule"]) {
-    const without = buildSnapshot(
-      { ...RESPONSES, schedule: GAMES.preview.schedule, [feed]: null },
-      { season: 2026, now: Date.parse(GAMES.now) },
-    );
-    await saveSnapshot(docs, without);
-  }
+  const without = buildSnapshot(
+    { ...RESPONSES, schedule: null },
+    { season: 2026, now: Date.parse(GAMES.now) },
+  );
+  await saveSnapshot(docs, without);
   assert.deepEqual(await readSchedule(docs, 2026), saved);
 });
-
-/**
- * The recorded schedule as the league lists the next season's before it starts: its preseason and
- * regular season a year later, numbered for that season, none of them played, and no playoffs.
- * @param {any} schedule
- */
-function moveScheduleToNextSeason(schedule) {
-  const nextSeason = Number(schedule.leagueSchedule.seasonYear) + 1;
-  /** @param {any} team */
-  const clearScore = (team) => ({ ...team, score: 0 });
-  /** @param {any} game */
-  const moveGame = (game) => {
-    const start = new Date(game.gameDateTimeUTC);
-    start.setUTCFullYear(nextSeason);
-    return {
-      ...game,
-      gameId: `${game.gameId.slice(0, 3)}${nextSeason % 100}${game.gameId.slice(5)}`,
-      gameStatus: 1,
-      gameDateTimeUTC: start.toISOString().replace(".000Z", "Z"),
-      awayTeam: clearScore(game.awayTeam),
-      homeTeam: clearScore(game.homeTeam),
-    };
-  };
-  const gameDates = schedule.leagueSchedule.gameDates
-    .map((/** @type {any} */ day) => ({
-      ...day,
-      games: day.games
-        .filter((/** @type {any} */ game) => !readPlayoffGameId(game.gameId))
-        .map(moveGame),
-    }))
-    .filter((/** @type {any} */ day) => day.games.length);
-  return { leagueSchedule: { seasonYear: String(nextSeason), gameDates } };
-}
 
 test("a season keeps its games once the league's schedule lists only the next season's", async () => {
   const docs = createDocs();
@@ -391,6 +409,48 @@ test("a season keeps its games once the league's schedule lists only the next se
   assert.deepEqual(season.nearestGames, savedSeason.nearestGames);
 });
 
+test("once the schedule lists only the next season's games, the bracket alone answers for the series while no score is due", async () => {
+  const docs = createDocs();
+  await saveSnapshot(docs, WHOLE_SEASON);
+  const nextSeasonsOnly = buildSnapshot(
+    { ...RESPONSES, schedule: moveScheduleToNextSeason(GAMES.preview.schedule) },
+    { season: 2026, now: NOW },
+  );
+  assert.equal(nextSeasonsOnly.hasScoreDue, false);
+  const { series } = finishTonight(nextSeasonsOnly, [84, 79]);
+
+  await saveSnapshot(docs, { ...nextSeasonsOnly, series });
+
+  assert.deepEqual((await readUpdates(docs, 2026)).series, series);
+});
+
+test("once the schedule lists a season none of whose games has started, its missing bracket and standings are idle, the league's and ESPN's, which have nothing for it yet", () => {
+  const { bracket, standings, ...withoutSeasonFeeds } = RESPONSES;
+  const failures = {
+    bracket: "HTTP 500",
+    standings: "HTTP 500",
+    espnStandings: "ESPN's standings listed no team",
+  };
+  const readSeason = (schedule, season) => ({
+    ...buildSnapshot({ ...withoutSeasonFeeds, schedule }, { season, now: NOW }),
+    failures,
+  });
+
+  const nextSeason = readSeason(moveScheduleToNextSeason(GAMES.preview.schedule), 2027);
+  assert.equal(nextSeason.isBeforeSeason, true);
+  assert.equal(describeSnapshotStatus(nextSeason).idle, "bracket, standings");
+  assert.deepEqual(listFeedFailures(nextSeason), {});
+
+  const thisSeason = readSeason(GAMES.preview.schedule, 2026);
+  assert.equal(thisSeason.isBeforeSeason, false);
+  assert.match(describeSnapshotStatus(thisSeason).detail, /bracket, standings/);
+  assert.doesNotMatch(describeSnapshotStatus(thisSeason).idle, /bracket|standings/);
+  assert.deepEqual(listFeedFailures(thisSeason), failures);
+
+  const unlisted = readSeason(moveScheduleToNextSeason(GAMES.preview.schedule), 2026);
+  assert.equal(unlisted.isBeforeSeason, false);
+});
+
 /**
  * @param {any} snapshot
  * @param {string} state
@@ -402,20 +462,18 @@ const setSeattlesLastState = (snapshot, state) => ({
   ),
 });
 
-test("each team's nearest games are saved with the season, and on a game day stay as they were unless both the scoreboard and the schedule answered", async () => {
+test("each team's nearest games are saved with the season, and stay as they were while the schedule doesn't answer", async () => {
   const docs = createDocs();
   const live = setSeattlesLastState(WHOLE_SEASON, "live");
   await saveSnapshot(docs, live);
   const saved = await readUpdates(docs, 2026);
   assert.deepEqual(saved.nearestGames, live.nearestGames);
 
-  for (const feed of ["scoreboard", "schedule"]) {
-    const without = buildSnapshot(
-      { ...RESPONSES, schedule: GAMES.preview.schedule, [feed]: null },
-      { season: 2026, now: Date.parse(GAMES.now) },
-    );
-    await saveSnapshot(docs, without);
-  }
+  const without = buildSnapshot(
+    { ...RESPONSES, schedule: null },
+    { season: 2026, now: Date.parse(GAMES.now) },
+  );
+  await saveSnapshot(docs, without);
   assert.deepEqual((await readUpdates(docs, 2026)).nearestGames, live.nearestGames);
   await saveSnapshot(docs, WHOLE_SEASON);
   const finished = (await readUpdates(docs, 2026)).nearestGames;
@@ -425,10 +483,10 @@ test("each team's nearest games are saved with the season, and on a game day sta
 test("a team's nearest game ends when it's first found final after being seen live", async () => {
   const docs = createDocs();
   await saveSnapshot(docs, setSeattlesLastState(WHOLE_SEASON, "live"));
-  await saveSnapshot(docs, { ...WHOLE_SEASON, asOf: "2026-09-24T04:05:00Z" });
+  await saveSnapshot(docs, { ...WHOLE_SEASON, asOf: "2026-10-01T04:05:00Z" });
   const saved = await readUpdates(docs, 2026);
   const seattle = saved.nearestGames.find((game) => game.id === "1022600325");
-  assert.equal(seattle.end, "2026-09-24T04:05:00Z");
+  assert.equal(seattle.end, "2026-10-01T04:05:00Z");
 });
 
 test("an update leaves the top scorers as the player job saved them, even one that changes the season", async () => {
@@ -473,57 +531,67 @@ const buildWithout = (feeds) =>
     { season: 2026, now: NOW },
   );
 
-test("the games stay as they were unless both the scoreboard and the schedule answered", async () => {
+test("without the scoreboard, a schedule kept from before its read failed leaves the saved games as they were", async () => {
+  const docs = createDocs();
+  await saveSnapshot(docs, SNAPSHOT);
+  const saved = await readUpdates(docs, 2026);
+  const kept = buildWithout(["scoreboard"]);
+  assert.ok(!kept.behindGames.includes("1042600132"));
+  const moveTonight = (game) =>
+    game.id === "1042600132" ? { ...game, start: "2026-09-30T22:00:00Z" } : game;
+
+  await saveSnapshot(docs, {
+    ...kept,
+    failures: { schedule: "timed out" },
+    games: kept.games.map(moveTonight),
+    nearestGames: kept.nearestGames.map(moveTonight),
+    schedule: kept.schedule.map(moveTonight),
+  });
+
+  assert.deepEqual(findTonight(await readUpdates(docs, 2026)), findTonight(saved));
+});
+
+test("every game stays as it was while the schedule doesn't answer", async () => {
   const docs = createDocs();
   const finished = finishTonight(SNAPSHOT, [84, 79]);
   await saveSnapshot(docs, finished);
 
-  await saveSnapshot(docs, buildWithout(["scoreboard"]));
   await saveSnapshot(docs, buildWithout(["schedule"]));
 
   assert.deepEqual((await readUpdates(docs, 2026)).games, finished.games);
 });
 
-test("the games stay as they were while ESPN covers the scoreboard before its scores stand in for any game", async () => {
+test("a game the league's feeds may be behind on keeps what was saved, and so do the series, even with the bracket answering, and each team's nearest games", async () => {
   const docs = createDocs();
   await saveSnapshot(docs, SNAPSHOT);
+  const saved = await docs.read("seasons/2026");
 
-  await saveSnapshot(docs, { ...buildWithout(["scoreboard"]), scoreboardCover: "espn" });
+  await saveSnapshot(docs, {
+    ...finishTonight(SNAPSHOT, [93, 75]),
+    nearestGames: SNAPSHOT.nearestGames.slice(1),
+    behindGames: ["1042600132"],
+  });
 
-  assert.deepEqual((await readUpdates(docs, 2026)).games, SNAPSHOT.games);
-});
-
-test("the games are saved while ESPN stands in for the scoreboard", async () => {
-  const docs = createDocs();
-  await saveSnapshot(docs, SNAPSHOT);
-  const finished = finishTonight(SNAPSHOT, [93, 75]);
-
-  await saveSnapshot(docs, { ...finished, missing: ["scoreboard"], standIn: "espn" });
-
-  const foundFinal = finished.games.map((game) =>
-    game.id === "1042600132" ? { ...game, finalAt: finished.asOf } : game,
+  const season = await docs.read("seasons/2026");
+  assert.equal(findTonight(season).state, "pre");
+  assert.deepEqual(season.series, saved.series);
+  assert.deepEqual(
+    season.nearestGames.map((game) => game.id),
+    saved.nearestGames.map((game) => game.id),
   );
-  assert.deepEqual((await readUpdates(docs, 2026)).games, foundFinal);
 });
 
-test("while ESPN stands in, a game it lacks keeps what was saved", async () => {
+test("with only the bracket answering, ESPN's final gives the series the win the bracket hasn't caught up with", async () => {
   const docs = createDocs();
-  const finished = finishTonight(SNAPSHOT, [93, 75]);
-  await saveSnapshot(docs, finished);
+  await saveSnapshot(docs, SNAPSHOT);
+  const { series } = finishTonight(SNAPSHOT, [84, 79]);
 
-  await saveSnapshot(docs, { ...SNAPSHOT, missing: ["scoreboard"], standIn: "espn" });
+  await saveSnapshot(docs, {
+    ...buildWithout(["schedule", "scoreboard"]),
+    espn: { recordParts: { series }, scheduleParts: {}, guards: { series: [] } },
+  });
 
-  assert.deepEqual((await readUpdates(docs, 2026)).games, finished.games);
-});
-
-test("while ESPN stands in, the series wait for the bracket", async () => {
-  const docs = createDocs();
-  const finished = finishTonight(SNAPSHOT, [93, 75]);
-  await saveSnapshot(docs, finished);
-
-  await saveSnapshot(docs, { ...SNAPSHOT, missing: ["bracket", "scoreboard"], standIn: "espn" });
-
-  assert.deepEqual((await readUpdates(docs, 2026)).series, finished.series);
+  assert.deepEqual((await readUpdates(docs, 2026)).series, series);
 });
 
 test("without the bracket, the series stay as they were unless the games answered", async () => {
@@ -532,6 +600,16 @@ test("without the bracket, the series stay as they were unless the games answere
   await saveSnapshot(docs, finished);
 
   await saveSnapshot(docs, buildWithout(["bracket", "schedule"]));
+
+  assert.deepEqual((await readUpdates(docs, 2026)).series, finished.series);
+});
+
+test("without the bracket, the series the games give are saved once every game answered", async () => {
+  const docs = createDocs();
+  await saveSnapshot(docs, SNAPSHOT);
+  const finished = finishTonight(buildWithout(["bracket"]), [84, 79]);
+
+  await saveSnapshot(docs, finished);
 
   assert.deepEqual((await readUpdates(docs, 2026)).series, finished.series);
 });
@@ -605,29 +683,36 @@ test("games already finished, or found finished long after, aren't news", () => 
   );
 });
 
-test("a season opens on its first preseason game's day, from the league's whole schedule, and has no opening day without one", () => {
-  assert.equal(WHOLE_SEASON.openingDay, "2026-04-25");
+test("a season reads whether the league's schedule lists its games, and the next one's", () => {
+  assert.equal(WHOLE_SEASON.listsSeason, true);
+  assert.equal(WHOLE_SEASON.listsNextSeason, false);
+  const lastSeason = buildSnapshot(RESPONSES, { season: 2025, now: NOW });
+  assert.equal(lastSeason.listsSeason, false);
+  assert.equal(lastSeason.listsNextSeason, true);
   const unlisted = buildSnapshot({ ...RESPONSES, schedule: null }, { season: 2026, now: NOW });
-  assert.equal(unlisted.openingDay, null);
+  assert.equal(unlisted.listsSeason, false);
 });
 
-test("the new year's season is followed from its opening day, or once its standings have games played, and the last one's until then, though the schedule lists the new one's games", async () => {
+test("a season is followed once the league releases its schedule, even before the new year, or once its standings have games played, and the last one's until then", async () => {
   const unplayed = SNAPSHOT.standings.map((row) => ({ ...row, wins: 0, losses: 0 }));
+  const unreleased = { ...WHOLE_SEASON, season: 2027, listsSeason: false, standings: unplayed };
   const seasons = {
-    2026: SNAPSHOT,
-    2027: { ...WHOLE_SEASON, season: 2027, openingDay: "2027-04-24", standings: unplayed },
+    2026: { ...SNAPSHOT, listsNextSeason: false },
+    2027: unreleased,
   };
   const loadSnapshot = async (season) => seasons[season];
   const followAt = async (/** @type {string} */ time) =>
     (await loadCurrentSnapshot(loadSnapshot, Date.parse(time))).season;
 
-  // Half past midnight on New Year's Day, Eastern.
+  // Mid-December, Eastern, and half past midnight on New Year's Day, before the release.
+  assert.equal(await followAt("2026-12-14T17:00:00Z"), 2026);
   assert.equal(await followAt("2027-01-01T05:30:00Z"), 2026);
-  // The evening before the opening day, Eastern.
-  assert.equal(await followAt("2027-04-24T03:00:00Z"), 2026);
-  // Its first minutes, Eastern.
-  assert.equal(await followAt("2027-04-24T04:30:00Z"), 2027);
 
-  seasons[2027] = { ...seasons[2027], openingDay: null, standings: SNAPSHOT.standings };
+  seasons[2026] = { ...seasons[2026], listsNextSeason: true };
+  seasons[2027] = { ...unreleased, listsSeason: true };
+  assert.equal(await followAt("2026-12-14T17:00:00Z"), 2027);
+  assert.equal(await followAt("2027-01-01T05:30:00Z"), 2027);
+
+  seasons[2027] = { ...unreleased, standings: SNAPSHOT.standings };
   assert.equal(await followAt("2027-01-01T05:30:00Z"), 2027);
 });

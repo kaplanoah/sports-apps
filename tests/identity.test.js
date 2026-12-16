@@ -830,7 +830,7 @@ test("ESPN fallback identities reach the ledger but never stored or served box s
   athlete.id = "espn-player";
   athlete.jersey = "12";
   athlete.dateOfBirth = "1995-01-02T00:00Z";
-  const box = describeEspnBoxScore(summary, id, index);
+  const box = describeEspnBoxScore(summary, { id, season: 2026, isCupFinal: false }, index);
   const player =
     box.away.players.find((row) => row.espnIdentity?.id === athlete.id) ??
     box.home.players.find((row) => row.espnIdentity?.id === athlete.id);

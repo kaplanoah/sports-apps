@@ -61,6 +61,14 @@ const hasIdentifier = (value) =>
  * @property {(id: string) => string} [nameMatchKey]
  */
 
+/**
+ * What a conditional publication checks in its transaction before it saves anything, and what it
+ * saves beside the document there.
+ * @typedef {object} PublishCondition
+ * @property {(transaction: any, current: any) => Promise<boolean>} admits
+ * @property {(transaction: any) => Promise<void>} saveBeside
+ */
+
 /** @param {any} storage @param {IdentityPolicy} policy @param {() => number} [now] */
 export function createIdentityDocuments(storage, policy, now = Date.now) {
   const lookup = createIdentityLookup(storage, policy.league, {
@@ -493,12 +501,28 @@ export function createIdentityDocuments(storage, policy, now = Date.now) {
     await saveIdentitySourceRejections(transaction, key, rejected);
   }
 
-  async function publishDocument(key, document, original, previous = undefined, failure = null) {
+  /**
+   * @param {string} key
+   * @param {any} document
+   * @param {any} original
+   * @param {any} [previous]
+   * @param {{ records: any[] } | null} [failure]
+   * @param {PublishCondition | null} [condition]
+   */
+  async function publishDocument(
+    key,
+    document,
+    original,
+    previous = undefined,
+    failure = null,
+    condition = null,
+  ) {
     const isSuperseded = (current) =>
       isSameJson(previous, document) && !isSameJson(current, document);
     const commitDocument = (recordFailure = false) =>
       storage.transaction(async (transaction) => {
         const current = await transaction.get(key);
+        if (condition && !(await condition.admits(transaction, current))) return false;
         const superseded = isSuperseded(current);
         const changed = !isSameJson(current, document);
         if (recordFailure) await recordDocumentFailure(transaction, key, original, superseded);
@@ -512,6 +536,7 @@ export function createIdentityDocuments(storage, policy, now = Date.now) {
         if (superseded) return false;
         if (failure) await recordRetryEvidence(transaction, key, failure.records);
         if (changed) await transaction.put(key, document);
+        await condition?.saveBeside(transaction);
         return changed;
       });
     try {
@@ -630,6 +655,8 @@ export function createIdentityDocuments(storage, policy, now = Date.now) {
   }
 
   return {
+    addDocumentFacts: (/** @type {string} */ key, /** @type {any} */ document) =>
+      expandDocument(key, document).document,
     prepareDocumentWrite,
     prepareDetailWrite,
     publishDocument,

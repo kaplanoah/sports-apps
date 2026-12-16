@@ -191,6 +191,7 @@ The Worker serves every file here, its `networks/` logos too, under `shared/`, b
 - `count-path.js`: the route the daily count is sent to, shared by the page and Worker
 - `season-reader.js`: reading the current season, its record, and the store's status
 - `season-doc-follower.js`: following a document the store keeps for the season shown
+- `schedule-due.js`: how long the Games list waits for the schedule shown
 - `poll-schedule.js`: how long a league's next update waits
 - `kept-read.js`: a read worked out again only once what it reads changes
 - `compare.js`: comparing documents whatever their key order
@@ -239,7 +240,7 @@ Pages link these before their own stylesheet, and theme them with the tokens the
 - `tuning-panel.css`: the tuning panel and its Tune button
 - `gate.css`: the access code's gate
 - `status-bar.css`: the opaque fill iOS fills the status bar from, and how far the page draws under it
-- `controls.css`: how every control shows its focus and its press
+- `controls.css`: how every control shows its focus and its press, and how a button's words center on their capitals
 
 ## `shared/worker/`
 
@@ -267,6 +268,8 @@ Pages link these before their own stylesheet, and theme them with the tokens the
 - `identity-backfill.js`: versioned coverage checks, nested checkpoints, candidate-group indexes and persisted optional-work pacing
 - `sports-schema.js`: shared sports contracts and detail records, validated only in Workers with Zod configured without runtime compilation
 - `store-reads.js`: reading the documents a store-owned detail service keeps for a sheet
+- `part-provenance.js`: which source each part of a stored document came from, and since when
+- `source-merge.js`: which source each part of a stored document takes, in the league, ESPN, Balldontlie order
 - `detail-merge.js`: saving a game's read details onto the latest, a part a newer write changed keeping the latest
 - `detail-reads.js`: sharing store-owned detail reads and retaining usable answers across restarts
 - `request-budget.js`: bounding historical requests after live work and reminders

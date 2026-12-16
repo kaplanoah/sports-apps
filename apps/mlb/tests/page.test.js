@@ -2,7 +2,12 @@ import { beforeEach, mock, test } from "node:test";
 import assert from "node:assert/strict";
 import { existsSync, readFileSync } from "node:fs";
 import { composeState, session } from "../page/js/session.js";
-import { renderDivisionBlock, renderFieldBlock, renderNextCell } from "../page/js/standings.js";
+import {
+  hasPlayedGames,
+  renderDivisionBlock,
+  renderFieldBlock,
+  renderNextCell,
+} from "../page/js/standings.js";
 import { describeTeamStatus, findSeries, nameSeries } from "../page/js/bracket.js";
 import { renderCardNote, renderMatchupRow } from "../page/js/bracket-view.js";
 import { describeDrought, listRankedOrder, listTitles } from "../page/js/clubs.js";
@@ -2202,4 +2207,10 @@ test("each look offers icons the page has, and Ball's is Night Game's ball on cr
   const night = readFileSync(folder + "icon.svg", "utf8");
   const ball = readFileSync(folder + "icon-light.svg", "utf8");
   assert.equal(ball, night.replace('fill="#173524"', 'fill="#e3dac6"'));
+});
+
+test("a season whose standings MLB hasn't given yet has played no games", () => {
+  assert.equal(hasPlayedGames(null), false);
+  assert.equal(hasPlayedGames({ divisions: { "AL East": [{ w: 0, l: 0 }] } }), false);
+  assert.equal(hasPlayedGames({ divisions: { "AL East": [{ w: 1, l: 0 }] } }), true);
 });

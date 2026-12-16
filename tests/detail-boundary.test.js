@@ -96,7 +96,7 @@ const LEAGUES = [
     Store: WnbaStore,
     id: "1042600122",
     feed: BASKETBALL,
-    query: "id=1042600122&away=LVA&home=IND&start=2026-09-29T22%3A30%3A00Z",
+    query: "id=1042600122&away=LVA&home=IND&start=2026-09-29T22%3A30%3A00Z&season=2026",
     describe: (feed) => describeBasketball(feed),
     corrupt: (feed) => {
       feed.game.homeTeam.statistics.fieldGoalsMade = -1;
@@ -104,12 +104,15 @@ const LEAGUES = [
     createJob: createWnbaGameDetailsJob,
     game: {
       id: "1042600122",
+      season: 2026,
+      isCupFinal: false,
       state: "final",
       start: "2026-09-29T22:30:00Z",
       away: { team: "LVA" },
       home: { team: "IND" },
     },
     season: { year: 2026, games: [], nearestGames: [] },
+    seed: (store, game) => store.docs.write("schedules/2026", { year: 2026, games: [game] }),
     endpoints: ["box-score", "highlights", "lead", "preview", "roster", "player"],
   },
   {
@@ -126,6 +129,7 @@ const LEAGUES = [
     createJob: createMlbGameDetailsJob,
     game: { id: "849819", state: "final", start: "2026-10-07T22:00:00Z" },
     season: { year: 2026, slate: null },
+    seed: async () => {},
     endpoints: ["box-score", "highlights", "pitcher", "rotation"],
   },
 ];
@@ -336,6 +340,7 @@ function createHarness(league, fetchImpl) {
   let now = NOW;
   const options = { fetchImpl, now: () => now };
   let store = new league.Store(context.ctx, {}, options);
+  let seeded = null;
   const forwarded = [];
   const env = {
     APP_KEY: "k3y",
@@ -359,8 +364,11 @@ function createHarness(league, fetchImpl) {
     restart: () => {
       store = new league.Store(context.ctx, {}, options);
     },
-    request: (path = `box-score?${league.query}`) =>
-      league.worker.fetch(new Request(`https://app.example/k3y/${path}`), env),
+    request: async (path = `box-score?${league.query}`) => {
+      seeded ??= league.seed(store, league.game);
+      await seeded;
+      return league.worker.fetch(new Request(`https://app.example/k3y/${path}`), env);
+    },
   };
 }
 

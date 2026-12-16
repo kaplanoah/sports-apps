@@ -42,6 +42,7 @@ import {
   listMlbRequests,
   listPitcherRequest,
   nameLiveGameRequest,
+  placeSeason,
 } from "./feed-requests.js";
 import { buildSchedule } from "./feed-schedule.js";
 import {
@@ -101,6 +102,19 @@ async function readLiveGames(getJson, schedule) {
   );
 }
 
+// A past season has no days around today. Next year's season, current before the new year once
+// its schedule is out and the World Series is over, has them, but none of its games yet.
+/**
+ * @param {(path: string, name: string) => Promise<any>} getJson
+ * @param {string | null} request
+ * @param {number} season
+ * @param {number} now
+ */
+function readDaysAroundToday(getJson, request, season, now) {
+  if (request) return getJson(request, "schedule");
+  return placeSeason(season, now) === "next year" ? { dates: [] } : null;
+}
+
 // The season's dates come first because they decide how far back the schedule reaches, and the
 // games come before the standings, since a game that just ended is what makes them worth reading
 // again. The starters come last, since which games the slate lists depends on the standings,
@@ -115,7 +129,7 @@ export async function fetchResponses(getJson, season, now = Date.now()) {
   const requests = listMlbRequests(season, now, readRegularSeasonEnd(seasonDates));
   const [postseason, schedule] = await Promise.all([
     getJson(requests.postseason, "postseason"),
-    requests.schedule ? getJson(requests.schedule, "schedule") : null,
+    readDaysAroundToday(getJson, requests.schedule, season, now),
   ]);
   const [liveGames, standings, seasonGames] = await Promise.all([
     readLiveGames(getJson, schedule),
@@ -143,9 +157,13 @@ export async function fetchSnapshot(getJson, season, now = Date.now()) {
 // its clubs' records, and which series each game belongs to, from them.
 export const hasKnownField = (snapshot) => !!snapshot.standings;
 
-const readSpringStart = (seasonDates) => seasonDates?.seasons?.[0]?.springStartDate || null;
 const readRegularSeasonEnd = (seasonDates) =>
   seasonDates?.seasons?.[0]?.regularSeasonEndDate || null;
+
+// MLB lists a season's games once it releases its schedule, in the summer before.
+/** @param {any} seasonGames */
+const listsSeasonGames = (seasonGames) =>
+  listScheduleGames(seasonGames).some((game) => game.gameType === "R");
 
 // Which playoff series a game is in comes from the standings (findSeriesId), so once the playoffs
 // list a club, a read without the standings leaves out what the series decide, each club's last
@@ -234,7 +252,7 @@ export function buildSnapshot(rawResponses, { season, now = Date.now() }) {
     season,
     asOf: new Date(now).toISOString(),
     projected: !official,
-    springStart: readSpringStart(responses.season),
+    listsSeason: listsSeasonGames(responses.seasonGames),
     teams,
     series,
     log,
@@ -283,6 +301,7 @@ export {
   listMlbRequests,
   listPitcherRequest,
   nameLiveGameRequest,
+  placeSeason,
 } from "./feed-requests.js";
 export { listClubs, readClubId, readMlbTeamId } from "../../../page/js/mlb-ids.js";
 
@@ -294,7 +313,6 @@ export function validateFeedResponse(name, answer) {
   if (name === "standings") validateSportsData(BaseballStandings, buildStandings(answer, [], null));
   if (name === "season")
     validateSportsData(BaseballSeasonDates, {
-      springStart: readSpringStart(answer),
       regularSeasonEnd: readRegularSeasonEnd(answer),
     });
   if (name === "pitchers") {

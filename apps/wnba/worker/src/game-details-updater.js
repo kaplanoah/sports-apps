@@ -1,6 +1,8 @@
 import { createBoxScoreReader, isLeagueFinal } from "./adapters/box-score.js";
 import { isFromEspn } from "./adapters/espn-box-score.js";
 import { createEspnGameReader, describeGameLead } from "./adapters/lead.js";
+import { listSeasonGames } from "../../page/js/snapshot.js";
+import { nameSeasonPath } from "../../../../shared/page/store-path.js";
 import { GAME_DETAIL_FIELDS, nameGameDetailsKey } from "./store-docs.js";
 import { createGameDetailsJob, nameReadsKey } from "../../../../shared/worker/game-details-job.js";
 
@@ -15,27 +17,14 @@ const OWN_READS_PREFIX = "reads:";
 /** @typedef {import("../../../../shared/worker/season-store.js").JobContext} JobContext */
 
 /**
- * A season's games that a sheet opens, each once: its playoff games and each team's nearest.
- * @param {any} season
- */
-const listSeasonGames = (season) => [
-  ...new Map(
-    [...season.games, ...(season.nearestGames ?? [])].map((/** @type {any} */ game) => [
-      game.id,
-      game,
-    ]),
-  ).values(),
-];
-
-/**
  * A season's finals, newest first.
  * @param {JobContext} context
  * @param {number} year
  */
 async function listFinals(context, year) {
-  const season = await context.docs.read(`seasons/${year}`);
+  const season = await context.docs.read(nameSeasonPath(year));
   if (!Array.isArray(season?.games)) return [];
-  return listSeasonGames(season)
+  return listSeasonGames(season, null)
     .filter((/** @type {any} */ game) => game.state === "final")
     .sort(
       (/** @type {any} */ first, /** @type {any} */ second) =>
@@ -82,7 +71,7 @@ async function readDetails(context, game, stored) {
   const summary = espnGames.fetchSummary({ id: game.id, ...teams }, context.docs.read);
   const [boxScore, lead] = await Promise.allSettled([
     readBoxScore(
-      { id: game.id, ...teams },
+      { id: game.id, season: game.season, isCupFinal: game.isCupFinal, ...teams },
       (key) => context.docs.read(key),
       () => summary,
     ),

@@ -2,6 +2,7 @@ import { listPastSeasons } from "./background-job.js";
 import { RequestBudgetExhausted } from "./request-budget.js";
 import { isSameJson } from "../page/compare.js";
 import { noteFailure, runWithStatus } from "./job-status.js";
+import { readCurrentSeason } from "./store-reads.js";
 
 // Keeps each final's highlights, so a game's Highlights section reads only the store. A league's
 // clips, its recap video, and its written recap post over the hours after a game, so a game is read
@@ -232,7 +233,7 @@ export function createHistoricalHighlightsJob(league) {
   }
 
   async function fillHistory(context) {
-    const current = (await context.docs.read("live/current"))?.season;
+    const current = await readCurrentSeason(context.docs.read);
     if (!Number.isInteger(current)) return;
     for (const season of await listPastSeasons(context.docs, current)) {
       await keepHistoricalSeason(context, season);
