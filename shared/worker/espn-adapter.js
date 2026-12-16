@@ -280,10 +280,10 @@ export function readEspnSeasonGames(answers, findTeam, readLeagueGame = (game) =
   return { records, rejected };
 }
 
-// A month's copy can be hours old, so only a day read now says where a game under way stands.
 /** @param {any} side */
 const clearScore = (side) => ({ ...side, score: null });
 
+// A month's copy can be hours old, so only a day read now says where a game under way stands.
 /**
  * A month's copy of a game as it stood before it began, once it's under way.
  * @param {any} game
@@ -303,7 +303,7 @@ const readMonthGame = (game) =>
 
 /**
  * A season's games between two known teams from ESPN's month scoreboards, each as a day scoreboard
- * read now has it where one lists it, counting once each game it couldn't read from either.
+ * read now has it where one lists it, counting once each game that either read couldn't read.
  * @param {any[]} months
  * @param {any[]} days
  * @param {(id: string) => string | null} findTeam
