@@ -261,6 +261,26 @@ test("a later read that brings no recap and no clips keeps the ones saved, with 
   });
 });
 
+for (const brought of [
+  { recap: null, plays: ["second"] },
+  { recap: { url: "new recap" }, plays: [] },
+]) {
+  test(`a later read that brings ${brought.recap ? "only a recap" : "only clips"} saves what it brought`, async () => {
+    const answers = { recap: { url: "recap" }, plays: ["first"] };
+    const { docs, runJob, wait, raiseVersion } = createRun([endGame("1", 30)], {
+      answer: (id) => ({ id, ...answers }),
+    });
+    await runJob();
+
+    Object.assign(answers, brought);
+    raiseVersion(1);
+    wait(60);
+    await runJob();
+
+    assert.deepEqual(await docs.read("highlights/1"), { id: "1", ...brought });
+  });
+}
+
 test("a game the league has no such game for saves nothing", async () => {
   const { docs, runJob, takeReads } = createRun([endGame("1", 30)], { answer: () => null });
 
