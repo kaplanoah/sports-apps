@@ -84,6 +84,9 @@ const TEAM_KEYS = Object.keys(TEAMS);
 // rosters come a few a run to keep the alarm's requests under the store's allowance.
 export const ESPN_ROSTER_READS_PER_RUN = 3;
 
+/** @param {{ at: number }} first @param {{ at: number }} second */
+const compareReadTimes = (first, second) => (first.at === second.at ? 0 : first.at - second.at);
+
 export const FEEDS = {
   totals: { maxAgeMs: 6 * HOUR_MS, changesWithGames: true },
   playerGames: { maxAgeMs: 6 * HOUR_MS, changesWithGames: true },
@@ -387,22 +390,51 @@ function createStoreUpdate(historyOnly = false) {
   }
 
   /**
-   * A team's roster answer: the league's while it answers, and otherwise, for the current season,
-   * ESPN's where it stands in, or the league's kept answer, or null when neither has one.
+   * ESPN's stand-in for each team whose roster the league refused, by team. The teams go one at a
+   * time, the one ESPN was read for longest ago first, so a team whose read keeps failing waits its
+   * turn behind the others rather than taking the run's few reads each time.
    * @param {RunContext} context
    * @param {number} season
-   * @param {string} team
-   * @param {{ espnRosterBudget: RequestBudget | null, playerListRead: Promise<any> }} reads
-   *   the budget is null for a past season, which ESPN never stands in for
+   * @param {string[]} refusedTeams
+   * @param {any} playerList
+   * @returns {Promise<Map<string, RosterAnswer | null>>}
    */
-  async function readTeamRoster(context, season, team, { espnRosterBudget, playerListRead }) {
-    const { roster, isFresh } = await readLeagueRoster(context, season, team);
-    if (isFresh || !espnRosterBudget) return roster;
-    const playerList = await playerListRead;
-    if (!playerList) return roster;
-    return (
-      (await readEspnStandIn(context, season, team, { playerList, espnRosterBudget })) ?? roster
+  async function readEspnStandIns(context, season, refusedTeams, playerList) {
+    const espnKeeper = /** @type {ReturnType<typeof createFeedKeeper>} */ (keeper);
+    const lastReads = await Promise.all(
+      refusedTeams.map(async (team) => ({
+        team,
+        at: await espnKeeper.findLastReadTime("espnRoster", nameEspnRosterRequest(team, season)),
+      })),
     );
+    const espnRosterBudget = createRequestBudget(context.fetchImpl, ESPN_ROSTER_READS_PER_RUN);
+    const standIns = new Map();
+    for (const { team } of lastReads.toSorted(compareReadTimes))
+      standIns.set(
+        team,
+        await readEspnStandIn(context, season, team, { playerList, espnRosterBudget }),
+      );
+    return standIns;
+  }
+
+  /**
+   * Each team's roster answer: the league's while it answers, and otherwise, for the current
+   * season, ESPN's where it stands in, or the league's kept answer, or null when neither has one.
+   * @param {RunContext} context
+   * @param {number} season
+   * @param {{ isCurrent: boolean, playerListRead: Promise<any> }} reads
+   * @returns {Promise<(RosterAnswer | null)[]>}
+   */
+  async function readRosters(context, season, { isCurrent, playerListRead }) {
+    const leagueRosters = await Promise.all(
+      TEAM_KEYS.map((team) => readLeagueRoster(context, season, team)),
+    );
+    const refusedTeams = TEAM_KEYS.filter((_, index) => !leagueRosters[index].isFresh);
+    const playerList = isCurrent && refusedTeams.length > 0 ? await playerListRead : null;
+    const standIns = playerList
+      ? await readEspnStandIns(context, season, refusedTeams, playerList)
+      : new Map();
+    return TEAM_KEYS.map((team, index) => standIns.get(team) ?? leagueRosters[index].roster);
   }
 
   /**
@@ -541,16 +573,9 @@ function createStoreUpdate(historyOnly = false) {
       validate: (answer) =>
         validateRosterFeed(answer, "PlayerIndex", { season, now: context.now() }),
     }).catch(() => null);
-    const espnRosterBudget = series
-      ? createRequestBudget(reads.fetchImpl, ESPN_ROSTER_READS_PER_RUN)
-      : null;
     const [stats, rosterAnswers, outPlayers, playerList] = await Promise.all([
       readSeasonFeeds(reads, season).catch(() => null),
-      Promise.all(
-        TEAM_KEYS.map((team) =>
-          readTeamRoster(reads, season, team, { espnRosterBudget, playerListRead }),
-        ),
-      ),
+      readRosters(reads, season, { isCurrent: !!series, playerListRead }),
       readOutFeeds(reads, series),
       playerListRead,
     ]);

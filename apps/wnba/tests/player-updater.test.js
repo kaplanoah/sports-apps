@@ -1802,3 +1802,24 @@ test("while the league refuses every roster, a run reads a few of ESPN's, and la
   assert.equal(reads.length, Math.ceil(TEAM_COUNT / ESPN_ROSTER_READS_PER_RUN));
   assert.equal(run.docs.stored.get(nameRosterKey(2026, "NYL")).coach, "James Wade");
 });
+
+test("teams whose ESPN roster keeps failing wait behind the rest for a run's few ESPN reads", async () => {
+  const answers = listAnswers();
+  const failing = Object.keys(TEAMS).slice(0, ESPN_ROSTER_READS_PER_RUN);
+  for (const team of Object.keys(TEAMS)) {
+    delete answers[nameLeagueRosterRequest(team, 2026)];
+    if (!failing.includes(team))
+      answers[nameEspnRosterRequest(team, 2026)] = ESPN_ROSTERS.rosters[`${team}:2026`];
+  }
+  const run = createRun({ answers });
+
+  for (let runs = 0; runs < Math.ceil(TEAM_COUNT / ESPN_ROSTER_READS_PER_RUN); runs += 1) {
+    await run.runJob();
+    run.wait(FAILED_FEED_WAIT_MS / MINUTE_MS);
+  }
+
+  const unread = Object.keys(TEAMS).filter(
+    (team) => !run.league.requests.includes(nameEspnRosterRequest(team, 2026)),
+  );
+  assert.deepEqual(unread, []);
+});
