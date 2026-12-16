@@ -1,5 +1,5 @@
 // The app-owned season format and playoff rules, shared with the Worker without DOM or globals.
-import { mapById } from "./nearest-games.js";
+import { mapById } from "#shared/nearest-games.js";
 
 // Raise the version when a page can no longer read the season record's shape.
 export const SNAPSHOT_VERSION = 1;

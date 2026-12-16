@@ -9,7 +9,7 @@ import { renderScoreboard } from "./scoreboard.js";
 import { describeSeriesAfterWin } from "#shared/series-text.js";
 import { nameTeam } from "./series.js";
 import { LEAGUE_WORDS } from "./league-words.js";
-import { isCalledOff, mapById } from "./nearest-games.js";
+import { isCalledOff, mapById } from "#shared/nearest-games.js";
 import { countWinsNeeded, listSeasonGames, ROUNDS } from "./snapshot.js";
 
 /** @typedef {import("./series.js").Series} Series */

@@ -12,7 +12,7 @@ import {
 } from "#shared/stamp.js";
 import { isGameToday, readGameDay } from "./days.js";
 import { describeLiveMoment } from "./games-view.js";
-import { isPlayable, isToBePlayed, mapById } from "./nearest-games.js";
+import { isPlayable, isToBePlayed, mapById } from "#shared/nearest-games.js";
 import { nameTeam, orderBySeriesWins } from "./series.js";
 import { listSeasonGames } from "./snapshot.js";
 

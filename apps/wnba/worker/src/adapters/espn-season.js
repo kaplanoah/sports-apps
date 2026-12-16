@@ -15,7 +15,7 @@ import {
 import { readEspnStandingsTables } from "../../../../../shared/worker/espn-standings.js";
 import { listSeasonGames } from "../../../page/js/snapshot.js";
 import { findTeamCodeByEspnId } from "../../../page/js/teams.js";
-import { mapById } from "../../../page/js/nearest-games.js";
+import { mapById } from "#shared/nearest-games.js";
 import {
   addEspnListings,
   applyEspnGame,

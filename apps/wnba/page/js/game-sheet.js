@@ -26,7 +26,7 @@ import {
   renderHeadline,
   renderStatus,
 } from "./games-view.js";
-import { isPutOff } from "./nearest-games.js";
+import { isPutOff } from "#shared/nearest-games.js";
 import { listSeasonGames } from "./snapshot.js";
 import { renderPreview } from "./preview-view.js";
 import { describeSeriesStanding } from "./series.js";

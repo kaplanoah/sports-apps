@@ -20,19 +20,12 @@ import {
   nameEspnStandingsRequest,
   readEspnStandings,
 } from "../../../../../shared/worker/espn-standings.js";
+import * as BasketballSeason from "../../../../../shared/worker/basketball-season.js";
 import { listTimedReminderGames } from "#shared/reminder-games.js";
-import { isStillIfNecessary } from "#shared/series-text.js";
 import { addDays, readEasternDay } from "#shared/days.js";
-import * as PollSchedule from "#shared/poll-schedule.js";
 import { readLeagueDate } from "../../../page/js/days.js";
 import { findTeamCode, findTeamCodeByEspnId, TEAMS } from "../../../page/js/teams.js";
-import {
-  findTeamNearestGames,
-  isPlayable,
-  isPutOff,
-  isToBePlayed,
-  mapById,
-} from "../../../page/js/nearest-games.js";
+import { isPlayable, isPutOff, isToBePlayed, mapById } from "#shared/nearest-games.js";
 import { REGULATION_PERIODS } from "../../../page/js/periods.js";
 import {
   SNAPSHOT_VERSION,
@@ -244,55 +237,6 @@ function readStandingsRows(response) {
 const listSeasonGames = (games, season) =>
   games.filter((game) => readGameSeason(game.gameId) === season);
 
-const isPlayoffGame = (game) => game.round !== null;
-
-// The Games view lists every game of the season, which the store saves on its own, again only as a
-// game ends or the schedule changes. A game under way is listed as it was before it started, since
-// the season's record carries it while it's played, as each team's game now, and only a final
-// keeps its score and status, since a row shows a game's start until then.
-/**
- * @param {Pick<import("../../../../../shared/worker/sports-schema.js").BasketballGameRecord["away"], "team" | "seed" | "score">} side
- * @param {boolean} isFinal
- */
-const readScheduledSide = ({ team, seed, score }, isFinal) => ({
-  team,
-  seed,
-  score: isFinal ? score : null,
-  isInBonus: false,
-});
-
-/** @param {any} game */
-function readScheduledGame(game) {
-  const isFinal = game.state === "final";
-  return {
-    id: game.id,
-    season: game.season,
-    isCupFinal: game.isCupFinal,
-    round: game.round,
-    series: game.series,
-    number: game.number,
-    start: game.start,
-    state: isFinal ? "final" : "pre",
-    status: isFinal ? game.status : "",
-    isTimeSet: game.isTimeSet,
-    period: null,
-    clock: null,
-    isIfNeeded: game.isIfNeeded,
-    away: readScheduledSide(game.away, isFinal),
-    home: readScheduledSide(game.home, isFinal),
-    ...(game.allStar && { allStar: game.allStar }),
-    ...(game.arena && { arena: game.arena }),
-    ...(game.isNeutral && { isNeutral: true }),
-  };
-}
-
-// Games that start together keep one order wherever the season lists them.
-/** @param {any} first @param {any} second */
-export const compareStarts = (first, second) =>
-  Date.parse(first.start) - Date.parse(second.start) || first.id.localeCompare(second.id);
-
-const sortByStart = (games) => games.sort(compareStarts);
-
 const listScheduleGames = (schedule, season) =>
   listSeasonGames(
     (schedule?.leagueSchedule?.gameDates ?? []).flatMap((day) => day.games),
@@ -306,7 +250,7 @@ function mergeGames(schedule, scoreboard, season) {
   const today = listSeasonGames(scoreboard?.scoreboard?.games ?? [], season).map(normalizeGame);
   const byId = mapById(scheduled);
   for (const game of today) byId.set(game.id, { ...byId.get(game.id), ...game });
-  return sortByStart([...byId.values()]);
+  return BasketballSeason.sortByStart([...byId.values()]);
 }
 
 // A team not known yet has a seed of 0 in the feeds, and goes after the one that is, as in the bracket.
@@ -559,8 +503,8 @@ function isOnScoreboardDay({ start }, now) {
 /**
  * Whether a game's score is the league scoreboard's to send: one on the league's today or yesterday
  * that's under way, or to be played between known teams.
- * @param {import("../../../page/js/nearest-games.js").SeasonGame & { start: string | null }} game
- * @param {Map<string, import("../../../page/js/nearest-games.js").DecidedSeries>} seriesById
+ * @param {import("#shared/nearest-games.js").SeasonGame & { start: string | null }} game
+ * @param {Map<string, import("#shared/nearest-games.js").DecidedSeries>} seriesById
  * @param {number} now
  */
 export function isScoreboardGame(game, seriesById, now) {
@@ -573,8 +517,8 @@ export function isScoreboardGame(game, seriesById, now) {
 // without a set time starts at midnight Eastern, so it's due all its day.
 /**
  * Whether the scoreboard owes fans a game's score now: one of its games under way or past its start.
- * @param {import("../../../page/js/nearest-games.js").SeasonGame & { start: string | null }} game
- * @param {Map<string, import("../../../page/js/nearest-games.js").DecidedSeries>} seriesById
+ * @param {import("#shared/nearest-games.js").SeasonGame & { start: string | null }} game
+ * @param {Map<string, import("#shared/nearest-games.js").DecidedSeries>} seriesById
  * @param {number} now
  */
 export const isScoreDue = (game, seriesById, now) =>
@@ -605,40 +549,31 @@ function addEspnStart(game, networkGames) {
  */
 export function addEspnListings(games, networkGames) {
   const known = networkGames.filter(hasBothTeams);
-  return sortByStart(
+  return BasketballSeason.sortByStart(
     games
       .map((game) => addEspnStart(game, known))
       .map((game) => ({ ...game, networks: findEspnGame(game, known)?.networks ?? [] })),
   );
 }
 
+/** @type {BasketballSeason.BasketballLeague} */
+const WNBA = { teams: Object.keys(TEAMS), countWinsNeeded };
+
 /**
- * Each team's nearest games, each game once, in order of start: its last, the one it's playing,
- * and its next.
- * @param {any[]} games the season's games, in order of start
- * @param {any[]} series
+ * What a season's games give its record and schedule: its series, from the bracket's where there is
+ * one, with the wins its finished games count, and its playoff games, each team's nearest games,
+ * and every game as the schedule saves it.
+ * @param {any[]} listedGames the season's games, in order of start
+ * @param {any[] | null} bracketSeries
  */
-function listNearestGames(games, series) {
-  const seriesById = mapById(series);
-  const nearest = new Set(
-    Object.keys(TEAMS).flatMap((team) =>
-      Object.values(findTeamNearestGames(games, team, seriesById)).filter(Boolean),
-    ),
-  );
-  return games.filter((game) => nearest.has(game));
+export function describeSeasonParts(listedGames, bracketSeries) {
+  const playoffGames = listedGames.filter(BasketballSeason.isPlayoffGame);
+  const countedSeries = countSeriesFromGames(playoffGames);
+  const series = bracketSeries
+    ? combineSeries(bracketSeries, countedSeries, playoffGames)
+    : countedSeries;
+  return BasketballSeason.describeSeasonParts(listedGames, series, WNBA);
 }
-
-/** @param {any} game */
-const isTimedToCome = (game) => game.state === "pre" && game.isTimeSet;
-
-/**
- * When the league had each of the season's games it put off and hasn't played to start, regular
- * season and playoffs, kept apart since the schedule's copy of a game to come leaves out its status.
- * @param {any[]} games
- * @returns {string[]}
- */
-const listPutOffStarts = (games) =>
-  games.filter((game) => isTimedToCome(game) && isPutOff(game)).map((game) => game.start);
 
 /**
  * When each of the season's playoff games and each team's nearest games start, as the league's
@@ -649,54 +584,13 @@ const listPutOffStarts = (games) =>
  */
 export function listScheduledStarts(schedule, season) {
   const games = mergeGames(schedule, null, season);
-  const playoffs = games.filter(isPlayoffGame);
-  const nearest = listNearestGames(games, countSeriesFromGames(playoffs));
+  const playoffs = games.filter(BasketballSeason.isPlayoffGame);
+  const nearest = BasketballSeason.listNearestGames(
+    games,
+    countSeriesFromGames(playoffs),
+    WNBA.teams,
+  );
   return [...new Set([...playoffs, ...nearest])].map((game) => game.start).filter(Boolean);
-}
-
-/**
- * @param {any} game
- * @param {Map<string, any>} seriesById
- */
-function isStillIfNeeded(game, seriesById) {
-  if (!isPlayoffGame(game)) return false;
-  const series = seriesById.get(game.series);
-  return isStillIfNecessary({
-    state: game.state,
-    ifNecessary: game.isIfNeeded,
-    number: game.number,
-    winsNeeded: countWinsNeeded(game.round),
-    wins: [series?.top?.wins ?? 0, series?.bottom?.wins ?? 0],
-  });
-}
-
-/**
- * What a season's games give its record and schedule: its series, from the bracket's where there is
- * one, with the wins its finished games count, and its playoff games, each team's nearest games,
- * and every game as the schedule saves it.
- * @param {any[]} listedGames the season's games, in order of start
- * @param {any[] | null} bracketSeries
- */
-export function describeSeasonParts(listedGames, bracketSeries) {
-  const playoffGames = listedGames.filter(isPlayoffGame);
-  const countedSeries = countSeriesFromGames(playoffGames);
-  const series = bracketSeries
-    ? combineSeries(bracketSeries, countedSeries, playoffGames)
-    : countedSeries;
-  const seriesById = mapById(series);
-  const seasonGames = listedGames.map((game) => ({
-    ...game,
-    isIfNeeded: isStillIfNeeded(game, seriesById),
-  }));
-  return {
-    seriesById,
-    seasonGames,
-    series,
-    games: seasonGames.filter(isPlayoffGame),
-    nearestGames: listNearestGames(seasonGames, series),
-    putOffStarts: listPutOffStarts(seasonGames),
-    schedule: seasonGames.map(readScheduledGame),
-  };
 }
 
 // The schedule catches up on a game only now and then, and holds less of one than the scoreboard
@@ -780,48 +674,22 @@ export function buildSnapshot(responses, { season, now = Date.now() }) {
   });
 }
 
-const POLL_LIVE_MS = 15 * 1000;
-// The last minutes of the 4th quarter and all of overtime are followed as fast as the Worker's
-// copy of the scoreboard turns over.
-const POLL_CLOSING_MS = 5 * 1000;
-const CLOSING_SECONDS = 5 * 60;
-
-// A clock reads like 4:32, or 45.2 under a minute.
-function readClockSeconds(clock) {
-  const [minutes, seconds] = clock.includes(":") ? clock.split(":") : ["0", clock];
-  return Number(minutes) * 60 + Number(seconds);
-}
-
-function isClosingStretch(game) {
-  if (game.state !== "live") return false;
-  if (game.period > REGULATION_PERIODS) return true;
-  return (
-    game.period === REGULATION_PERIODS &&
-    typeof game.clock === "string" &&
-    readClockSeconds(game.clock) <= CLOSING_SECONDS
-  );
-}
-
 // A live game on a team's sheet is followed as closely as a playoff game. The league's copy of a
 // game its feeds may be behind on can hold it under way long after it ended, so that game is
 // followed as `followedBehindGames` has it instead.
 export function choosePollDelay(snapshot, now = Date.now()) {
   const behind = new Set(snapshot?.behindGames ?? []);
   const isLeagueCurrent = (game) => !behind.has(game.id);
-  const games = [
-    ...(snapshot?.games ?? []).filter(isLeagueCurrent),
-    ...(snapshot?.nearestGames ?? []).filter(isLeagueCurrent),
-    ...(snapshot?.followedBehindGames ?? []),
-    ...(snapshot?.espn?.games ?? []),
-  ];
-  const seriesById = mapById(snapshot?.series);
-  return PollSchedule.choosePollDelay({
-    isLive: games.some((game) => game.state === "live"),
-    starts: games
-      .filter((game) => isTimedToCome(game) && isToBePlayed(game, seriesById))
-      .map((game) => Date.parse(game.start)),
-    putOffStarts: (snapshot?.putOffStarts ?? []).map(Date.parse),
-    liveMs: games.some(isClosingStretch) ? POLL_CLOSING_MS : POLL_LIVE_MS,
+  return BasketballSeason.choosePollDelay({
+    games: [
+      ...(snapshot?.games ?? []).filter(isLeagueCurrent),
+      ...(snapshot?.nearestGames ?? []).filter(isLeagueCurrent),
+      ...(snapshot?.followedBehindGames ?? []),
+      ...(snapshot?.espn?.games ?? []),
+    ],
+    series: snapshot?.series,
+    putOffStarts: snapshot?.putOffStarts,
+    regulationPeriods: REGULATION_PERIODS,
     now,
   });
 }

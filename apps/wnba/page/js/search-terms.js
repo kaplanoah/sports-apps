@@ -6,7 +6,7 @@ import { formatCalendarDate, readMinutesIntoDay } from "#shared/days.js";
 import { listSearchChannels, listVenuePlaces } from "#shared/game-search.js";
 import { readGameDay } from "./days.js";
 import { LEAGUE_WORDS } from "./league-words.js";
-import { isPutOff } from "./nearest-games.js";
+import { isPutOff } from "#shared/nearest-games.js";
 import { ROUNDS } from "./snapshot.js";
 import { TEAMS } from "./teams.js";
 
