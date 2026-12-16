@@ -9,9 +9,11 @@ A new league is a new app. Use `apps/wnba/` as a working example of app composit
 
 A league ships in parts. Its first PR with a page holds what a fan opens the app for, by the steps below: the Worker and its store, the Games tab, the standings and bracket, each game's sheet with its box score, each team's sheet with its numbers, search, settings, the gate, the page's copy on the phone, both themes, and the beta channel. Each later PR adds one more part through the shared modules and the league's adapters, like rosters and players' sheets, a final's Highlights, a game's preview and lead chart, the News tab and its notifications, or the Updates box, with its tests and its places in search.
 
-Its backend may merge before its page, in PRs of its own: its adapters, snapshot, season updater, and store, each with its tests, by steps 2 to 4 and 6 below. Until its page PR, the league's folder has no `page/` and no `worker/wrangler.toml`, so nothing deploys it, no browser test runs it, and its version doesn't start (the root's `worker/deploy-scope.mjs` and `worker/release.mjs`). Title each backend PR `chore:`.
+Its backend may merge before its page, in PRs of its own, each with its Node tests from step 6: step 2's adapters and the `page/js/` modules they share with the page, like `page/js/snapshot.js`, step 3's snapshot loader, and step 4's `season-updater.js` and `store.js`. Step 1's Worker config, `worker/src/index.js`, which reads the page's files, the page, and its browser specs wait for the page PR.
 
-While the league has no `page/`, its code may export what only its page or Worker entry will use, since the root's `knip.config.mjs` skips unused files, exports, and types in its folder. Its page PR ends that allowance, so it deletes whatever the league still doesn't use.
+Until then, the league's folder has no `worker/wrangler.toml`, so nothing deploys it, no browser test runs it, and its version doesn't start (the root's `worker/deploy-scope.mjs` and `worker/release.mjs`). Title a backend PR `chore:` when it changes nothing outside the league's folder. One that also changes `shared/` or a dependency deploys every Worker, so it takes `refactor:`, `fix:`, or `feat:`, as CI's `title` job checks.
+
+While the league has no `worker/wrangler.toml`, its code may export what only its page or Worker entry will use, since the root's `knip.config.mjs` skips unused files, exports, and types in its folder. Its page PR adds that file, which ends the allowance, so it deletes whatever the league still doesn't use.
 
 ## Shared contracts and app responsibilities
 

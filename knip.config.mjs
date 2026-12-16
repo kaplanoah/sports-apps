@@ -1,24 +1,15 @@
-// Knip fails on unused files, exports, and types everywhere but in a league whose page isn't built
-// yet, since its backend merges first, before the page that will use it. Once the league has a
-// page/, the allowance ends, and knip checks its code as every other league's.
-import { existsSync, readdirSync } from "node:fs";
+// Knip fails on unused files, exports, and types everywhere but in a league with no Worker yet,
+// since its backend merges first, before the page that will use it. The page PR adds the league's
+// Worker config, which ends the allowance, and knip checks its code as every other league's.
+import { listLeaguesWithoutWorker } from "./worker/apps.mjs";
 
-const APPS_ROOT = new URL("apps/", import.meta.url);
 /** @type {("files" | "exports" | "types" | "nsExports" | "nsTypes")[]} */
 const UNUSED_CODE = ["files", "exports", "types", "nsExports", "nsTypes"];
 
-/** @param {URL} appsRoot the folder that holds every league's app */
-const listLeaguesWithoutPage = (appsRoot) =>
-  readdirSync(appsRoot, { withFileTypes: true })
-    .filter((entry) => entry.isDirectory())
-    .map((entry) => entry.name)
-    .filter((app) => !existsSync(new URL(`${app}/page/`, appsRoot)))
-    .sort();
-
-/** @param {URL} [appsRoot] */
-export const listUnusedCodeAllowances = (appsRoot = APPS_ROOT) =>
+/** @param {URL} [appsRoot] the folder that holds every app's */
+export const listUnusedCodeAllowances = (appsRoot) =>
   Object.fromEntries(
-    listLeaguesWithoutPage(appsRoot).map((app) => [`apps/${app}/**`, UNUSED_CODE]),
+    listLeaguesWithoutWorker(appsRoot).map((app) => [`apps/${app}/**`, UNUSED_CODE]),
   );
 
 /** @satisfies {import("knip").KnipConfig} */
