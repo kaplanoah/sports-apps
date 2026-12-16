@@ -12,13 +12,12 @@ import {
   validateSportsData,
 } from "./sports-schema.js";
 import { fetchFeedJson } from "./upstream.js";
-import { readEasternDay } from "#shared/days.js";
+import { addDays, readEasternDay } from "#shared/days.js";
 import { hasBothTeams, mapById } from "#shared/nearest-games.js";
 import { readStoryLead } from "./story-lead.js";
 import { readClockSeconds } from "./basketball-season.js";
 
 export const ESPN_VENDOR = "espn";
-const DAY_MS = 24 * 60 * 60 * 1000;
 const ESPN_SITE = "https://site.api.espn.com/apis/site/v2/sports";
 // ESPN answers any caller, so it needs only to be asked for JSON.
 const JSON_HEADERS = { accept: "application/json" };
@@ -445,12 +444,16 @@ const trimEspnStatus = (status) =>
 export const nameEspnSite = (sport) => `${ESPN_SITE}/${sport}`;
 /** @param {number} ms */
 export const formatEspnDay = (ms) => readEasternDay(ms).date.replaceAll("-", "");
-// Yesterday's too, since a late game is still being played after midnight Eastern.
+// Yesterday's too, since a late game is still being played after midnight Eastern. Yesterday is the
+// calendar day before, since a day a clock change shortens or lengthens isn't 24 hours.
 /**
  * Yesterday's and today's Eastern days, as ESPN names them.
  * @param {number} now
  */
-export const listRecentEspnDays = (now) => [now - DAY_MS, now].map(formatEspnDay);
+export function listRecentEspnDays(now) {
+  const { date } = readEasternDay(now);
+  return [addDays(date, -1), date].map((day) => day.replaceAll("-", ""));
+}
 
 // A day ESPN didn't answer for is left out, so it doesn't keep the other day's games from counting.
 /**

@@ -190,16 +190,18 @@ export function createSnapshotLoader({
   const readBackup = createBackupReader({ fetchBackup, now, storage });
 
   // Each month with a playoff game or a team's nearest game, as the schedule or the saved record
-  // has them, and yesterday's and today's, since a late game is still being played after midnight
-  // Eastern, and the schedule may not have answered.
+  // has them, and the months of the recent days, since the schedule may not have answered.
   function listNetworkMonths(schedule, season, record) {
     const savedGames = [...(record?.games ?? []), ...(record?.nearestGames ?? [])];
-    const starts = [
+    const gameMonths = [
       ...WNBASnapshot.listScheduledStarts(schedule, season),
       ...savedGames.map((game) => game.start),
-    ].map(Date.parse);
-    const times = [now() - DAY_MS, now(), ...starts].filter(Number.isFinite);
-    return [...new Set(times.map(formatEspnMonth))].sort();
+    ]
+      .map(Date.parse)
+      .filter(Number.isFinite)
+      .map(formatEspnMonth);
+    const recentMonths = listRecentEspnDays(now()).map((day) => day.slice(0, 6));
+    return [...new Set([...recentMonths, ...gameMonths])].sort();
   }
 
   async function readNetworks(schedule, season, verify, failures, record) {
@@ -240,15 +242,10 @@ export function createSnapshotLoader({
   async function fetchResponses(season, verify = false) {
     await slowFeeds.forgetFeed("players", nameAveragesRequest(season));
     const status = createFeedReadStatus();
-    const {
-      failures,
-      noteFailure: noteReason,
-      noteFailedRead: noteFailure,
-      noteNextRead: onNextRead,
-    } = status;
+    const { failures, noteFailure, noteFailedRead, noteNextRead } = status;
     const scoreboard = await fetchFeed("scoreboard", WNBASnapshot.REQUESTS.scoreboard)
       .then(validateFeed("scoreboard", season))
-      .catch(noteFailure("scoreboard"));
+      .catch(noteFailedRead("scoreboard"));
     await slowFeeds.noteFinalCount(scoreboard ? countFinals(scoreboard) : null);
     const hasGamesLeftLive = (schedule) =>
       WNBASnapshot.listGamesLeftLive(schedule, scoreboard, season).size > 0;
@@ -256,20 +253,20 @@ export function createSnapshotLoader({
       readSlowFeed("schedule", WNBASnapshot.REQUESTS.schedule, season, {
         isBehind: hasGamesLeftLive,
         readAgain: verify,
-        onFailure: noteReason("schedule"),
-        onNextRead,
-      }).catch(noteFailure("schedule")),
+        onFailure: noteFailure("schedule"),
+        onNextRead: noteNextRead,
+      }).catch(noteFailedRead("schedule")),
       // A kept bracket can only hold a reminder back: a series' wins only grow, and the games
       // played count them too.
       readSlowFeed("bracket", WNBASnapshot.REQUESTS.bracket(season), season, {
         readAgain: verify,
-        onFailure: noteReason("bracket"),
-        onNextRead,
-      }).catch(noteFailure("bracket")),
+        onFailure: noteFailure("bracket"),
+        onNextRead: noteNextRead,
+      }).catch(noteFailedRead("bracket")),
       readSlowFeed("standings", WNBASnapshot.REQUESTS.standings(season), season, {
-        onFailure: noteReason("standings"),
-        onNextRead,
-      }).catch(noteFailure("standings")),
+        onFailure: noteFailure("standings"),
+        onNextRead: noteNextRead,
+      }).catch(noteFailedRead("standings")),
     ]);
     /** @param {any} schedule */
     const throwIfNoneAnswered = (schedule) => {
@@ -293,7 +290,7 @@ export function createSnapshotLoader({
         : WNBASnapshot.isTodayOnBackup(scheduleAnswer, backup, season, now()));
     const needsBackup = !scoreboard || (isScheduleConfirmed() && hasGamesLeftLive(scheduleAnswer));
     const { backup, failure, nextReadAt: probeAt } = await readBackup(needsBackup);
-    onNextRead(probeAt);
+    noteNextRead(probeAt);
     if (failure) failures.backup = failure;
     const schedule = isScheduleConfirmed(backup) ? scheduleAnswer : null;
     throwIfNoneAnswered(schedule);

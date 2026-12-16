@@ -77,11 +77,11 @@ test("with neither season listed, the error says why ESPN's reads failed", async
   const loadSnapshot = async (season) => ({
     season,
     listsSeason: false,
-    failures: { months: `ESPN answered 503 for ${season}` },
+    failures: { months: season === 2026 ? "ESPN took too long" : "ESPN answered 503" },
   });
   await assert.rejects(
     loadCurrentSnapshot(loadSnapshot, AUGUST_2026),
-    /2025 or 2026 season: months: ESPN answered 503 for 2025$/,
+    /2025 or 2026 season: 2026, months: ESPN took too long; 2025, months: ESPN answered 503$/,
   );
 });
 

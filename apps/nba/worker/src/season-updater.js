@@ -28,10 +28,16 @@ export async function loadCurrentSnapshot(loadSnapshot, now) {
   if (thisYear.listsSeason) return thisYear;
   const lastYear = await loadSnapshot(year - 1);
   if (lastYear.listsSeason) return lastYear;
-  const reasons = describeFailures({ ...thisYear.failures, ...lastYear.failures });
+  const reasons = [thisYear, lastYear].map(describeSeasonFailures).filter(Boolean).join("; ");
   throw new Error(
     `ESPN lists no games of the ${year - 1} or ${year} season${reasons && `: ${reasons}`}`,
   );
+}
+
+/** @param {{ season: number, failures?: Record<string, string> }} snapshot */
+function describeSeasonFailures({ season, failures = {} }) {
+  const reasons = describeFailures(failures);
+  return reasons && `${season}, ${reasons}`;
 }
 
 const MERGE_RULES = createMergeRules(ESPN_VENDOR);
