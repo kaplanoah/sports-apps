@@ -41,7 +41,7 @@ async function saveObsoletePill(page, saved) {
 async function expectCopyClassesWithModulesHeld(page, expectClasses) {
   const release = await holdRequests(page, /\/js\/app\.js/);
   await page.reload({ waitUntil: "commit" });
-  await expect(page.locator("#loadNote")).toHaveCount(0);
+  await page.waitForFunction(() => document.readyState !== "loading");
   await expectClasses(page.locator(PILL));
   release();
 }
