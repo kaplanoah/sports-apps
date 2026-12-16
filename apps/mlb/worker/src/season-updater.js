@@ -5,38 +5,44 @@ import {
   nameScheduleKey,
 } from "../../page/js/snapshot.js";
 import { isSameJson } from "#shared/compare.js";
-import { readEasternDay } from "#shared/days.js";
+import { addDays, readEasternDay } from "#shared/days.js";
 import * as Readings from "./readings.js";
-import { guessSeasonYear, hasSpringStarted } from "../../page/js/session.js";
 import { sortInScheduleOrder } from "../../page/js/schedule-order.js";
 import * as MLBSnapshot from "./adapters/mlb.js";
+import { nameSeasonPath } from "../../../../shared/page/store-path.js";
 
 // Keeps the current season's saved data up to date from MLB, whether or not a page is open.
 // `docs` reads and writes the store's documents: read(key), list(collection), write(key, doc),
 // and remove(key).
 
-// Before April the new season starts on the day MLB says spring training does.
-export async function loadCurrentSnapshot(loadSnapshot, now) {
-  const guess = guessSeasonYear(now);
-  const { year } = readEasternDay(now);
-  if (year !== guess) {
-    const upcoming = await loadSnapshot(year);
-    if (hasSpringStarted(upcoming.springStart, now)) return upcoming;
-  }
-  return loadSnapshot(guess);
+// A season is over once the day after its World Series ended has passed, so the update that sees
+// the clincher saves and sends it, the clincher's highlights are read over the hours after, and
+// fans find the champion the morning after.
+/** @param {any} snapshot @param {number} now */
+function isSeasonOver(snapshot, now) {
+  const clinch = snapshot.log.find(
+    (/** @type {any} */ entry) => entry.kind === "clinch" && entry.series === "WS",
+  );
+  // A clinch MLB gives no time for can't say which day the season ended, so it isn't over yet.
+  const clinchedAt = Date.parse(clinch?.at ?? "");
+  if (Number.isNaN(clinchedAt)) return false;
+  const lastDay = addDays(readEasternDay(clinchedAt).date, 1);
+  return readEasternDay(now).date > lastDay;
 }
 
-const nameSeasonKey = (year) => `seasons/${year}`;
+// A season is current once MLB releases its schedule and the season before is over, so a
+// schedule out in the summer waits for the World Series. Until then the last one's stays
+// current, its bracket and all.
+export async function loadCurrentSnapshot(loadSnapshot, now) {
+  const { year } = readEasternDay(now);
+  const thisYear = await loadSnapshot(year);
+  if (!thisYear.listsSeason) return loadSnapshot(year - 1);
+  if (!isSeasonOver(thisYear, now)) return thisYear;
+  const nextYear = await loadSnapshot(year + 1);
+  return nextYear.listsSeason ? nextYear : thisYear;
+}
 
-const SAVED_FIELDS = [
-  "version",
-  "teams",
-  "series",
-  "projected",
-  "springStart",
-  "standings",
-  "slate",
-];
+const SAVED_FIELDS = ["version", "teams", "series", "projected", "standings", "slate"];
 
 // A field is saved only when the feed it comes from answered, so a partial read leaves it as the
 // last full one had it.
@@ -47,7 +53,6 @@ function listAnsweredFields(snapshot) {
     teams: hasField,
     series: hasField,
     projected: hasField,
-    springStart: !!snapshot.springStart,
     standings: !!snapshot.standings,
     slate: !!snapshot.slate,
   };
@@ -99,12 +104,12 @@ function keepClubGames({ slate, isSeriesKnown }, saved) {
 // The season's one record, which the page reads whole: its field, standings, games, and updates,
 // rebuilt from the readings as each update saves them.
 async function saveSeason(docs, year, snapshot, parts) {
-  const doc = (await docs.read(nameSeasonKey(year))) ?? { year };
+  const doc = (await docs.read(nameSeasonPath(year))) ?? { year };
   const log = Readings.composeLog(doc.log ?? [], parts, snapshot.log);
   const shown = { ...snapshot, slate: keepClubGames(snapshot, doc.slate) };
   const fields = collectChangedFields(doc, shown, log);
   if (!Object.keys(fields).length) return;
-  await docs.write(nameSeasonKey(year), { ...doc, ...fields, updatedAt: snapshot.asOf });
+  await docs.write(nameSeasonPath(year), { ...doc, ...fields, updatedAt: snapshot.asOf });
 }
 
 // A snapshot without standings came from a partial answer, not a change in them.
@@ -244,7 +249,7 @@ function keepScheduledGames(snapshot, saved) {
 
 export async function saveSnapshot(docs, read) {
   const year = read.season;
-  const snapshot = keepScheduledGames(read, (await docs.read(nameSeasonKey(year)))?.standings);
+  const snapshot = keepScheduledGames(read, (await docs.read(nameSeasonPath(year)))?.standings);
   const parts = await saveReading(docs, year, snapshot);
   await saveSeason(docs, year, snapshot, parts);
   await saveSchedule(docs, snapshot);
@@ -271,7 +276,7 @@ export async function hasCurrentSchedule(docs, year) {
 
 // The updates the page lists, which the season's record keeps rebuilt from the readings.
 export async function readUpdates(docs, year) {
-  const doc = await docs.read(nameSeasonKey(year));
+  const doc = await docs.read(nameSeasonPath(year));
   return doc?.log ?? [];
 }
 

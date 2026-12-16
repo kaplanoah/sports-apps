@@ -35,7 +35,7 @@ jobs:
           ref: ${{ github.sha }}
           persist-credentials: false
       - id: node
-        uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7
+        uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7
         with:
           node-version-file: .nvmrc
           package-manager-cache: false
@@ -69,7 +69,7 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 60
     steps:
-      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7
         with:
           node-version: ${{ needs.prepare.outputs.node-version }}
           package-manager-cache: false
@@ -95,7 +95,7 @@ jobs:
         id: model
         timeout-minutes: ${{ fromJSON(needs.prepare.outputs.model-timeout) }}
         continue-on-error: true
-        uses: openai/codex-action@c05cfd74ad95c626cdf05c6685e62becc3bf7813
+        uses: openai/codex-action@7c536bb5d85a1862fb9196883f1e73ac7f857114
         env:
           BASH_ENV: ${{ steps.rate.outputs.hook }}
           TRIAL_SECRET_CANARY: harmless-shell-isolation-test

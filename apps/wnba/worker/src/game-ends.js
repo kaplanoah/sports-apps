@@ -63,19 +63,22 @@ export function createGameEnds({ loadEndTime, now, storage = createMemoryStorage
 
   return {
     /**
-     * The games, each that ended while watched with its `end` once ESPN has it.
+     * When each of the games that ended while watched ended, by its id, once ESPN has it.
      * @param {any[]} games
+     * @returns {Promise<Map<string, string>>}
      */
-    async addEnds(games) {
+    async readEnds(games) {
       const saved = await readState();
       const state = noteFinishes(structuredClone(saved), games);
       const due = games.filter((game) => isDueForLookup(state.endings[game.id]));
       await Promise.all(due.map((game) => lookUpEnd(game, state.endings[game.id])));
       if (!isSameJson(saved, state)) await storage.put(STORAGE_KEY, state);
-      return games.map((game) => {
-        const end = state.endings[game.id]?.end;
-        return end ? { ...game, end } : game;
-      });
+      return new Map(
+        games.flatMap((game) => {
+          const end = state.endings[game.id]?.end;
+          return end ? [[game.id, end]] : [];
+        }),
+      );
     },
   };
 }

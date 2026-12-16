@@ -1,5 +1,4 @@
 import * as MLBSnapshot from "./adapters/mlb.js";
-import { guessSeasonYear } from "../../page/js/session.js";
 import { fetchMlbJson, LIVE_FEED_CACHE_SECONDS } from "./mlb.js";
 import { createFeedKeeper } from "../../../../shared/worker/feed-keeper.js";
 import { createFeedReadStatus } from "../../../../shared/worker/feed-failures.js";
@@ -22,8 +21,9 @@ export const SLOW_FEEDS = {
   postseason: { maxAgeMs: HOUR_MS, changesWithGames: true },
 };
 
-// Reads MLB for the store, and reads moments apart share one trip to MLB. A season before
-// the one under way is over, so once it's read whole, it's kept.
+// Reads MLB for the store, and reads moments apart share one trip to MLB. A season before the
+// calendar's year is over, so once it's read whole, it's kept; the calendar's own season isn't,
+// even once next year's is current.
 /**
  * @param {object} [options]
  * @param {(input: string, init: object) => Promise<Response>} [options.fetchImpl]
@@ -37,10 +37,15 @@ export function createSnapshotLoader({
 } = {}) {
   const slowFeeds = createFeedKeeper({ feeds: SLOW_FEEDS, now, storage });
 
-  const fetchFeed = async (path, name) => {
-    const answer = await fetchMlbJson(fetchImpl, path, EDGE_CACHE_SECONDS);
-    return MLBSnapshot.validateFeedResponse(name, answer);
-  };
+  /** @param {string} path */
+  const loadFeed = (path) => fetchMlbJson(fetchImpl, path, EDGE_CACHE_SECONDS);
+
+  /** @param {string} name */
+  const validateFeed = (name) => (/** @type {any} */ answer) =>
+    MLBSnapshot.validateFeedResponse(name, answer);
+
+  /** @param {string} path @param {string} name */
+  const fetchFeed = (path, name) => loadFeed(path).then(validateFeed(name));
 
   async function fetchSchedule(path) {
     const schedule = await fetchFeed(path, "schedule");
@@ -56,11 +61,12 @@ export function createSnapshotLoader({
   function fetchSnapshotJson(path, name, options) {
     if (name === "schedule") return fetchSchedule(path);
     if (name === "liveGame")
-      return fetchMlbJson(fetchImpl, path, LIVE_FEED_CACHE_SECONDS).then((answer) =>
-        MLBSnapshot.validateFeedResponse(name, answer),
-      );
+      return fetchMlbJson(fetchImpl, path, LIVE_FEED_CACHE_SECONDS).then(validateFeed(name));
     if (Object.hasOwn(SLOW_FEEDS, name))
-      return slowFeeds.readFeed(name, path, () => fetchFeed(path, name), options);
+      return slowFeeds.readFeed(name, path, () => loadFeed(path), {
+        ...options,
+        validate: validateFeed(name),
+      });
     return fetchFeed(path, name);
   }
 
@@ -106,7 +112,9 @@ export function createSnapshotLoader({
   /** @param {number} season @param {{ verify?: boolean }} [options] */
   const loadSnapshot = (season, { verify = false } = {}) => {
     if (verify) return fetchSnapshot(season, now(), true);
-    return season < guessSeasonYear(now()) ? loadPastSnapshot(season) : loadCurrentSnapshot(season);
+    return MLBSnapshot.placeSeason(season, now()) === "past"
+      ? loadPastSnapshot(season)
+      : loadCurrentSnapshot(season);
   };
 
   return { loadSnapshot };

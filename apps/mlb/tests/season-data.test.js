@@ -8,6 +8,7 @@ import {
   startSeasonData,
 } from "../page/js/season-data.js";
 import { session } from "../page/js/session.js";
+import { hasSeasonStarted } from "../page/js/standings.js";
 import { createFakeStore } from "../../../tests/fake-store.js";
 import { settle } from "../../../tests/settle.js";
 import { checkSeasonFailureReports } from "../../../tests/season-failure-check.js";
@@ -232,8 +233,26 @@ test("a season the store can't answer shows as an empty one, and says so", async
 
   await loadSeason();
 
-  assert.deepEqual(session.season, { year: 2026, teams: {}, series: {}, log: [] });
+  assert.deepEqual(session.season, { year: 2026, teams: {}, series: {}, log: [], isStandIn: true });
   assert.equal(session.problem, "Can't reach the page's server right now");
+});
+
+test("a season with no record read can't say whether it has started, while one without standings hasn't", async () => {
+  const unplayed = { ...RECORD_2026, standings: undefined };
+  startReading({ "live/current": { season: 2026 }, "seasons/2026": unplayed });
+  await loadSeason();
+  assert.equal(hasSeasonStarted(session.state, session.standings), false);
+
+  startReading({ "live/current": { season: 2026 } }, { unreadable: ["seasons/2026"] });
+  Object.assign(session, { season: null, state: null });
+  await loadSeason();
+  assert.equal(session.season.isStandIn, true);
+  assert.equal(hasSeasonStarted(session.state, session.standings), null);
+
+  startReading({ "live/current": { season: 2026 }, "seasons/2026": { ...unplayed, version: 99 } });
+  Object.assign(session, { season: null, state: null });
+  await loadSeason();
+  assert.equal(hasSeasonStarted(session.state, session.standings), null);
 });
 
 test("a first load with no last showing, while the store can't be reached, shows no season, never the clock's", async () => {

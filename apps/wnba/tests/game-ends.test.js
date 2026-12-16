@@ -5,10 +5,11 @@ import { createGameEnds } from "../worker/src/game-ends.js";
 
 const MINUTE_MS = 60 * 1000;
 const END = "2026-10-01T04:01:34Z";
+const GAME_ID = "1042600112";
 
 /** @param {string} state */
 const showGame = (state) => ({
-  id: "1042600112",
+  id: GAME_ID,
   state,
   away: { team: "GSV" },
   home: { team: "DAL" },
@@ -31,32 +32,32 @@ function createEnds(answers) {
 
 test("a game seen live and then final ends when ESPN says, and ESPN is asked once", async () => {
   const { lookups, gameEnds } = createEnds([END]);
-  await gameEnds.addEnds([showGame("live")]);
-  const [ended] = await gameEnds.addEnds([showGame("final")]);
-  const [later] = await gameEnds.addEnds([showGame("final")]);
-  assert.equal(ended.end, END);
-  assert.equal(later.end, END);
-  assert.deepEqual(lookups, ["1042600112"]);
+  await gameEnds.readEnds([showGame("live")]);
+  const ended = await gameEnds.readEnds([showGame("final")]);
+  const later = await gameEnds.readEnds([showGame("final")]);
+  assert.deepEqual([...ended], [[GAME_ID, END]]);
+  assert.deepEqual([...later], [[GAME_ID, END]]);
+  assert.deepEqual(lookups, [GAME_ID]);
 });
 
 test("a game first seen final has no end from ESPN, which isn't asked", async () => {
   const { lookups, gameEnds } = createEnds([END]);
-  const [game] = await gameEnds.addEnds([showGame("final")]);
-  assert.equal(game.end, undefined);
+  const ends = await gameEnds.readEnds([showGame("final")]);
+  assert.equal(ends.size, 0);
   assert.deepEqual(lookups, []);
 });
 
 test("until ESPN has the game's last play, it's asked every two minutes, for half an hour", async () => {
   const { clock, lookups, gameEnds } = createEnds([]);
-  await gameEnds.addEnds([showGame("live")]);
-  await gameEnds.addEnds([showGame("final")]);
+  await gameEnds.readEnds([showGame("live")]);
+  await gameEnds.readEnds([showGame("final")]);
   clock.now = MINUTE_MS;
-  await gameEnds.addEnds([showGame("final")]);
+  await gameEnds.readEnds([showGame("final")]);
   assert.equal(lookups.length, 1);
 
   for (let minute = 2; minute <= 40; minute += 2) {
     clock.now = minute * MINUTE_MS;
-    await gameEnds.addEnds([showGame("final")]);
+    await gameEnds.readEnds([showGame("final")]);
   }
   assert.equal(lookups.length, 15);
 });
@@ -73,10 +74,10 @@ test("a game seen live before the Durable Object left memory still gets its end 
       now: () => 0,
       storage,
     });
-  await createEndsOnStorage().addEnds([showGame("live")]);
-  const [ended] = await createEndsOnStorage().addEnds([showGame("final")]);
-  const [later] = await createEndsOnStorage().addEnds([showGame("final")]);
-  assert.equal(ended.end, END);
-  assert.equal(later.end, END);
-  assert.deepEqual(lookups, ["1042600112"]);
+  await createEndsOnStorage().readEnds([showGame("live")]);
+  const ended = await createEndsOnStorage().readEnds([showGame("final")]);
+  const later = await createEndsOnStorage().readEnds([showGame("final")]);
+  assert.deepEqual([...ended], [[GAME_ID, END]]);
+  assert.deepEqual([...later], [[GAME_ID, END]]);
+  assert.deepEqual(lookups, [GAME_ID]);
 });

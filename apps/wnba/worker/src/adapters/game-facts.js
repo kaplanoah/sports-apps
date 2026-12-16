@@ -1,5 +1,13 @@
 // Explicit WNBA ingestion facts decoded from the league's legacy game identifier.
-import { GAME_PREFIXES } from "../../../page/js/snapshot.js";
+
+// Legacy vendor IDs put a competition prefix before the season's last two digits and game suffix.
+export const GAME_PREFIXES = {
+  preseason: "101",
+  regularSeason: "102",
+  allStar: "103",
+  playoffs: "104",
+  cupFinal: "105",
+};
 
 const GAME_ID = new RegExp(`^(${Object.values(GAME_PREFIXES).join("|")})(\\d{2})\\d{5}$`);
 

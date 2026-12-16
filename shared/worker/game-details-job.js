@@ -3,6 +3,7 @@ import { listPastSeasons } from "./background-job.js";
 import { isReadKept, mergeReadDetails } from "./detail-merge.js";
 import { findSettledTime } from "./feed-keeper.js";
 import { noteFailure, runWithStatus } from "./job-status.js";
+import { readCurrentSeason } from "./store-reads.js";
 
 // Keeps each finished game's details, like its box score, so a sheet opened on a final reads only
 // the store. A game is read as the store finds it final, and again until a read comes long enough
@@ -166,7 +167,7 @@ async function listUnkeptPastSeasons(context, current, version) {
  * @param {GameDetailsLeague} league
  */
 async function keepFinishedGames(context, league) {
-  const current = (await context.docs.read("live/current"))?.season;
+  const current = await readCurrentSeason(context.docs.read);
   if (!Number.isInteger(current)) return;
   const version = league.version ?? 0;
   const finals = await league.listFinals(context, current);

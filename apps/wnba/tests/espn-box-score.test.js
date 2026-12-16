@@ -41,7 +41,7 @@ const mapMinutes = (box) =>
 test("ESPN's box score of a game reads as the league's, but for timeouts left and minutes, which round", () => {
   for (const [id, { summary }] of Object.entries(ESPN.games)) {
     const league = describeBoxScore(GAMES.boxScores[id]);
-    const espn = describeEspnBoxScore(summary, id, INDEX);
+    const espn = describeEspnBoxScore(summary, { id, season: 2026, isCupFinal: false }, INDEX);
 
     assert.deepEqual(describeComparable(espn), describeComparable(league), id);
     assert.equal(espn.source, "espn");
@@ -91,7 +91,11 @@ function buildRosterSummary(team, names) {
 test("every player on a team's roster on ESPN takes her id and name from the league's list of the team's players, but one the list doesn't name", () => {
   const unnamed = [];
   for (const [team, names] of Object.entries(ESPN.rosters)) {
-    const box = describeEspnBoxScore(buildRosterSummary(team, names), "1042600122", INDEX);
+    const box = describeEspnBoxScore(
+      buildRosterSummary(team, names),
+      { id: "1042600122", season: 2026, isCupFinal: false },
+      INDEX,
+    );
     assert.equal(box.away.players.length, names.length, team);
     for (const player of box.away.players) {
       if (player.id === null) {
@@ -116,7 +120,11 @@ test("a player ESPN writes with an accent, punctuation, or case the league's lis
     ],
   };
   const summary = buildRosterSummary("LVA", ["Marine Johannès", "AJA WILSON"]);
-  const box = describeEspnBoxScore(summary, "1042600122", index);
+  const box = describeEspnBoxScore(
+    summary,
+    { id: "1042600122", season: 2026, isCupFinal: false },
+    index,
+  );
   assert.deepEqual(
     box.away.players.map(({ id, firstName, lastName }) => [id, firstName, lastName]),
     [
@@ -130,25 +138,45 @@ test("ESPN has no box score of a game that hasn't started, or that it hasn't wri
   const { summary } = ESPN.games["1042600122"];
   const pre = structuredClone(summary);
   pre.header.competitions[0].status.type = { state: "pre", completed: false };
-  assert.equal(describeEspnBoxScore(pre, "1042600122", INDEX), null);
   assert.equal(
-    describeEspnBoxScore({ ...summary, boxscore: undefined }, "1042600122", INDEX),
+    describeEspnBoxScore(pre, { id: "1042600122", season: 2026, isCupFinal: false }, INDEX),
     null,
   );
-  assert.equal(describeEspnBoxScore(null, "1042600122", INDEX), null);
+  assert.equal(
+    describeEspnBoxScore(
+      { ...summary, boxscore: undefined },
+      { id: "1042600122", season: 2026, isCupFinal: false },
+      INDEX,
+    ),
+    null,
+  );
+  assert.equal(
+    describeEspnBoxScore(null, { id: "1042600122", season: 2026, isCupFinal: false }, INDEX),
+    null,
+  );
 });
 
-test("both box-score adapters retain season and Cup Final facts directly", () => {
+test("the league's box score reads its Cup Final from its id, and ESPN's takes the stored game's", () => {
   const [id, { summary }] = Object.entries(ESPN.games)[0];
   const native = structuredClone(GAMES.boxScores[id]);
   native.game.gameId = "1052600001";
-  for (const box of [
-    describeBoxScore(native),
-    describeEspnBoxScore(summary, "1052600001", INDEX),
-  ]) {
-    assert.equal(box.season, 2026);
-    assert.equal(box.isCupFinal, true);
-  }
+  assert.deepEqual(
+    [describeBoxScore(native).season, describeBoxScore(native).isCupFinal],
+    [2026, true],
+  );
   assert.equal(describeBoxScore(GAMES.boxScores[id]).isCupFinal, false);
-  assert.equal(describeEspnBoxScore(summary, id, INDEX).isCupFinal, false);
+  for (const isCupFinal of [true, false])
+    for (const espnId of [id, "1052600001"])
+      assert.equal(
+        describeEspnBoxScore(summary, { id: espnId, season: 2026, isCupFinal }, INDEX).isCupFinal,
+        isCupFinal,
+      );
+});
+
+test("ESPN's box score names the season whose list of players gave its ids", () => {
+  const [id, { summary }] = Object.entries(ESPN.games)[0];
+  assert.equal(
+    describeEspnBoxScore(summary, { id, season: 2025, isCupFinal: false }, INDEX).season,
+    2025,
+  );
 });

@@ -176,11 +176,14 @@ export const PITCHER_SIDES = Object.fromEntries(
   }),
 );
 
-export const buildFixtureSnapshot = (fixture) =>
-  MLBSnapshot.buildSnapshot(fixture.responses, {
+// Not every recording holds MLB's whole schedule, so each counts as one that lists its season's games.
+export const buildFixtureSnapshot = (fixture) => ({
+  ...MLBSnapshot.buildSnapshot(fixture.responses, {
     season: fixture.season,
     now: Date.parse(fixture.now),
-  });
+  }),
+  listsSeason: true,
+});
 
 /**
  * A season's record as the Worker saves it from its first snapshot.
@@ -193,7 +196,6 @@ export const buildSeasonRecord = (snapshot) => ({
   teams: snapshot.teams,
   series: snapshot.series,
   projected: snapshot.projected,
-  springStart: snapshot.springStart,
   standings: snapshot.standings,
   slate: snapshot.slate,
   log: snapshot.log,

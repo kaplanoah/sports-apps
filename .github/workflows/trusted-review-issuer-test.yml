@@ -77,7 +77,7 @@ jobs:
         with:
           ref: ${{ github.sha }}
           persist-credentials: false
-      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7
         with:
           node-version-file: .nvmrc
           package-manager-cache: false
@@ -87,7 +87,7 @@ jobs:
         run: node worker/test-review-issuer.mjs validate
       - name: Mint a repository-only Checks token for the approved phase
         id: app
-        uses: actions/create-github-app-token@64ab729a6294000f5aa4a4bc0b73d1f32bc45510 # v3
+        uses: actions/create-github-app-token@f418cff399f7aef4c2f0ad47e25ca7a6abbdd6fc # v3
         with:
           app-id: ${{ vars.TRUSTED_REVIEW_APP_ID }}
           private-key: ${{ secrets.TRUSTED_REVIEW_APP_PRIVATE_KEY }}

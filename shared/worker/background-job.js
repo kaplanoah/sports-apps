@@ -1,5 +1,6 @@
 import { RequestBudgetExhausted } from "./request-budget.js";
 import { isSameJson } from "../page/compare.js";
+import { SEASONS_COLLECTION } from "../page/store-path.js";
 
 // What a league's background jobs share: one job serving every store with what each keeps in memory
 // between runs, saving a document only when it changed, and the seasons a job fills from before the
@@ -117,7 +118,7 @@ export function createVersionForgetter() {
  * @param {number} current
  */
 export async function listPastSeasons(docs, current) {
-  const seasons = await docs.list("seasons");
+  const seasons = await docs.list(SEASONS_COLLECTION);
   return seasons
     .map((/** @type {any} */ saved) => Number(saved?.year))
     .filter((year) => Number.isInteger(year) && year < current)

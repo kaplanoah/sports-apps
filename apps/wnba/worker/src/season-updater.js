@@ -1,59 +1,45 @@
 import { isSameJson } from "#shared/compare.js";
 import { readEasternDay } from "#shared/days.js";
 import { nameScheduleKey } from "../../page/js/snapshot.js";
-import { nameTeam } from "../../page/js/series.js";
+import { hasPlayedGames, nameTeam } from "../../page/js/series.js";
 import { describeResult, describeWin, isPlayoffFinal } from "../../page/js/win-text.js";
 import {
   capNotifications,
   describeAsNotification,
 } from "../../../../shared/worker/notifications.js";
+import { ESPN_VENDOR } from "../../../../shared/worker/espn-adapter.js";
+import { listSourceOrder } from "../../../../shared/worker/source-merge.js";
+import {
+  countGamesPlayed,
+  nameGamePart,
+  readGamePart,
+  STATE_ORDER,
+} from "./adapters/espn-season.js";
+import { compareStarts } from "./adapters/wnba.js";
+import { mapById } from "../../page/js/nearest-games.js";
 import { nameMeetingsKey } from "./adapters/preview.js";
 import { describeFailures } from "./snapshot.js";
+import { nameSeasonPath } from "../../../../shared/page/store-path.js";
 
-// Keeps the current season's saved data up to date from the league, whether or not a page is
-// open, and says which finished games and series are news. `docs` reads and writes the store's
-// documents: read(key), list(collection), write(key, doc), update(key, change), and remove(key).
+// Keeps the current season's saved data up to date from the league, and from ESPN while the
+// league's feeds don't answer or are behind on a game, whether or not a page is open, and says
+// which finished games and series are news. `docs` reads and writes the store's documents:
+// read(key), write(key, doc), and merge(key, merge), which saves each part from the best source
+// that answered for it.
 
-const SAVED_FIELDS = ["version", "games", "nearestGames", "series", "standings"];
 // A game or series found finished long after it ended, as after a gap in updates, isn't news.
 const RECENT_MS = 12 * 60 * 60 * 1000;
 
-/** @param {number} year */
-export const nameSeasonKey = (year) => `seasons/${year}`;
-// The new year's season starts on the day of its first game, preseason included, as MLB's starts
-// with spring training, or once its standings have games played. Until then the last one's stays
-// current, its bracket and all, though the schedule already lists the new one's games.
-const hasSeasonStarted = (snapshot, now) =>
-  (!!snapshot.openingDay && readEasternDay(now).date >= snapshot.openingDay) ||
-  snapshot.standings.some((row) => row.wins + row.losses > 0);
+// A season is current once the league releases its schedule, which can come before the new year,
+// or once its standings have games played, should the schedule not answer. Until then the last
+// one's stays current, its bracket and all.
+const isSeasonReleased = (snapshot) => snapshot.listsSeason || hasPlayedGames(snapshot.standings);
 
 export async function loadCurrentSnapshot(loadSnapshot, now) {
   const { year } = readEasternDay(now);
-  const upcoming = await loadSnapshot(year);
-  return hasSeasonStarted(upcoming, now) ? upcoming : loadSnapshot(year - 1);
-}
-
-const STATE_ORDER = { pre: 0, live: 1, final: 2 };
-
-// A saved final never goes back to an earlier state, since the schedule can still hold a game as
-// under way once the scoreboard has dropped it. ESPN may not have every one of today's games, and
-// one it lacks falls back to the schedule's copy, so while it stands in, a saved live game doesn't
-// go back either.
-/**
- * @param {any[] | undefined} savedGames
- * @param {any[]} games
- * @param {boolean} isStandIn
- */
-function keepFurtherGames(savedGames, games, isStandIn) {
-  const savedById = new Map((savedGames ?? []).map((game) => [game.id, game]));
-  const firstKeptState = STATE_ORDER[isStandIn ? "live" : "final"];
-  const isKept = (saved, game) =>
-    STATE_ORDER[saved.state] >= firstKeptState &&
-    STATE_ORDER[saved.state] > STATE_ORDER[game.state];
-  return games.map((game) => {
-    const saved = savedById.get(game.id);
-    return saved && isKept(saved, game) ? saved : game;
-  });
+  const thisYear = await loadSnapshot(year);
+  if (thisYear.listsNextSeason) return loadSnapshot(year + 1);
+  return isSeasonReleased(thisYear) ? thisYear : loadSnapshot(year - 1);
 }
 
 // A game's end is the time ESPN logged its last play, once the snapshot has it. Until then it's
@@ -78,65 +64,265 @@ const readFinalAt = (saved, asOf) =>
   saved?.finalAt ?? (saved && saved.state !== "final" ? asOf : null);
 
 /**
- * Each final with what `readTimes` adds to it from its saved copy.
- * @param {any[] | undefined} savedGames
- * @param {any[]} games
- * @param {(game: any, saved: any) => object} readTimes
+ * A final with what `readTimes` adds to it from its saved copy.
+ * @param {any} game
+ * @param {(game: any) => object} readTimes
  */
-function addToFinals(savedGames, games, readTimes) {
-  const savedById = new Map((savedGames ?? []).map((game) => [game.id, game]));
-  return games.map((game) =>
-    game.state === "final" ? { ...game, ...readTimes(game, savedById.get(game.id)) } : game,
-  );
-}
+const addToFinal = (game, readTimes) =>
+  game.state === "final" ? { ...game, ...readTimes(game) } : game;
 
 /**
- * @param {any[] | undefined} savedGames
- * @param {any[]} games
+ * @param {Map<string, any>} savedById
  * @param {string} asOf
  */
-const addEndTimes = (savedGames, games, asOf) =>
-  addToFinals(savedGames, games, (game, saved) => {
-    const end = readEnd(game, saved, asOf);
+const addEndTime = (savedById, asOf) => (/** @type {any} */ game) =>
+  addToFinal(game, () => {
+    const end = readEnd(game, savedById.get(game.id), asOf);
     return end ? { end } : {};
   });
 
 /**
- * @param {any[] | undefined} savedGames
- * @param {any[]} games
+ * @param {Map<string, any>} savedById
  * @param {string} asOf
  */
-const addFinalTimes = (savedGames, games, asOf) =>
-  addToFinals(savedGames, games, (_game, saved) => {
-    const finalAt = readFinalAt(saved, asOf);
+const addFinalTime = (savedById, asOf) => (/** @type {any} */ game) =>
+  addToFinal(game, () => {
+    const finalAt = readFinalAt(savedById.get(game.id), asOf);
     return finalAt ? { finalAt } : {};
   });
 
+/** @param {any[]} games */
+const listGameParts = (games) =>
+  Object.fromEntries(games.map((game) => [nameGamePart(game.id), readGamePart(game)]));
+
+/** @param {string} name */
+const isGamePart = (name) => name.startsWith(nameGamePart(""));
+
+/** @param {Record<string, any>} parts */
+const listPartGames = (parts) =>
+  Object.entries(parts)
+    .filter(([name]) => isGamePart(name))
+    .map(([, game]) => game)
+    .sort(compareStarts);
+
 /**
- * A list of games as the season saves it, from the list saved before and the snapshot's.
- * @param {any[] | undefined} savedGames
- * @param {any[]} games
- * @param {{ isStandIn: boolean, asOf: string }} update
+ * The document with `fields` set, and its update time moved only when one changed.
+ * @param {any} doc
+ * @param {Record<string, unknown>} fields each field's value, undefined to leave it out
+ * @param {string} asOf
  */
-function prepareGames(savedGames, games, { isStandIn, asOf }) {
-  return addEndTimes(savedGames, keepFurtherGames(savedGames, games, isStandIn), asOf);
+function writeFields(doc, fields, asOf) {
+  const next = { ...doc };
+  for (const [field, value] of Object.entries(fields)) {
+    if (value === undefined) delete next[field];
+    else next[field] = value;
+  }
+  const { updatedAt: _next, ...nextFields } = next;
+  const { updatedAt: _saved, ...savedFields } = doc;
+  return isSameJson(nextFields, savedFields) ? next : { ...next, updatedAt: asOf };
 }
 
-// Only the season's games keep when each was found final, for the Updates box, which reads them.
-/**
- * @param {any[] | undefined} savedGames
- * @param {any[]} games
- * @param {{ isStandIn: boolean, asOf: string }} update
- */
-const prepareSeasonGames = (savedGames, games, update) =>
-  addFinalTimes(savedGames, prepareGames(savedGames, games, update), update.asOf);
+const RECORD_FIELDS = ["version", "series", "standings"];
 
-// A feed that didn't answer leaves what it feeds as it was.
+// The record's games are its playoff games and each team's nearest ones, each game one part the
+// two lists share. The record's leading scorers are the player job's, saved with every player's
+// averages (player-updater.js), so an update leaves them as they are.
+/** @param {any} doc */
+function readRecordParts(doc) {
+  if (!doc) return {};
+  const fields = Object.fromEntries(
+    RECORD_FIELDS.filter((field) => doc[field] !== undefined).map((field) => [field, doc[field]]),
+  );
+  return {
+    ...fields,
+    ...(doc.nearestGames && { nearest: doc.nearestGames.map((game) => game.id) }),
+    ...listGameParts([...(doc.nearestGames ?? []), ...(doc.games ?? [])]),
+  };
+}
+
+/**
+ * @param {number} season
+ * @param {string} asOf
+ */
+const writeRecordParts = (season, asOf) => (/** @type {any} */ saved, parts) => {
+  const doc = saved ?? { year: season };
+  const savedById = mapById([...(doc.nearestGames ?? []), ...(doc.games ?? [])]);
+  const games = listPartGames(parts).map(addEndTime(savedById, asOf));
+  const byId = mapById(games);
+  const playoffGames = games
+    .filter((game) => game.round !== null)
+    .map(addFinalTime(mapById(doc.games), asOf));
+  const holdsGames = games.length > 0 || doc.games !== undefined;
+  return writeFields(
+    doc,
+    {
+      ...Object.fromEntries(RECORD_FIELDS.map((field) => [field, parts[field]])),
+      games: holdsGames ? playoffGames : undefined,
+      nearestGames: parts.nearest?.map((id) => byId.get(id)).filter(Boolean),
+    },
+    asOf,
+  );
+};
+
+/** @param {any} doc */
+const readScheduleParts = (doc) =>
+  doc
+    ? {
+        ...(doc.version !== undefined && { version: doc.version }),
+        ...listGameParts(doc.games ?? []),
+      }
+    : {};
+
+/**
+ * @param {number} season
+ * @param {string} asOf
+ */
+const writeScheduleParts = (season, asOf) => (/** @type {any} */ saved, parts) =>
+  writeFields(
+    saved ?? {},
+    { version: parts.version, year: season, games: listPartGames(parts) },
+    asOf,
+  );
+
+/** @param {any[] | null | undefined} series */
+const countSeriesWins = (series) =>
+  (series ?? []).reduce(
+    (total, record) => total + (record.top?.wins ?? 0) + (record.bottom?.wins ?? 0),
+    0,
+  );
+
+/**
+ * How far along a part is: a game by its state, the series by their wins, and the standings by
+ * their games played.
+ * @param {string} name
+ * @param {any} value
+ */
+function readProgress(name, value) {
+  if (isGamePart(name)) return STATE_ORDER[value.state];
+  if (name === "series") return countSeriesWins(value);
+  if (name === "standings") return countGamesPlayed(value);
+  return 0;
+}
+
+/** @type {import("../../../../shared/worker/source-merge.js").MergeRules} */
+const MERGE_RULES = {
+  order: listSourceOrder("wnba"),
+  readProgress,
+  isSettled: (name, value) => isGamePart(name) && /** @type {any} */ (value).state === "final",
+  listPartEntities: (name) =>
+    isGamePart(name) ? [{ type: "game", id: name.slice(nameGamePart("").length) }] : [],
+};
+
+const [LEAGUE] = MERGE_RULES.order;
+
+// The league's schedule holds one season at a time, so once it lists the next season's games, the
+// season before has no games in it and keeps the ones it saved. A feed whose read failed this
+// update may still stand in with an answer kept from before, which the merge doesn't take as fresh.
+// The schedule alone can be behind on a game whose score is due, and the scoreboard alone has only
+// today's, so a game the league's feeds may be behind on (`behindGames` in adapters/wnba.js) is
+// left to ESPN's answer, or stays as saved. A kept schedule lists the games the scoreboard scores,
+// but never takes one away.
+/** @param {{ missing: string[], failures?: Record<string, string>, behindGames: string[], listsSeason: boolean }} snapshot */
+function readGameFeeds(snapshot) {
+  const missing = new Set(snapshot.missing);
+  const failures = snapshot.failures ?? {};
+  /** @param {string} feed */
+  const isFresh = (feed) => !missing.has(feed) && !(feed in failures);
+  const isScheduleFresh = isFresh("schedule") && snapshot.listsSeason;
+  const listsGames =
+    !missing.has("schedule") &&
+    snapshot.listsSeason &&
+    (isFresh("scoreboard") || isFresh("schedule"));
+  const behind = new Set(snapshot.behindGames);
+  const isNoneBehind = behind.size === 0;
+  const hasEveryGame = listsGames && isNoneBehind;
+  return {
+    isFresh,
+    listsGames,
+    isAnswered: (/** @type {{ id: string }} */ game) => listsGames && !behind.has(game.id),
+    isNoneBehind,
+    hasEveryGame,
+    isComplete: isScheduleFresh && hasEveryGame,
+  };
+}
+
+// Which games are each team's nearest needs every game, and the bracket trails a final by minutes,
+// so a game the feeds may be behind on leaves both to ESPN's answer: the league's series could then
+// hold as many wins as were saved and still miss the one ESPN's final gives. For the same reason
+// the bracket answers for the series alone only while no score is due.
+/** @param {any} snapshot */
+function describeLeagueRecord(snapshot) {
+  const { isFresh, listsGames, isAnswered, isNoneBehind, hasEveryGame, isComplete } =
+    readGameFeeds(snapshot);
+  /** @type {Record<string, boolean>} */
+  const answered = {
+    version: true,
+    nearest: hasEveryGame,
+    series: isNoneBehind && (listsGames || (isFresh("bracket") && !snapshot.hasScoreDue)),
+    standings: isFresh("standings"),
+  };
+  return {
+    source: LEAGUE,
+    parts: {
+      version: snapshot.version,
+      ...(answered.nearest && { nearest: snapshot.nearestGames.map((game) => game.id) }),
+      ...listGameParts([...snapshot.nearestGames, ...snapshot.games].filter(isAnswered)),
+      ...(answered.series && { series: snapshot.series }),
+      ...(answered.standings && { standings: snapshot.standings }),
+    },
+    isCompleteFor: (/** @type {string} */ name) => (isGamePart(name) ? isComplete : answered[name]),
+  };
+}
+
+/** @param {any} snapshot */
+function describeLeagueSchedule(snapshot) {
+  const { listsGames, isAnswered, isComplete } = readGameFeeds(snapshot);
+  return {
+    source: LEAGUE,
+    parts: listsGames
+      ? { version: snapshot.version, ...listGameParts(snapshot.schedule.filter(isAnswered)) }
+      : {},
+    isCompleteFor: () => isComplete,
+  };
+}
+
+/**
+ * ESPN's answer for one of the season's documents, while the league's feeds don't all answer or
+ * are behind on a game.
+ * @param {any} snapshot
+ * @param {"recordParts" | "scheduleParts"} field
+ */
+const listEspnAnswers = (snapshot, field) =>
+  snapshot.espn
+    ? [{ source: ESPN_VENDOR, parts: snapshot.espn[field], guards: snapshot.espn.guards }]
+    : [];
+
+// A feed that didn't answer leaves what it feeds as it was, unless ESPN answers for it.
 export async function saveSnapshot(docs, snapshot) {
   await saveSeason(docs, snapshot);
   await saveSchedule(docs, snapshot);
   if (!snapshot.missing.includes("schedule")) await saveMeetings(docs, snapshot);
 }
+
+/** @param {any} docs @param {any} snapshot */
+const saveSeason = (docs, snapshot) =>
+  docs.merge(nameSeasonPath(snapshot.season), {
+    at: snapshot.asOf,
+    answers: [describeLeagueRecord(snapshot), ...listEspnAnswers(snapshot, "recordParts")],
+    rules: MERGE_RULES,
+    readParts: readRecordParts,
+    writeParts: writeRecordParts(snapshot.season, snapshot.asOf),
+  });
+
+/** @param {any} docs @param {any} snapshot */
+const saveSchedule = (docs, snapshot) =>
+  docs.merge(nameScheduleKey(snapshot.season), {
+    at: snapshot.asOf,
+    answers: [describeLeagueSchedule(snapshot), ...listEspnAnswers(snapshot, "scheduleParts")],
+    rules: MERGE_RULES,
+    readParts: readScheduleParts,
+    writeParts: writeScheduleParts(snapshot.season, snapshot.asOf),
+  });
 
 // Each upcoming game's meetings, which its sheet reads through the Worker, kept for each pair of
 // teams.
@@ -147,85 +333,32 @@ async function saveMeetings(docs, snapshot) {
   }
 }
 
-// The season's games need the same feeds as the record's.
-async function saveSchedule(docs, snapshot) {
-  const { hasGames, isStandIn } = readGameFeeds(snapshot);
-  if (!hasGames) return;
-  const key = nameScheduleKey(snapshot.season);
-  const doc = await docs.read(key);
-  const games = keepFurtherGames(doc?.games, snapshot.schedule, isStandIn);
-  if (doc?.version === snapshot.version && isSameJson(doc.games, games)) return;
-  await docs.write(key, {
-    version: snapshot.version,
-    year: snapshot.season,
-    games,
-    updatedAt: snapshot.asOf,
-  });
-}
-
-// The league's schedule holds one season at a time, so once it lists the next season's games, the
-// season before has no games in it and keeps the ones it saved.
-/** @param {{ missing: string[], standIn?: string | null, hasNoScoreboardGame?: boolean, openingDay: string | null }} snapshot */
-function readGameFeeds(snapshot) {
-  const missing = new Set(snapshot.missing);
-  const isStandIn = missing.has("scoreboard") && !!snapshot.standIn;
-  const hasScores = !missing.has("scoreboard") || isStandIn || !!snapshot.hasNoScoreboardGame;
-  const hasSchedule = !missing.has("schedule") && !!snapshot.openingDay;
-  return { missing, isStandIn, hasGames: hasScores && hasSchedule };
-}
-
-// The games need both of their feeds: the schedule alone can be behind on today's, and the
-// scoreboard alone has only today's, unless ESPN stood in for the scoreboard, or the scoreboard
-// has no game to score (`isScoreboardGame` in adapters/wnba.js). Series counted from games ESPN
-// may lack wait for the bracket. The record's leading scorers are the player job's, saved with
-// every player's averages (player-updater.js), so an update leaves them as they are.
-const saveSeason = (docs, snapshot) =>
-  docs.update(nameSeasonKey(snapshot.season), (saved) => describeSavedSeason(saved, snapshot));
-
-/**
- * The season's record with what changed in the snapshot, or null when nothing did.
- * @param {any} saved the record as the store keeps it, or null before it keeps one
- * @param {any} snapshot
- */
-function describeSavedSeason(saved, snapshot) {
-  const doc = saved ?? { year: snapshot.season };
-  const { missing, isStandIn, hasGames } = readGameFeeds(snapshot);
-  const update = { isStandIn, asOf: snapshot.asOf };
-  const saving = {
-    ...snapshot,
-    games: prepareSeasonGames(doc.games, snapshot.games, update),
-    nearestGames: prepareGames(doc.nearestGames, snapshot.nearestGames, update),
-  };
-  const answered = {
-    version: true,
-    games: hasGames,
-    nearestGames: hasGames,
-    series: !missing.has("bracket") || (hasGames && !isStandIn),
-    standings: !missing.has("standings"),
-  };
-  const changed = SAVED_FIELDS.filter(
-    (field) => answered[field] && !isSameJson(doc[field], saving[field]),
-  );
-  if (!changed.length) return null;
-  const fields = Object.fromEntries(changed.map((field) => [field, saving[field]]));
-  return { ...doc, ...fields, updatedAt: snapshot.asOf };
-}
-
-export const readUpdates = (docs, year) => docs.read(nameSeasonKey(year));
+export const readUpdates = (docs, year) => docs.read(nameSeasonPath(year));
 
 export const readSchedule = (docs, year) => docs.read(nameScheduleKey(year));
 
-// A feed with nothing to send is idle, like the scoreboard before a game is due, which the league
-// may not send at all, so the page doesn't warn of it. Nor does it warn of the scoreboard while ESPN
-// covers it, before ESPN's scores stand in for a game it has started.
+const SEASON_FEEDS = ["bracket", "standings", "espnStandings"];
+
+// A feed with nothing to send is idle, which the league may not send at all: the scoreboard before
+// a game is due, and the bracket and standings, the league's and ESPN's, once the schedule lists a
+// season none of whose games has started.
+/**
+ * @param {{ hasScoreDue: boolean, isBeforeSeason?: boolean }} snapshot
+ * @param {string} feed
+ */
+const isIdleFeed = (snapshot, feed) =>
+  feed === "scoreboard"
+    ? !snapshot.hasScoreDue
+    : SEASON_FEEDS.includes(feed) && !!snapshot.isBeforeSeason;
+
+// The page doesn't warn of an idle feed, nor of the scoreboard while ESPN covers it.
 export function describeSnapshotStatus(snapshot) {
   const missing = snapshot.missing || [];
-  const isIdle = (feed) => feed === "scoreboard" && !snapshot.hasScoreDue;
   return {
     error: missing.length ? "wnba_feeds_missing" : "",
     detail: missing.join(", "),
-    idle: missing.filter(isIdle).join(", "),
-    standIn: snapshot.standIn || snapshot.scoreboardCover || "",
+    idle: missing.filter((feed) => isIdleFeed(snapshot, feed)).join(", "),
+    standIn: snapshot.scoreboardCover || "",
     reasons: describeFailures(snapshot.failures ?? {}),
   };
 }
@@ -235,12 +368,12 @@ export const STATUS_FIELDS = { idle: "", standIn: "", reasons: "" };
 // An idle feed's failure, like the scoreboard's in the offseason, is no reason to look.
 /**
  * Why each feed that failed while a snapshot was read did, but for an idle one.
- * @param {{ failures?: Record<string, string>, hasScoreDue: boolean }} snapshot
+ * @param {{ failures?: Record<string, string>, hasScoreDue: boolean, isBeforeSeason?: boolean }} snapshot
  * @returns {Record<string, string>}
  */
-export const listFeedFailures = ({ failures = {}, hasScoreDue }) =>
+export const listFeedFailures = (snapshot) =>
   Object.fromEntries(
-    Object.entries(failures).filter(([feed]) => feed !== "scoreboard" || hasScoreDue),
+    Object.entries(snapshot.failures ?? {}).filter(([feed]) => !isIdleFeed(snapshot, feed)),
   );
 
 // A playoff final reads as the Updates box says it, and any other final as its result.

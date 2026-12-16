@@ -5,6 +5,7 @@ import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import {
   ESPN_DAY_REQUEST,
+  ESPN_STANDINGS_REQUEST,
   listReminderGames,
   NETWORKS_REQUEST,
   REQUESTS,
@@ -20,6 +21,8 @@ import { describeSnapshotStatus, listFeedFailures } from "../worker/src/season-u
 import { NETWORKS_MS, createSnapshotLoader, describeFailures } from "../worker/src/snapshot.js";
 import { trimNetworkAnswer } from "../../../shared/worker/espn-adapter.js";
 import { ESPN, readAfternoonEspn, SEP_30 } from "./espn-fixtures.js";
+import { moveScheduleToNextSeason } from "./next-season-fixtures.js";
+import { nameScheduleKey } from "../page/js/snapshot.js";
 import {
   createMemoryStorage,
   FAILED_FEED_WAIT_MS,
@@ -35,6 +38,11 @@ const GAMES = JSON.parse(
   readFileSync(`${import.meta.dirname}/fixtures/2026-10-01-games.json`, "utf8"),
 );
 const RESPONSES = AFTERNOON.responses;
+
+// ESPN's scoreboards and standings for the 2026 season.
+const ESPN_SEASON = JSON.parse(
+  readFileSync(`${import.meta.dirname}/fixtures/2026-12-15-espn-season.json`, "utf8"),
+);
 
 // Where ESPN says the afternoon's games, and the day before's, were on.
 const ESPN_SCOREBOARD = JSON.parse(
@@ -231,7 +239,7 @@ test("a feed that answers with a web page counts as missing, and the rest still 
   assert.equal(snapshot.games.length, 28);
 });
 
-test("while the scoreboard doesn't answer, ESPN stands in for the games it has started", async () => {
+test("while the scoreboard doesn't answer, ESPN's scores stay out of the league's games, and each game the scoreboard owes a score is one the league may be behind on", async () => {
   const league = createLeague({ refuse: { scoreboard: "page" }, espn: ESPN.answers });
   const loader = createSnapshotLoader({
     fetchImpl: league.fetchImpl,
@@ -240,14 +248,10 @@ test("while the scoreboard doesn't answer, ESPN stands in for the games it has s
 
   const snapshot = await loader.loadSnapshot(2026);
 
-  assert.deepEqual([snapshot.missing, snapshot.standIn], [["scoreboard"], "espn"]);
-  const describe = (id) => {
-    const game = snapshot.games.find((candidate) => candidate.id === id);
-    return [game.state, game.status, game.period, game.away.score, game.home.score];
-  };
-  assert.deepEqual(describe("1042600132"), ["final", "Final", 4, 93, 75]);
-  assert.deepEqual(describe("1042600112"), ["final", "Final/OT", 5, 100, 108]);
-  assert.deepEqual(describe("1042600123"), ["pre", "9:00 pm ET", null, 0, 0]);
+  assert.deepEqual([snapshot.missing, snapshot.scoreboardCover], [["scoreboard"], "espn"]);
+  const game = snapshot.games.find((candidate) => candidate.id === "1042600132");
+  assert.deepEqual([game.state, game.away.score, game.home.score], ["pre", 0, 0]);
+  assert.deepEqual(snapshot.behindGames.toSorted(), ["1042600112", "1042600132"]);
 });
 
 // What the store's status says of ESPN's backup, or null when it says nothing.
@@ -259,6 +263,7 @@ const readBackupReason = (snapshot) =>
 
 const OCT_1 = ESPN_DAY_REQUEST("20261001");
 const BACKUP_PATH = new URL(SEP_30).pathname;
+const ESPN_STANDINGS_PATH = new URL(ESPN_STANDINGS_REQUEST(2026)).pathname;
 
 /**
  * ESPN's answers with the named days' games left out.
@@ -269,34 +274,6 @@ function leaveOutGames(...days) {
   for (const day of days) espn[day].events = [];
   return espn;
 }
-
-test("ESPN's backup takes a score it sends as a number, and leaves a game it gives no score for to the league", async () => {
-  const espn = structuredClone(ESPN.answers);
-  const [numbered, unscored] = espn[SEP_30].events.map((event) => event.competitions[0]);
-  for (const competitor of numbered.competitors) competitor.score = Number(competitor.score);
-  unscored.competitors.find((competitor) => competitor.homeAway === "home").score = "--";
-  const loadGames = async (answers) => {
-    const league = createLeague({ refuse: { scoreboard: "page" }, espn: answers });
-    const loader = createSnapshotLoader({
-      fetchImpl: league.fetchImpl,
-      now: () => Date.parse(ESPN.now),
-    });
-    return (await loader.loadSnapshot(2026)).games;
-  };
-
-  const [games, leagueGames] = await Promise.all([
-    loadGames(espn),
-    loadGames(leaveOutGames(SEP_30)),
-  ]);
-
-  const findGame = (list, id) => list.find((game) => game.id === id);
-  const numberedGame = findGame(games, "1042600132");
-  assert.deepEqual(
-    [numberedGame.state, numberedGame.away.score, numberedGame.home.score],
-    ["final", 93, 75],
-  );
-  assert.deepEqual(findGame(games, "1042600112"), findGame(leagueGames, "1042600112"));
-});
 
 /**
  * ESPN's answers with today's game as `changeToday` leaves it, and the same two teams' final the
@@ -329,16 +306,17 @@ const setToday = (state, score) => (espn) => {
 };
 
 for (const today of [
-  { name: "hasn't started", change: setToday("pre", "0") },
-  { name: "gives no score for", change: setToday("in", "--") },
+  { name: "hasn't started", change: setToday("pre", "0"), isAnswered: true },
+  { name: "gives no score for", change: setToday("in", "--"), isAnswered: false },
   {
     name: "leaves out",
     change: (espn) => {
       espn[OCT_1].events = [];
     },
+    isAnswered: false,
   },
 ]) {
-  test(`a game ESPN ${today.name} keeps the league's own word on it, not the same teams' final the night before`, async () => {
+  test(`ESPN answers for today's game it ${today.name} only by its own game of the day, never the same teams' final the night before`, async () => {
     const league = createLeague({
       refuse: { scoreboard: "page" },
       espn: addNightBeforeFinal(today.change),
@@ -350,8 +328,7 @@ for (const today of [
 
     const snapshot = await loader.loadSnapshot(2026);
 
-    const game = snapshot.games.find((candidate) => candidate.id === "1042600123");
-    assert.deepEqual([game.state, game.away.score, game.home.score], ["pre", 0, 0]);
+    assert.equal(snapshot.isTodayOnBackup, today.isAnswered);
   });
 }
 
@@ -368,7 +345,7 @@ test("while the scoreboard doesn't answer, ESPN covers nothing with a started ga
 
   const snapshot = await loader.loadSnapshot(2026);
 
-  assert.deepEqual([snapshot.standIn, snapshot.scoreboardCover], [null, null]);
+  assert.equal(snapshot.scoreboardCover, null);
   assert.equal(
     readBackupReason(snapshot),
     "ESPN gave a score for none of the league's games on 20260930 or 20261001, of 1 in all",
@@ -388,7 +365,7 @@ test("ESPN's backup reads only its site scoreboard of yesterday and today, which
   assert.deepEqual(espnReads.sort(), [SEP_30, OCT_1]);
 });
 
-test("the backup and the game sheet keep a day's ESPN scoreboard at the edge as long as the league's scoreboard, so the backup never reads older scores than those it stands in for", async () => {
+test("the backup and the game sheet keep a day's ESPN scoreboard at the edge as long as the league's scoreboard, so the backup never reads older scores than the scoreboard it covers for", async () => {
   const [game] = ESPN.answers[OCT_1].events;
   const league = createLeague({
     refuse: { scoreboard: "page" },
@@ -421,7 +398,7 @@ test("the backup and the game sheet keep a day's ESPN scoreboard at the edge as 
   assert.deepEqual(cacheTimes, [scoreboardRead.cacheSeconds, scoreboardRead.cacheSeconds]);
 });
 
-test("a day ESPN doesn't answer for doesn't keep the other's games from standing in", async () => {
+test("a day ESPN doesn't answer for doesn't keep the other's games from covering the scoreboard", async () => {
   const espn = structuredClone(ESPN.answers);
   delete espn[OCT_1];
   const league = createLeague({ refuse: { scoreboard: "page" }, espn });
@@ -432,16 +409,14 @@ test("a day ESPN doesn't answer for doesn't keep the other's games from standing
 
   const snapshot = await loader.loadSnapshot(2026);
 
-  assert.equal(snapshot.standIn, "espn");
-  const readState = (id) => snapshot.games.find((game) => game.id === id).state;
-  assert.deepEqual([readState("1042600132"), readState("1042600112")], ["final", "final"]);
+  assert.equal(snapshot.scoreboardCover, "espn");
   assert.equal(
     readBackupReason(snapshot),
     `ESPN didn't answer for 20261001: ESPN answered 404 for ${BACKUP_PATH}`,
   );
 });
 
-test("while the scoreboard doesn't answer, ESPN covers it before any of its games has started, and its scores stand in for none", async () => {
+test("while the scoreboard doesn't answer, ESPN covers it before any of its games has started", async () => {
   const league = createLeague({ refuse: { scoreboard: "page" }, espn: leaveOutGames(SEP_30) });
   const loader = createSnapshotLoader({
     fetchImpl: league.fetchImpl,
@@ -450,12 +425,8 @@ test("while the scoreboard doesn't answer, ESPN covers it before any of its game
 
   const snapshot = await loader.loadSnapshot(2026);
 
-  assert.deepEqual(
-    [snapshot.missing, snapshot.standIn, snapshot.scoreboardCover],
-    [["scoreboard"], null, "espn"],
-  );
+  assert.deepEqual([snapshot.missing, snapshot.scoreboardCover], [["scoreboard"], "espn"]);
   assert.equal(describeSnapshotStatus(snapshot).standIn, "espn");
-  assert.equal(snapshot.games.find((game) => game.id === "1042600132").state, "pre");
   assert.equal(readBackupReason(snapshot), null);
 });
 
@@ -471,7 +442,7 @@ test("while the scoreboard doesn't answer, ESPN's days without the league's game
 
   const snapshot = await loader.loadSnapshot(2026);
 
-  assert.deepEqual([snapshot.standIn, snapshot.scoreboardCover], [null, null]);
+  assert.equal(snapshot.scoreboardCover, null);
   assert.equal(
     readBackupReason(snapshot),
     "ESPN gave a score for none of the league's games on 20260930 or 20261001, of 0 in all",
@@ -513,7 +484,7 @@ test("while the scoreboard answers, ESPN's days without a game the schedule hold
 
   const snapshot = await loader.loadSnapshot(2026);
 
-  assert.deepEqual([snapshot.missing, snapshot.standIn], [[], null]);
+  assert.deepEqual([snapshot.missing, snapshot.scoreboardCover], [[], null]);
   assert.equal(readBackupReason(snapshot), null);
 });
 
@@ -526,10 +497,7 @@ test("while neither the scoreboard nor ESPN answers, nothing covers it", async (
 
   const snapshot = await loader.loadSnapshot(2026);
 
-  assert.deepEqual(
-    [snapshot.missing, snapshot.standIn, snapshot.scoreboardCover],
-    [["scoreboard"], null, null],
-  );
+  assert.deepEqual([snapshot.missing, snapshot.scoreboardCover], [["scoreboard"], null]);
   assert.equal(describeSnapshotStatus(snapshot).standIn, "");
   assert.equal(readBackupReason(snapshot), `ESPN answered 404 for ${BACKUP_PATH}`);
 });
@@ -541,7 +509,7 @@ test("while the scoreboard answers, ESPN's scores aren't read", async () => {
   const snapshot = await loader.loadSnapshot(2026);
 
   assert.equal(league.countReads("espn"), 0);
-  assert.equal(snapshot.standIn, null);
+  assert.equal(snapshot.scoreboardCover, null);
 });
 
 const MINUTE_MS = 60 * 1000;
@@ -637,7 +605,7 @@ function readNextMorning() {
   return { schedule, scoreboard };
 }
 
-test("ESPN stands in for a game the schedule holds as under way once the scoreboard has moved on", async () => {
+test("a game the schedule holds as under way once the scoreboard has moved on is one the league may be behind on, and keeps the schedule's word in the league's games", async () => {
   const league = createLeague({ answers: readNextMorning(), espn: ESPN.answers });
   const loader = createSnapshotLoader({
     fetchImpl: league.fetchImpl,
@@ -647,11 +615,8 @@ test("ESPN stands in for a game the schedule holds as under way once the scorebo
   const snapshot = await loader.loadSnapshot(2026);
 
   const game = snapshot.games.find((candidate) => candidate.id === "1042600112");
-  assert.deepEqual(
-    [game.state, game.status, game.period, game.away.score, game.home.score],
-    ["final", "Final/OT", 5, 100, 108],
-  );
-  assert.deepEqual([snapshot.missing, snapshot.standIn], [[], "espn"]);
+  assert.deepEqual([game.state, game.status], ["live", "1st OT"]);
+  assert.deepEqual([snapshot.missing, snapshot.behindGames], [[], ["1042600112"]]);
 });
 
 test("a schedule that holds a game as under way once the scoreboard has moved on is read again every five minutes until it catches up", async () => {
@@ -689,8 +654,33 @@ test("the store's status says why each feed that didn't answer failed", async ()
   const standingsPath = new URL(REQUESTS.standings(2026)).pathname;
   assert.equal(
     status.reasons,
-    `scoreboard: The WNBA answered 503 for ${scoreboardPath}; standings: The WNBA answered ${standingsPath} with a web page rather than data; backup: ESPN answered 404 for ${BACKUP_PATH}`,
+    `scoreboard: The WNBA answered 503 for ${scoreboardPath}; standings: The WNBA answered ${standingsPath} with a web page rather than data; espnStandings: ESPN answered 404 for ${ESPN_STANDINGS_PATH}; backup: ESPN answered 404 for ${BACKUP_PATH}`,
   );
+});
+
+test("ESPN's standings are asked for while the league's fail, but not before any game of the season has started", async () => {
+  /** @param {number} season @param {any} schedule @param {any} [savedSchedule] */
+  const countEspnStandingsReads = async (season, schedule, savedSchedule = null) => {
+    const league = createLeague({ refuse: { standings: "error" }, answers: { schedule } });
+    const loader = createSnapshotLoader({
+      fetchImpl: league.fetchImpl,
+      now: () => NOW,
+      readDoc: async (key) => (key === nameScheduleKey(season) ? savedSchedule : null),
+    });
+    await loader.loadSnapshot(season);
+    const requests = [
+      ESPN_STANDINGS_REQUEST(season),
+      ESPN_STANDINGS_REQUEST(season, { isLeagueWide: true }),
+    ];
+    return league.reads.filter((read) => requests.includes(read.url)).length;
+  };
+
+  assert.notEqual(await countEspnStandingsReads(2026, RESPONSES.schedule), 0);
+  const nextSeasonsOnly = moveScheduleToNextSeason(GAMES.preview.schedule);
+  assert.equal(await countEspnStandingsReads(2027, nextSeasonsOnly), 0);
+  assert.equal(await countEspnStandingsReads(2028, nextSeasonsOnly), 0);
+  const begun = { games: [{ state: "final" }] };
+  assert.notEqual(await countEspnStandingsReads(2028, nextSeasonsOnly, begun), 0);
 });
 
 test("the store's status gives no reasons while every feed answers", async () => {
@@ -783,6 +773,23 @@ test("without the league's schedule, ESPN's scoreboard is read for this month al
   assert.deepEqual(listNetworksReads(league), [NETWORKS_REQUEST("202609")]);
 });
 
+test("while a league feed fails, ESPN's scoreboard is read too for each month with a game the saved record holds", async () => {
+  const league = createLeague({ refuse: { schedule: "error" } });
+  const record = { games: [{ id: "1042600101", start: "2026-07-15T23:00:00Z" }], nearestGames: [] };
+  const loader = createSnapshotLoader({
+    fetchImpl: league.fetchImpl,
+    now: () => NOW,
+    readDoc: async (key) => (key === "seasons/2026" ? record : null),
+  });
+
+  await loader.loadSnapshot(2026);
+
+  assert.deepEqual(listNetworksReads(league), [
+    NETWORKS_REQUEST("202607"),
+    NETWORKS_REQUEST("202609"),
+  ]);
+});
+
 test("a month that's over is read once more, and then keeps that answer", async () => {
   const league = createLeague();
   let now = NOW;
@@ -867,7 +874,11 @@ test("network listing budgets, failures and finalized answers survive loader res
     "broadcasts",
     "competitors",
     "date",
+    "neutralSite",
+    "series",
+    "status",
     "timeValid",
+    "venue",
   ]);
   now += HOUR_MS;
   await restart().loadSnapshot(2026);
@@ -1130,6 +1141,46 @@ test("a slow feed that answered and then fails is named with why, while its kept
   assert.deepEqual([failed.failures.bracket, waiting.failures.bracket], [reason, reason]);
   assert.equal(league.countReads("bracket"), 2);
   assert.deepEqual(failed.missing, []);
+});
+
+test("a kept slow feed's answer the league's check turns away is read again at once", async () => {
+  const bracket = structuredClone(RESPONSES.bracket);
+  bracket.bracket.playoffBracketSeries[0].highSeedSeriesWins = "two";
+  const storage = createMemoryStorage();
+  await storage.put(await nameFeedKey("bracket", REQUESTS.bracket(2026)), {
+    answer: { at: NOW - 1000, data: bracket },
+  });
+  const league = createLeague();
+  const loader = createSnapshotLoader({ fetchImpl: league.fetchImpl, now: () => NOW, storage });
+
+  const snapshot = await loader.loadSnapshot(2026);
+
+  assert.equal(league.countReads("bracket"), 1);
+  assert.equal(snapshot.failures.bracket, undefined);
+  assert.equal(snapshot.series.find((series) => series.id === "1-0").top.wins, 0);
+});
+
+test("ESPN's kept standings that list no team are read again at once", async () => {
+  const requests = [
+    ESPN_STANDINGS_REQUEST(2026, { isLeagueWide: true }),
+    ESPN_STANDINGS_REQUEST(2026),
+  ];
+  const storage = createMemoryStorage();
+  for (const url of requests)
+    await storage.put(await nameFeedKey("espnStandings", url), {
+      answer: { at: NOW - 1000, data: { children: [] } },
+    });
+  const espn = {
+    [requests[0]]: ESPN_SEASON.standings.league,
+    [requests[1]]: ESPN_SEASON.standings.conferences,
+  };
+  const league = createLeague({ refuse: { standings: "error" }, espn });
+  const loader = createSnapshotLoader({ fetchImpl: league.fetchImpl, now: () => NOW, storage });
+
+  const snapshot = await loader.loadSnapshot(2026);
+
+  assert.equal(league.reads.filter((read) => requests.includes(read.url)).length, 2);
+  assert.equal(snapshot.failures.espnStandings, undefined);
 });
 
 test("a slow feed that didn't answer waits five minutes before it's asked again", async () => {

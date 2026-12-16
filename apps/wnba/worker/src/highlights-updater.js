@@ -1,5 +1,6 @@
 import { createHighlightsJob } from "../../../../shared/worker/highlights-job.js";
-import { nameScheduleKey } from "../../page/js/snapshot.js";
+import { readCurrentSeason } from "../../../../shared/worker/store-reads.js";
+import { listStoredGames } from "./store-docs.js";
 import { createHighlightsReader, nameHighlightsKey } from "./adapters/highlights.js";
 
 // Keeps each of the current season's finals' highlights, as the shared job reads them over the
@@ -14,20 +15,9 @@ const GAME_LENGTH_MS = 2.5 * 60 * 60 * 1000;
  * @param {import("../../../../shared/worker/season-store.js").JobContext} context
  */
 async function listCurrentFinals(context) {
-  const season = (await context.docs.read("live/current"))?.season;
+  const season = await readCurrentSeason(context.docs.read);
   if (!season) return null;
-  const [record, schedule] = await Promise.all([
-    context.docs.read(`seasons/${season}`),
-    context.docs.read(nameScheduleKey(season)),
-  ]);
-  const byId = new Map();
-  for (const game of [
-    ...(schedule?.games ?? []),
-    ...(record?.nearestGames ?? []),
-    ...(record?.games ?? []),
-  ])
-    byId.set(game.id, game);
-  const finals = [...byId.values()]
+  const finals = (await listStoredGames(context.docs.read, season))
     .filter((game) => game.state === "final" && !game.allStar)
     .sort((first, second) => Date.parse(second.start) - Date.parse(first.start));
   return { season, games: finals };
