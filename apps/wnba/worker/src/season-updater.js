@@ -1,6 +1,5 @@
 import { isSameJson } from "#shared/compare.js";
 import { readEasternDay } from "#shared/days.js";
-import { nameScheduleKey } from "../../page/js/snapshot.js";
 import { hasPlayedGames, nameTeam } from "../../page/js/series.js";
 import { describeResult, describeWin, isPlayoffFinal } from "../../page/js/win-text.js";
 import {
@@ -8,14 +7,16 @@ import {
   describeAsNotification,
 } from "../../../../shared/worker/notifications.js";
 import { ESPN_VENDOR } from "../../../../shared/worker/espn-adapter.js";
-import { listSourceOrder } from "../../../../shared/worker/source-merge.js";
-import { countGamesPlayed } from "../../../../shared/worker/espn-standings.js";
-import { nameGamePart, readGamePart, STATE_ORDER } from "./adapters/espn-season.js";
-import { compareStarts } from "../../../../shared/worker/basketball-season.js";
-import { mapById } from "#shared/nearest-games.js";
 import { nameMeetingsKey } from "./adapters/preview.js";
 import { describeFailures } from "./snapshot.js";
-import { nameSeasonPath } from "../../../../shared/page/store-path.js";
+import {
+  createMergeRules,
+  isGamePart,
+  listGameParts,
+  mergeSeasonRecord,
+  mergeSeasonSchedule,
+} from "../../../../shared/worker/basketball-documents.js";
+import { nameSchedulePath, nameSeasonPath } from "../../../../shared/page/store-path.js";
 
 // Keeps the current season's saved data up to date from the league, and from ESPN while the
 // league's feeds don't answer or are behind on a game, whether or not a page is open, and says
@@ -38,176 +39,7 @@ export async function loadCurrentSnapshot(loadSnapshot, now) {
   return isSeasonReleased(thisYear) ? thisYear : loadSnapshot(year - 1);
 }
 
-// A game's end is the time ESPN logged its last play, once the snapshot has it. Until then it's
-// when the Worker, checking while the game is live, first finds it final. A game found final
-// without being seen live has no end.
-/**
- * @param {any} game
- * @param {any} saved
- * @param {string} asOf
- */
-const readEnd = (game, saved, asOf) =>
-  game.end ?? saved?.end ?? (saved?.state === "live" ? asOf : null);
-
-// When the Worker first found a game final, for a game it had saved before then. Unlike its end,
-// which ESPN's last play can set earlier than another final's, it only moves forward, so a page
-// can tell a final it hasn't listed from one it has.
-/**
- * @param {any} saved
- * @param {string} asOf
- */
-const readFinalAt = (saved, asOf) =>
-  saved?.finalAt ?? (saved && saved.state !== "final" ? asOf : null);
-
-/**
- * A final with what `readTimes` adds to it from its saved copy.
- * @param {any} game
- * @param {(game: any) => object} readTimes
- */
-const addToFinal = (game, readTimes) =>
-  game.state === "final" ? { ...game, ...readTimes(game) } : game;
-
-/**
- * @param {Map<string, any>} savedById
- * @param {string} asOf
- */
-const addEndTime = (savedById, asOf) => (/** @type {any} */ game) =>
-  addToFinal(game, () => {
-    const end = readEnd(game, savedById.get(game.id), asOf);
-    return end ? { end } : {};
-  });
-
-/**
- * @param {Map<string, any>} savedById
- * @param {string} asOf
- */
-const addFinalTime = (savedById, asOf) => (/** @type {any} */ game) =>
-  addToFinal(game, () => {
-    const finalAt = readFinalAt(savedById.get(game.id), asOf);
-    return finalAt ? { finalAt } : {};
-  });
-
-/** @param {any[]} games */
-const listGameParts = (games) =>
-  Object.fromEntries(games.map((game) => [nameGamePart(game.id), readGamePart(game)]));
-
-/** @param {string} name */
-const isGamePart = (name) => name.startsWith(nameGamePart(""));
-
-/** @param {Record<string, any>} parts */
-const listPartGames = (parts) =>
-  Object.entries(parts)
-    .filter(([name]) => isGamePart(name))
-    .map(([, game]) => game)
-    .sort(compareStarts);
-
-/**
- * The document with `fields` set, and its update time moved only when one changed.
- * @param {any} doc
- * @param {Record<string, unknown>} fields each field's value, undefined to leave it out
- * @param {string} asOf
- */
-function writeFields(doc, fields, asOf) {
-  const next = { ...doc };
-  for (const [field, value] of Object.entries(fields)) {
-    if (value === undefined) delete next[field];
-    else next[field] = value;
-  }
-  const { updatedAt: _next, ...nextFields } = next;
-  const { updatedAt: _saved, ...savedFields } = doc;
-  return isSameJson(nextFields, savedFields) ? next : { ...next, updatedAt: asOf };
-}
-
-const RECORD_FIELDS = ["version", "series", "standings"];
-
-// The record's games are its playoff games and each team's nearest ones, each game one part the
-// two lists share. The record's leading scorers are the player job's, saved with every player's
-// averages (player-updater.js), so an update leaves them as they are.
-/** @param {any} doc */
-function readRecordParts(doc) {
-  if (!doc) return {};
-  const fields = Object.fromEntries(
-    RECORD_FIELDS.filter((field) => doc[field] !== undefined).map((field) => [field, doc[field]]),
-  );
-  return {
-    ...fields,
-    ...(doc.nearestGames && { nearest: doc.nearestGames.map((game) => game.id) }),
-    ...listGameParts([...(doc.nearestGames ?? []), ...(doc.games ?? [])]),
-  };
-}
-
-/**
- * @param {number} season
- * @param {string} asOf
- */
-const writeRecordParts = (season, asOf) => (/** @type {any} */ saved, parts) => {
-  const doc = saved ?? { year: season };
-  const savedById = mapById([...(doc.nearestGames ?? []), ...(doc.games ?? [])]);
-  const games = listPartGames(parts).map(addEndTime(savedById, asOf));
-  const byId = mapById(games);
-  const playoffGames = games
-    .filter((game) => game.round !== null)
-    .map(addFinalTime(mapById(doc.games), asOf));
-  const holdsGames = games.length > 0 || doc.games !== undefined;
-  return writeFields(
-    doc,
-    {
-      ...Object.fromEntries(RECORD_FIELDS.map((field) => [field, parts[field]])),
-      games: holdsGames ? playoffGames : undefined,
-      nearestGames: parts.nearest?.map((id) => byId.get(id)).filter(Boolean),
-    },
-    asOf,
-  );
-};
-
-/** @param {any} doc */
-const readScheduleParts = (doc) =>
-  doc
-    ? {
-        ...(doc.version !== undefined && { version: doc.version }),
-        ...listGameParts(doc.games ?? []),
-      }
-    : {};
-
-/**
- * @param {number} season
- * @param {string} asOf
- */
-const writeScheduleParts = (season, asOf) => (/** @type {any} */ saved, parts) =>
-  writeFields(
-    saved ?? {},
-    { version: parts.version, year: season, games: listPartGames(parts) },
-    asOf,
-  );
-
-/** @param {any[] | null | undefined} series */
-const countSeriesWins = (series) =>
-  (series ?? []).reduce(
-    (total, record) => total + (record.top?.wins ?? 0) + (record.bottom?.wins ?? 0),
-    0,
-  );
-
-/**
- * How far along a part is: a game by its state, the series by their wins, and the standings by
- * their games played.
- * @param {string} name
- * @param {any} value
- */
-function readProgress(name, value) {
-  if (isGamePart(name)) return STATE_ORDER[value.state];
-  if (name === "series") return countSeriesWins(value);
-  if (name === "standings") return countGamesPlayed(value);
-  return 0;
-}
-
-/** @type {import("../../../../shared/worker/source-merge.js").MergeRules} */
-const MERGE_RULES = {
-  order: listSourceOrder("wnba"),
-  readProgress,
-  isSettled: (name, value) => isGamePart(name) && /** @type {any} */ (value).state === "final",
-  listPartEntities: (name) =>
-    isGamePart(name) ? [{ type: "game", id: name.slice(nameGamePart("").length) }] : [],
-};
+const MERGE_RULES = createMergeRules("wnba");
 
 const [LEAGUE] = MERGE_RULES.order;
 
@@ -302,22 +134,20 @@ export async function saveSnapshot(docs, snapshot) {
 
 /** @param {any} docs @param {any} snapshot */
 const saveSeason = (docs, snapshot) =>
-  docs.merge(nameSeasonPath(snapshot.season), {
-    at: snapshot.asOf,
-    answers: [describeLeagueRecord(snapshot), ...listEspnAnswers(snapshot, "recordParts")],
+  mergeSeasonRecord(docs, {
+    season: snapshot.season,
+    asOf: snapshot.asOf,
     rules: MERGE_RULES,
-    readParts: readRecordParts,
-    writeParts: writeRecordParts(snapshot.season, snapshot.asOf),
+    answers: [describeLeagueRecord(snapshot), ...listEspnAnswers(snapshot, "recordParts")],
   });
 
 /** @param {any} docs @param {any} snapshot */
 const saveSchedule = (docs, snapshot) =>
-  docs.merge(nameScheduleKey(snapshot.season), {
-    at: snapshot.asOf,
-    answers: [describeLeagueSchedule(snapshot), ...listEspnAnswers(snapshot, "scheduleParts")],
+  mergeSeasonSchedule(docs, {
+    season: snapshot.season,
+    asOf: snapshot.asOf,
     rules: MERGE_RULES,
-    readParts: readScheduleParts,
-    writeParts: writeScheduleParts(snapshot.season, snapshot.asOf),
+    answers: [describeLeagueSchedule(snapshot), ...listEspnAnswers(snapshot, "scheduleParts")],
   });
 
 // Each upcoming game's meetings, which its sheet reads through the Worker, kept for each pair of
@@ -331,7 +161,7 @@ async function saveMeetings(docs, snapshot) {
 
 export const readUpdates = (docs, year) => docs.read(nameSeasonPath(year));
 
-export const readSchedule = (docs, year) => docs.read(nameScheduleKey(year));
+export const readSchedule = (docs, year) => docs.read(nameSchedulePath(year));
 
 const SEASON_FEEDS = ["bracket", "standings", "espnStandings"];
 

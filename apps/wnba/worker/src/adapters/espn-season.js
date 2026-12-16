@@ -13,6 +13,11 @@ import {
   readNetworkGames,
 } from "../../../../../shared/worker/espn-adapter.js";
 import { readEspnStandingsTables } from "../../../../../shared/worker/espn-standings.js";
+import {
+  nameGamePart,
+  readGamePart,
+  STATE_ORDER,
+} from "../../../../../shared/worker/basketball-documents.js";
 import { listSeasonGames } from "../../../page/js/snapshot.js";
 import { findTeamCodeByEspnId } from "../../../page/js/teams.js";
 import { mapById } from "#shared/nearest-games.js";
@@ -24,19 +29,6 @@ import {
 } from "./wnba.js";
 
 /** @typedef {import("../../../../../shared/worker/identity.js").IdentityGuard} IdentityGuard */
-
-export const STATE_ORDER = { pre: 0, live: 1, final: 2 };
-
-/** @param {string} id */
-export const nameGamePart = (id) => `games/${id}`;
-
-// What the store adds to a game as it saves it isn't any source's, and association guards belong
-// to internal reminder facts, never page-facing game documents.
-/** @param {any} game */
-export function readGamePart(game) {
-  const { finalAt: _finalAt, identityGuards: _guards, ...part } = game;
-  return part;
-}
 
 /**
  * @typedef {object} EspnSeasonReads

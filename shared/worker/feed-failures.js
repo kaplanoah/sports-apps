@@ -25,6 +25,19 @@ export function createFeedReadStatus() {
   };
 }
 
+// In the feeds' own order rather than the order they failed in, so the store's status doesn't
+// change while the same feeds fail for the same reasons.
+/**
+ * Why each feed that didn't answer failed.
+ * @param {Record<string, string>} failures
+ * @param {string[]} order the league's feeds, in the order it names them
+ */
+export const describeFeedFailures = (failures, order) =>
+  order
+    .filter((name) => name in failures)
+    .map((name) => `${name}: ${failures[name]}`)
+    .join("; ");
+
 /**
  * Since when a feed has failed, as an ISO time, and why it failed last.
  * @typedef {{ since: string, reason: string }} FeedFailure

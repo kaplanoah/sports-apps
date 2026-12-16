@@ -93,6 +93,18 @@ test("trimmed standings keep only what the reader reads, and read the same", () 
   }
 });
 
+test("trimmed standings keep the season each table is of", () => {
+  const league = structuredClone(SEASON.standings.league);
+  league.standings.season = 2026;
+  const conferences = structuredClone(SEASON.standings.conferences);
+  for (const child of conferences.children) child.standings.season = 2026;
+  assert.equal(trimEspnStandings(league).standings.season, 2026);
+  assert.deepEqual(
+    trimEspnStandings(conferences).children.map((child) => child.standings.season),
+    [2026, 2026],
+  );
+});
+
 test("each league's standings have their own address, league-wide or by conference", () => {
   const site = "https://site.api.espn.com/apis/v2/sports/basketball/wnba/standings?season=2026";
   assert.equal(nameEspnStandingsRequest("basketball/wnba", 2026), site);

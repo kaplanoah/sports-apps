@@ -1,5 +1,5 @@
-import { listSeasonGames, nameScheduleKey } from "../../page/js/snapshot.js";
-import { nameSeasonPath } from "../../../../shared/page/store-path.js";
+import { listSeasonGames } from "../../page/js/snapshot.js";
+import { nameSchedulePath, nameSeasonPath } from "../../../../shared/page/store-path.js";
 import { readKeptDoc } from "../../../../shared/worker/store-reads.js";
 
 // Where the store keeps each game's box score and lead.
@@ -17,7 +17,7 @@ export const nameGameDetailsKey = (id) => `${GAME_DETAILS_COLLECTION}/${id}`;
  */
 export async function listStoredGames(readDoc, season) {
   const [schedule, record] = await Promise.all([
-    readKeptDoc(readDoc, nameScheduleKey(season)),
+    readKeptDoc(readDoc, nameSchedulePath(season)),
     readKeptDoc(readDoc, nameSeasonPath(season)),
   ]);
   return listSeasonGames(record, schedule);

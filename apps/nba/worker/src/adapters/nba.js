@@ -27,6 +27,24 @@ const NBA = { teams: Object.keys(TEAMS), countWinsNeeded };
 /** @param {any} game */
 const isSeasonGame = (game) => game.phase !== "preseason";
 
+/**
+ * ESPN's games of the season, its preseason's left out.
+ * @param {any[]} months
+ * @param {any[]} days
+ */
+export const listSeasonGames = (months, days) =>
+  listNbaGames(months, days).games.filter(isSeasonGame);
+
+/**
+ * Whether ESPN lists the season's games, which it does once the league releases its schedule, and
+ * whether one has started, before which the season has no standings.
+ * @param {any[]} games ESPN's games of the season, its preseason's left out
+ */
+export const describeSeasonListing = (games) => ({
+  listsSeason: games.length > 0,
+  hasSeasonBegun: games.some((game) => game.state !== "pre"),
+});
+
 // The bracket lists each conference's first-round series from its top by the better seed in it, 1
 // against 8, 4 against 5, 3 against 6, and 2 against 7, and the East's above the West's.
 /** @type {Record<number, number>} */
@@ -121,11 +139,12 @@ const countSeries = (playoffGames) =>
   }));
 
 /**
- * The reads ESPN didn't answer: its standings, or any of the season's months.
+ * The reads ESPN didn't answer: its standings once the season has begun, or any of its months.
  * @param {EspnReads} responses
+ * @param {boolean} hasSeasonBegun
  */
-const listMissingReads = ({ months, standings }) => [
-  ...(standings ? [] : ["standings"]),
+const listMissingReads = ({ months, standings }, hasSeasonBegun) => [
+  ...(standings || !hasSeasonBegun ? [] : ["standings"]),
   ...(months.every(Boolean) ? [] : ["months"]),
 ];
 
@@ -145,6 +164,7 @@ export function buildSnapshot(responses, { season, gameIds, savedStandings, now 
   const read = readStandings(responses.standings, savedStandings);
   const standings = read.standings ?? savedStandings ?? [];
   const espnGames = espn.games.filter(isSeasonGame);
+  const listing = describeSeasonListing(espnGames);
   const places = placePlayoffTeams(espnGames, standings);
   const listedGames = BasketballSeason.sortByStart(
     espnGames
@@ -168,7 +188,8 @@ export function buildSnapshot(responses, { season, gameIds, savedStandings, now 
     series: parts.series,
     putOffStarts: parts.putOffStarts,
     standings,
-    missing: listMissingReads(responses),
+    listsSeason: listing.listsSeason,
+    missing: listMissingReads(responses, listing.hasSeasonBegun),
     rejected: espn.rejected + read.rejected,
   });
 }

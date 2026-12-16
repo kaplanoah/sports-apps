@@ -23,7 +23,7 @@ import { ESPN_MONTH_READ_MS } from "../../../shared/worker/espn-months.js";
 import { trimNetworkAnswer } from "../../../shared/worker/espn-adapter.js";
 import { ESPN, readAfternoonEspn, SEP_30 } from "./espn-fixtures.js";
 import { moveScheduleToNextSeason } from "./next-season-fixtures.js";
-import { nameScheduleKey } from "../page/js/snapshot.js";
+import { nameSchedulePath } from "../../../shared/page/store-path.js";
 import {
   createMemoryStorage,
   FAILED_FEED_WAIT_MS,
@@ -666,7 +666,7 @@ test("ESPN's standings are asked for while the league's fail, but not before any
     const loader = createSnapshotLoader({
       fetchImpl: league.fetchImpl,
       now: () => NOW,
-      readDoc: async (key) => (key === nameScheduleKey(season) ? savedSchedule : null),
+      readDoc: async (key) => (key === nameSchedulePath(season) ? savedSchedule : null),
     });
     await loader.loadSnapshot(season);
     const requests = [

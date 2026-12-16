@@ -80,8 +80,9 @@ import { readPartOrigin } from "./part-provenance.js";
  * @typedef {SourceAnswer & { comparable?: Record<string, unknown> }} RankedAnswer
  */
 
+// A league whose own source is ESPN, with no feed of its own, ranks it once.
 /** @param {string} native the league's own source */
-export const listSourceOrder = (native) => [native, ESPN_VENDOR, "balldontlie"];
+export const listSourceOrder = (native) => [...new Set([native, ESPN_VENDOR, "balldontlie"])];
 
 /**
  * @param {RankedAnswer[]} answers

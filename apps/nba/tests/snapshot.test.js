@@ -103,6 +103,19 @@ test("a month ESPN didn't answer is missing, where every month read is not", () 
   assert.deepEqual(buildSeason({ months: [...MONTHS.slice(1), null] }).missing, ["months"]);
 });
 
+test("a season ESPN lists no games of isn't listed, where one it does is", () => {
+  assert.equal(buildSeason().listsSeason, true);
+  const empty = MONTHS.map((month) => ({ ...month, events: [] }));
+  assert.equal(buildSeason({ months: empty, standings: null }).listsSeason, false);
+});
+
+test("before the season's first game, no standings are missing", () => {
+  const before = Date.parse(EVENTS[0].date) - 1;
+  const snapshot = buildSeason({ months: rewindMonths(before), standings: null }, { now: before });
+  assert.deepEqual(snapshot.missing, []);
+  assert.deepEqual(buildSeason({ standings: null }).missing, ["standings"]);
+});
+
 test("with no standings at all, the playoff games keep their rounds but no series or seeds", () => {
   const snapshot = buildSeason({ standings: null });
   assert.deepEqual(snapshot.series, []);

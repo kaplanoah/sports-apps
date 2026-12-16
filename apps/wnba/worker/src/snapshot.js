@@ -1,9 +1,11 @@
-import { nameScheduleKey } from "../../page/js/snapshot.js";
 import { findTeamCodeByEspnId } from "../../page/js/teams.js";
 import { mapById } from "#shared/nearest-games.js";
 import * as WNBASnapshot from "./adapters/wnba.js";
 import { createFeedKeeper, createMemoryStorage } from "../../../../shared/worker/feed-keeper.js";
-import { createFeedReadStatus } from "../../../../shared/worker/feed-failures.js";
+import {
+  createFeedReadStatus,
+  describeFeedFailures,
+} from "../../../../shared/worker/feed-failures.js";
 import { readIdentityGames } from "../../../../shared/worker/espn-adapter.js";
 import { createEspnMonthReader, formatEspnMonth } from "../../../../shared/worker/espn-months.js";
 import { trimEspnStandings } from "../../../../shared/worker/espn-standings.js";
@@ -14,7 +16,7 @@ import { createGameEnds } from "./game-ends.js";
 import { listEspnWatchedGames, readEspnSeason } from "./adapters/espn-season.js";
 import { createEspnGameReader, readEndTime } from "./adapters/lead.js";
 import { listUpcomingMeetings } from "./adapters/preview.js";
-import { nameSeasonPath } from "../../../../shared/page/store-path.js";
+import { nameSchedulePath, nameSeasonPath } from "../../../../shared/page/store-path.js";
 import { fetchEspnDay, fetchEspnJson, fetchWnbaJson, LIVE_CACHE_SECONDS } from "./wnba.js";
 
 // No longer than the wait between updates in a game's closing stretch, so each one reads the league.
@@ -71,16 +73,11 @@ const noteFailedRead = (status, name) => (/** @type {unknown} */ error) => {
 /** @param {Record<string, string>} failures */
 const hasLeagueFailure = (failures) => Object.keys(FEED_DATA).some((name) => name in failures);
 
-// In the feeds' own order rather than the order they failed in, so the store's status doesn't
-// change while the same feeds fail for the same reasons.
 /**
  * Why each feed that didn't answer failed.
  * @param {Record<string, string>} failures
  */
-export const describeFailures = (failures) =>
-  FAILURE_ORDER.filter((name) => name in failures)
-    .map((name) => `${name}: ${failures[name]}`)
-    .join("; ");
+export const describeFailures = (failures) => describeFeedFailures(failures, FAILURE_ORDER);
 
 // ESPN can answer every day and still leave the scoreboard's games uncovered, so while the
 // scoreboard is down and a score is due, days on which it neither lists one of the league's games
@@ -232,7 +229,7 @@ export function createSnapshotLoader({
   async function readSavedSeason(season) {
     const [record, schedule] = await Promise.all([
       readDoc(nameSeasonPath(season)),
-      readDoc(nameScheduleKey(season)),
+      readDoc(nameSchedulePath(season)),
     ]);
     return { record, schedule };
   }
