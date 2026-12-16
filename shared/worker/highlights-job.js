@@ -107,6 +107,20 @@ function isDue(end, read, { now, version }) {
  */
 const stampVersion = (read, version) => (version ? { ...read, version } : read);
 
+/** @param {any} highlights */
+const hasClips = (highlights) => Boolean(highlights?.recap) || highlights?.plays?.length > 0;
+
+/**
+ * The highlights to save from a read, keeping the clips saved before when the read brought none,
+ * since a league takes a final's videos down after a while and a later read finds them gone.
+ * @param {any} saved
+ * @param {any} brought
+ */
+const keepTakenDownClips = (saved, brought) =>
+  hasClips(saved) && !hasClips(brought)
+    ? { ...brought, recap: saved.recap ?? null, plays: saved.plays ?? [] }
+    : brought;
+
 /**
  * Reads a game's highlights and saves them when they changed. A read that fails keeps what was
  * saved, and one with misses saves what it brought, and either is tried again later; one that
@@ -130,8 +144,11 @@ async function keepGame(context, league, { game, season }, read) {
   });
   if (brought === undefined) return tried;
   const key = league.nameKey(game.id);
-  if (brought.highlights && !isSameJson(await context.docs.read(key), brought.highlights))
-    await context.docs.write(key, brought.highlights);
+  if (brought.highlights) {
+    const saved = await context.docs.read(key);
+    const highlights = keepTakenDownClips(saved, brought.highlights);
+    if (!isSameJson(saved, highlights)) await context.docs.write(key, highlights);
+  }
   if (brought.isFinished && brought.hasMisses) return tried;
   if (!brought.isFinished)
     return stampVersion(
