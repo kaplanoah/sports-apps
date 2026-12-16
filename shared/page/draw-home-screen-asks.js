@@ -113,7 +113,7 @@ function copyIconChoices() {
 
 /** @param {string} appName */
 function writeTitle(appName) {
-  if (isReAdding()) return `Re-add ${appName}`;
+  if (isReAdding()) return `Reinstall ${appName}`;
   return isFinishingMove() ? `Finish moving ${appName}` : `Add ${appName} to your home screen`;
 }
 

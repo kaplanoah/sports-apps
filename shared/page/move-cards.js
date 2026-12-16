@@ -21,10 +21,10 @@ export const MOVE_TITLE = "New icon and link";
 export const MOVE_TEXT =
   "The app has a new icon (took me embarrassingly long to notice the WNBA ball is always orange and white) and a simpler link. Please add the new site to your home screen.";
 export const MOVE_BUTTON = "Use new site";
-export const RE_ADD_TITLE = "Fix the blurry top";
+export const RE_ADD_TITLE = "Fix the blur along the top of the page";
 export const RE_ADD_TEXT =
-  "An iOS update changed how home screen apps draw the top of the screen, which blurs it in this one. Re-add the site to your home screen to fix it. Your settings come with you.";
-export const RE_ADD_BUTTON = "Re-add site";
+  "An iOS update changed how Home Screen apps draw the top of the screen. Unfortunately the only way to apply the fix is to reinstall the app. You'll keep all your settings.";
+export const RE_ADD_BUTTON = "Reinstall";
 export const NOTIFICATIONS_TITLE = "Keep notifications on?";
 /** @param {boolean} isOnIos */
 export const writeNotificationsText = (isOnIos) =>
@@ -136,7 +136,7 @@ export function renderMoveCard(card, isOnIos = isIos()) {
       button: RE_ADD_BUTTON,
       buttonId: "reAddSite",
       dismissId: "dismissReAddCard",
-      dismissLabel: "Dismiss re-adding the site",
+      dismissLabel: "Dismiss reinstalling the app",
     });
   return html`<div class="move-card-row">
       ${renderCopy(NOTIFICATIONS_TITLE, writeNotificationsText(isOnIos))}

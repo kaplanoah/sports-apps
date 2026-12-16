@@ -65,7 +65,7 @@ test("the move's card and the notifications ask come before the re-add card", ()
  */
 const readTexts = (card, isOnIos = true) =>
   [...renderMoveCard(card, isOnIos).text.matchAll(/>([^<]+)</g)]
-    .map((match) => normalizeSpaces(match[1]).trim())
+    .map((match) => normalizeSpaces(match[1]).replace(/&#39;/g, "'").trim())
     .filter(Boolean);
 
 test("the move's card asks the fan to add the new site, with the theme's icon", () => {
@@ -82,14 +82,14 @@ test("the move's card asks the fan to add the new site, with the theme's icon", 
   assert.match(markup, /id="dismissMoveCard"/);
 });
 
-test("the re-add card says why the top blurs and asks the fan to re-add the site, with the theme's icon", () => {
+test("the re-add card says why the top blurs and asks the fan to reinstall the app, with the theme's icon", () => {
   assert.deepEqual(readTexts("reAdd"), [RE_ADD_TITLE, RE_ADD_TEXT, RE_ADD_BUTTON]);
-  assert.equal(RE_ADD_TITLE, "Fix the blurry top");
+  assert.equal(RE_ADD_TITLE, "Fix the blur along the top of the page");
   assert.equal(
     RE_ADD_TEXT,
-    "An iOS update changed how home screen apps draw the top of the screen, which blurs it in this one. Re-add the site to your home screen to fix it. Your settings come with you.",
+    "An iOS update changed how Home Screen apps draw the top of the screen. Unfortunately the only way to apply the fix is to reinstall the app. You'll keep all your settings.",
   );
-  assert.equal(RE_ADD_BUTTON, "Re-add site");
+  assert.equal(RE_ADD_BUTTON, "Reinstall");
   const markup = renderMoveCard("reAdd", true).text;
   assert.match(markup, /class="appearance-icon[^"]*move-card-icon"/);
   assert.match(markup, /id="reAddSite"/);

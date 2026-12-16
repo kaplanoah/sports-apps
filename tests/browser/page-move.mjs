@@ -608,8 +608,8 @@ export async function checkReAddCard(app) {
   await expect(updates.locator(".move-card-title")).toHaveText(RE_ADD_TITLE);
   await expect(updates.locator(".move-card-text")).toHaveText(RE_ADD_TEXT);
   await expect(updates.locator(".move-card-icon")).toBeVisible();
-  await expect(updates.getByRole("button", { name: RE_ADD_BUTTON })).toBeVisible();
-  await expect(updates.getByRole("button", { name: "Dismiss re-adding the site" })).toBeVisible();
+  await expect(updates.getByRole("button", { name: RE_ADD_BUTTON, exact: true })).toBeVisible();
+  await expect(updates.getByRole("button", { name: "Dismiss reinstalling the app" })).toBeVisible();
   await checkCardRoles(page);
   await checkCardInEachLook(page);
 
@@ -627,7 +627,7 @@ export async function checkReAddCardDismissal(app) {
   const { page } = app;
   await openHomeScreenAppDrawnUnder(app, STATUS_BAR_HEIGHT);
   const updates = findUpdates(page);
-  await tapUpdatesButton(page, "Dismiss re-adding the site");
+  await tapUpdatesButton(page, "Dismiss reinstalling the app");
   await expect(updates).toBeHidden();
   await page.reload();
   await expect(page.locator("#loadNote")).toHaveCount(0);
@@ -635,7 +635,7 @@ export async function checkReAddCardDismissal(app) {
 }
 
 /**
- * Re-add site, in a Home Screen app on a phone set to dark, opens the site in Safari, signed in,
+ * Reinstall, in a Home Screen app on a phone set to dark, opens the site in Safari, signed in,
  * with the app's choices, where the welcome's steps add it again and delete the old app.
  * @param {MovingApp} app
  */
@@ -660,7 +660,7 @@ export async function checkReAddWelcome(app) {
   const safariPage = await openInBrowser(app, { handoff, colorScheme: "dark" });
   const welcome = safariPage.locator(WELCOME);
   await expect(welcome).toBeVisible();
-  await expect(welcome.getByRole("heading")).toHaveText(`Re-add ${appName}`);
+  await expect(welcome.getByRole("heading")).toHaveText(`Reinstall ${appName}`);
   // The old app goes before the new one is added, since both would have the same name.
   await expect(welcome.locator(".welcome-steps > li > .welcome-step")).toHaveText([
     "Pick your icon",

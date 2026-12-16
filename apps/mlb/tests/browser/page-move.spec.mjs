@@ -69,7 +69,7 @@ test.describe("on an iPhone", () => {
     await checkReAddCardDismissal({ page, browser, ...MOVING_APP });
   });
 
-  test("Re-add site opens the welcome's steps for adding the site again in Safari", async ({
+  test("Reinstall opens the welcome's steps for adding the site again in Safari", async ({
     page,
     browser,
   }) => {
