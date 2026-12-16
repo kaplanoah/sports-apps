@@ -366,7 +366,6 @@ test("page navigation and direct certificate failures retry and open the watch's
   }
 });
 
-const FEED_ISSUE = { number: 12, title: nameFeedIssue("wnba") };
 const SCOREBOARD_FAILING = {
   scoreboard: {
     since: "2026-07-01T18:00:00.000Z",
@@ -375,6 +374,8 @@ const SCOREBOARD_FAILING = {
 };
 /** @type {import("../worker/check-feeds.mjs").FeedCheck} */
 const FEEDS_FAILING = { status: "failing", feeds: SCOREBOARD_FAILING };
+const SCOREBOARD_ISSUE_BODY = `The app's health says these feeds have been failing for 15 minutes or more:\n\n- \`scoreboard\`: WNBA answered 503 for /scoreboard (failing since 2026-07-01T18:00:00.000Z)\n\nSee [the check's run](${RUN_URL}). This issue closes itself once every feed answers again.`;
+const FEED_ISSUE = { number: 12, title: nameFeedIssue("wnba"), body: SCOREBOARD_ISSUE_BODY };
 
 test("an app whose feeds are failing gets one issue, naming each feed and why, and warns in the run", async () => {
   const { lines, writes } = await watch(
@@ -392,20 +393,23 @@ test("an app whose feeds are failing gets one issue, naming each feed and why, a
       path: "/issues",
       body: {
         title: "The WNBA app's league feeds are failing",
-        body: `The app's health says these feeds have been failing for 15 minutes or more:\n\n- \`scoreboard\`: WNBA answered 503 for /scoreboard (failing since 2026-07-01T18:00:00.000Z)\n\nSee [the check's run](${RUN_URL}). This issue closes itself once every feed answers again.`,
+        body: SCOREBOARD_ISSUE_BODY,
       },
     },
   ]);
   assert.deepEqual(lines, ["wnba: opens", "::warning::wnba: feeds failing: scoreboard; opened #7"]);
 });
 
-test("an app whose feeds still fail leaves its open issue as it is", async () => {
+test("an app whose same feeds still fail leaves its open issue as it is, whatever their reasons now", async () => {
   const { lines, writes } = await watch(
     { wnba: { status: "drawn" } },
     [FEED_ISSUE],
     {},
     {
-      wnba: FEEDS_FAILING,
+      wnba: {
+        status: "failing",
+        feeds: { scoreboard: { ...SCOREBOARD_FAILING.scoreboard, reason: "No answer in 8000 ms" } },
+      },
     },
   );
 
@@ -414,6 +418,71 @@ test("an app whose feeds still fail leaves its open issue as it is", async () =>
     "wnba: opens",
     "::warning::wnba: feeds failing: scoreboard; #12 is open",
   ]);
+});
+
+test("an app whose failing feeds change lists the ones failing now in its open issue, with no comment", async () => {
+  const roster = { since: "2026-07-01T19:00:00.000Z", reason: "No answer in 8000 ms" };
+  const started = await watch(
+    { wnba: { status: "drawn" } },
+    [FEED_ISSUE],
+    {},
+    { wnba: { status: "failing", feeds: { ...SCOREBOARD_FAILING, "players.roster": roster } } },
+  );
+
+  assert.deepEqual(started.writes, [
+    {
+      method: "PATCH",
+      path: "/issues/12",
+      body: {
+        body: `The app's health says these feeds have been failing for 15 minutes or more:\n\n- \`scoreboard\`: WNBA answered 503 for /scoreboard (failing since 2026-07-01T18:00:00.000Z)\n- \`players.roster\`: No answer in 8000 ms (failing since 2026-07-01T19:00:00.000Z)\n\nSee [the check's run](${RUN_URL}). This issue closes itself once every feed answers again.`,
+      },
+    },
+  ]);
+  assert.deepEqual(started.lines, [
+    "wnba: opens",
+    "::warning::wnba: feeds failing: scoreboard, players.roster; #12 now lists them",
+  ]);
+
+  const stopped = await watch(
+    { wnba: { status: "drawn" } },
+    [{ ...FEED_ISSUE, body: started.writes[0].body.body }],
+    {},
+    { wnba: { status: "failing", feeds: { "players.roster": roster } } },
+  );
+  assert.deepEqual(stopped.writes, [
+    {
+      method: "PATCH",
+      path: "/issues/12",
+      body: {
+        body: `The app's health says these feeds have been failing for 15 minutes or more:\n\n- \`players.roster\`: No answer in 8000 ms (failing since 2026-07-01T19:00:00.000Z)\n\nSee [the check's run](${RUN_URL}). This issue closes itself once every feed answers again.`,
+      },
+    },
+  ]);
+  assert.equal(
+    stopped.lines[1],
+    "::warning::wnba: feeds failing: players.roster; #12 now lists them",
+  );
+});
+
+test("an app whose feeds fail in another order leaves its open issue as it is", async () => {
+  const standings = { since: "2026-07-01T19:00:00.000Z", reason: "No answer in 8000 ms" };
+  const feeds = { ...SCOREBOARD_FAILING, standings };
+  const opened = await watch(
+    { wnba: { status: "drawn" } },
+    [],
+    {},
+    {
+      wnba: { status: "failing", feeds },
+    },
+  );
+  const { writes } = await watch(
+    { wnba: { status: "drawn" } },
+    [{ ...FEED_ISSUE, body: opened.writes[0].body.body }],
+    {},
+    { wnba: { status: "failing", feeds: { standings, ...SCOREBOARD_FAILING } } },
+  );
+
+  assert.deepEqual(writes, []);
 });
 
 test("an app whose feeds answer again says so on its issue and closes it, and one whose health doesn't say leaves it", async () => {
