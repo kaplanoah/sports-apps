@@ -51,6 +51,7 @@ declare function findPlaceToShow(
     holderTop?: unknown;
     pageTop?: unknown;
     classes?: unknown;
+    markupClasses?: unknown;
     savedAt?: unknown;
   },
   where: { isInSheet: boolean; isStartHidden: boolean },

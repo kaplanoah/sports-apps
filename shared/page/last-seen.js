@@ -104,7 +104,6 @@ const readDrawnPart = (part, savedAt) => ({
   hidden: part.hidden,
   classes: part.className,
   markupClasses: readMarkupClasses(part.id),
-
   style: part.getAttribute("style"),
   scrolls: readScrolls(part),
   holderTop: readHolderTop(part),

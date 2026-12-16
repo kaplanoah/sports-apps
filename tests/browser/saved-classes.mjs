@@ -33,16 +33,17 @@ async function saveObsoletePill(page, saved) {
 }
 
 /**
- * Loads the page again with its modules held and says which classes the pill shows from the copy.
+ * Loads the page again with its modules held, checks the pill's classes from the copy once the
+ * page has put it back, and lets the modules go.
  * @param {import("@playwright/test").Page} page
+ * @param {(pill: import("@playwright/test").Locator) => Promise<unknown>} expectClasses
  */
-async function reloadWithModulesHeld(page) {
+async function expectCopyClassesWithModulesHeld(page, expectClasses) {
   const release = await holdRequests(page, /\/js\/app\.js/);
   await page.reload({ waitUntil: "commit" });
-  await page.waitForFunction(() => document.querySelector("#bracketStandingsPill"));
-  const classes = await page.locator(PILL).evaluate((pill) => pill.className.split(" ").sort());
+  await expect(page.locator("#loadNote")).toHaveCount(0);
+  await expectClasses(page.locator(PILL));
   release();
-  return classes;
 }
 
 /**
@@ -55,7 +56,11 @@ export async function expectSavedClassesFitLayout(page, openPage) {
     classes: "pager-bar settings-obsolete held",
     markupClasses: "pager-bar settings-obsolete",
   });
-  expect(await reloadWithModulesHeld(page)).toEqual(["held", "pager-bar"]);
+  await expectCopyClassesWithModulesHeld(page, async (pill) => {
+    await expect(pill).toHaveClass(/\bheld\b/);
+    await expect(pill).toHaveClass(/\bpager-bar\b/);
+    await expect(pill).not.toHaveClass(/settings-obsolete/);
+  });
 }
 
 /**
@@ -65,7 +70,10 @@ export async function expectSavedClassesFitLayout(page, openPage) {
 export async function expectLegacySavedClassesAreLeftOut(page, openPage) {
   await openPage();
   await saveObsoletePill(page, { classes: "pager-bar settings-obsolete held" });
-  expect(await reloadWithModulesHeld(page)).toEqual(["pager-bar"]);
+  await expectCopyClassesWithModulesHeld(page, async (pill) => {
+    await expect(pill).toHaveClass("pager-bar");
+    await expect(pill).not.toHaveClass(/settings-obsolete|held/);
+  });
 }
 
 /**
@@ -80,4 +88,26 @@ export async function expectMarkupClassesSaved(page, openPage) {
     () => JSON.parse(localStorage.getItem("lastDrawn") ?? "{}").bracketStandingsPill,
   );
   expect(saved).toMatchObject({ classes: "pager-bar held", markupClasses: "pager-bar" });
+}
+
+/**
+ * A class put back from a saved copy is not the markup's, so saving again keeps it out of
+ * `markupClasses`.
+ * @param {import("@playwright/test").Page} page
+ * @param {() => Promise<unknown>} openPage
+ */
+export async function expectPutBackClassesStayRuntime(page, openPage) {
+  await openPage();
+  await saveObsoletePill(page, { classes: "pager-bar held", markupClasses: "pager-bar" });
+  await expectCopyClassesWithModulesHeld(page, (pill) => expect(pill).toHaveClass(/\bheld\b/));
+  await page.evaluate(() => localStorage.removeItem("lastDrawn"));
+  // The page saves once it has drawn, which the released modules do a moment after the reload.
+  await expect
+    .poll(async () => {
+      await setHidden(page, true);
+      return page.evaluate(
+        () => JSON.parse(localStorage.getItem("lastDrawn") ?? "{}").bracketStandingsPill,
+      );
+    })
+    .toMatchObject({ markupClasses: "pager-bar" });
 }

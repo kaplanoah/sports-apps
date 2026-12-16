@@ -2,6 +2,7 @@ import { test, openApp } from "./harness.mjs";
 import {
   expectLegacySavedClassesAreLeftOut,
   expectMarkupClassesSaved,
+  expectPutBackClassesStayRuntime,
   expectSavedClassesFitLayout,
 } from "../../../../tests/browser/saved-classes.mjs";
 
@@ -30,4 +31,10 @@ test("a part saved as the page leaves keeps the classes its markup gave it besid
   page,
 }) => {
   await expectMarkupClassesSaved(page, () => openApp(page));
+});
+
+test("a class put back from a copy is saved again as the part's own, not its markup's", async ({
+  page,
+}) => {
+  await expectPutBackClassesStayRuntime(page, () => openApp(page));
 });
