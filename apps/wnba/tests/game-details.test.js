@@ -693,6 +693,23 @@ test("a preview from the store is the one the schedule makes, either team at hom
   }
 });
 
+test("a preview from meetings kept with the league's ids serves them without the ids", async () => {
+  const [pair] = listUpcomingMeetings(GAMES.preview.schedule, {
+    season: 2026,
+    games: [createGame("1042600123", "pre", "IND", "LVA")],
+  });
+  const kept = {
+    ...pair,
+    meetings: pair.meetings.map((meeting, index) => ({ ...meeting, id: `10226001${index}` })),
+  };
+  const server = createPreviewServer({ fetchImpl: createLeague().fetchImpl, now: () => NOW });
+  const response = await server.servePreview(
+    new URL("https://app.example/k3y/preview?season=2026&away=IND&home=LVA"),
+    async () => kept,
+  );
+  assert.deepEqual((await response.json()).meetings, pair.meetings);
+});
+
 test("a missing preview is read through the adapter, and failed storage stops the read", async () => {
   const league = createLeague();
   const server = createPreviewServer({ fetchImpl: league.fetchImpl, now: () => NOW });

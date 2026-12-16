@@ -49,6 +49,13 @@ export const describePreview = (schedule, { season, away, home }) => ({
 });
 
 /**
+ * A kept pair's meetings as a preview serves them, without whatever else a meeting was kept with.
+ * @param {{ meetings: any[] }} kept
+ */
+export const listKeptMeetings = (kept) =>
+  kept.meetings.map(({ start, away, home }) => ({ start, away, home }));
+
+/**
  * Where the store keeps a season's meetings of two teams, whichever is home.
  * @param {number} season
  * @param {string[]} teams

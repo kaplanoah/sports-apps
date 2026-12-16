@@ -202,19 +202,17 @@ export const listSeasonGames = (snapshot) => [
   ...(snapshot.series ?? []).flatMap((series) => (series.nextGame ? [series.nextGame] : [])),
 ];
 
-// A series names its next game by its id and start alone, so a fact a game doesn't carry is left
-// out rather than written to the ledger as missing.
 /**
- * What the ledger keeps of a game the store names.
+ * What the ledger keeps of a game the store names. A game may not carry its teams.
  * @param {Pick<import("./identity-documents.js").IdentityPolicy, "readGameFacts">} policy
  * @param {any} game the league's game as built
  * @param {number} season
  */
 const describeGameFacts = (policy, game, season) => ({
   ...policy.readGameFacts(game, season),
-  ...(game.away?.team && { away: game.away.team }),
-  ...(game.home?.team && { home: game.home.team }),
-  ...(game.start && { start: game.start }),
+  away: game.away?.team,
+  home: game.home?.team,
+  start: game.start,
 });
 
 /**

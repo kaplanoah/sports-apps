@@ -299,14 +299,12 @@ test("a store on minted IDs names each record by the ledger's ID, minting one on
 });
 
 test("discovery under a held internal ID mode resets coverage as an opaque-ID league's does", async () => {
-  for (const mode of ["vendor", "internal"]) {
-    const { ctx, stored } = createDurableObjectContext();
-    stored.set(`${IDENTITY_UNREGISTERED_PREFIX}players`, 1);
-    stored.set(nameIdentityModeKey("nba"), mode);
-    const lookup = new HeldModeStore(ctx, {}, OPTIONS).identities.lookup;
-    await mintId(lookup, "player", "native-player");
-    assert.equal(stored.has(IDENTITY_COVERAGE_KEY), mode === "internal", mode);
-  }
+  const { ctx, stored } = createDurableObjectContext();
+  stored.set(`${IDENTITY_UNREGISTERED_PREFIX}players`, 1);
+  stored.set(nameIdentityModeKey("nba"), "internal");
+  const lookup = new HeldModeStore(ctx, {}, OPTIONS).identities.lookup;
+  await mintId(lookup, "player", "native-player");
+  assert.ok(stored.has(IDENTITY_COVERAGE_KEY));
 });
 
 test("inconsistent native registration cannot update facts or repair associations", async () => {

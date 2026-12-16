@@ -385,13 +385,13 @@ export function createIdentityLookup(
   { readNativeVendor = async () => null } = {},
 ) {
   /**
-   * The internal ID a vendor's ID names, minting one the ledger hasn't seen and saving its
-   * association, in the caller's transaction.
+   * The internal ID the native vendor's ID names, minting one the ledger hasn't seen and saving
+   * its association, in the caller's transaction.
    * @param {any} transaction
    * @param {{ type: "game" | "player", vendor: string, vendorId: string, facts?: object }} asked
-   * @param {string | null} nativeVendor
+   *   the native vendor's record
    */
-  async function discoverIn(transaction, asked, nativeVendor) {
+  async function discoverNativeIn(transaction, asked) {
     const previous = await transaction.get(
       nameVendorKey(league, asked.type, asked.vendor, asked.vendorId),
     );
@@ -402,7 +402,7 @@ export function createIdentityLookup(
     } while (await transaction.get(nameEntityKey(league, asked.type, internalId)));
     const observation = { ...asked, internalId, evidence: { method: "discovery" } };
     validateSportsData(IdentityObservation, observation);
-    await saveAssociation(transaction, league, observation, nativeVendor);
+    await saveAssociation(transaction, league, observation, asked.vendor);
     return internalId;
   }
 
@@ -543,7 +543,7 @@ export function createIdentityLookup(
         for (const { vendorId, facts } of records) {
           if (ids.has(vendorId)) continue;
           const asked = nativeVendor && { type, vendor: nativeVendor, vendorId, facts };
-          ids.set(vendorId, asked ? await discoverIn(transaction, asked, nativeVendor) : vendorId);
+          ids.set(vendorId, asked ? await discoverNativeIn(transaction, asked) : vendorId);
         }
         return ids;
       }),

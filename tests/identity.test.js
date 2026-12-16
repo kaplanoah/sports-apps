@@ -25,7 +25,7 @@ import { createSeasonStore } from "../shared/worker/season-store.js";
 import { identityPolicy } from "../apps/mlb/worker/src/identity-policy.js";
 
 const createNativeLookup = (storage, league) =>
-  createIdentityLookup(storage, league, { readNativeVendor: async () => league });
+  createIdentityLookup(storage, league, { readNativeVendor: async () => "espn" });
 const createNative = (type, id, facts = {}) => ({
   type,
   vendor: "league",
@@ -70,7 +70,7 @@ test("concurrent discovery is one atomic creation across independent lookup inst
   const ids = await Promise.all(lookups.map((lookup) => mintId(lookup, "game", "same")));
   assert.equal(new Set(ids).size, 1);
   assert.ok(isRecordId("game", ids[0]) && isMintedId("game", ids[0]));
-  assert.equal(await lookups[0].read("game", "mlb", "same"), ids[0]);
+  assert.equal(await lookups[0].read("game", "espn", "same"), ids[0]);
   assert.equal((await lookups[0].readStatus()).games, 1);
   const player = await mintId(lookups[0], "player", "same");
   assert.notEqual(player, ids[0]);
