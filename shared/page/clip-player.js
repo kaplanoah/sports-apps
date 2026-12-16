@@ -1,7 +1,10 @@
 // Plays a game's clips full screen in the device's own player, as the leagues' own apps do: a tap
 // on a clip's button hands its video to one video element the page keeps out of sight, which an
 // iPhone plays full screen on its own, and which any other device puts full screen as it starts.
-// Once the player closes, the video stops and lets go of what it loaded.
+// Once the player closes, the video stops and lets go of what it loaded. Diagnostics times each
+// open (clip-log.js).
+
+import { noteClipPress, timeClipOpen } from "./clip-log.js";
 
 /** @type {HTMLVideoElement | null} */
 let player = null;
@@ -52,10 +55,12 @@ function enterFullscreen(video) {
 /**
  * Plays a clip full screen. It must run inside the tap's own handler, which a browser requires
  * to start a video with sound or put it full screen.
+ * @param {HTMLElement} button
  * @param {string} url
  */
-function playClip(url) {
+function playClip(button, url) {
   player ??= createPlayer();
+  timeClipOpen(player, button);
   player.src = url;
   enterFullscreen(player);
   player.play().catch(() => stopPlaying(/** @type {HTMLVideoElement} */ (player)));
@@ -66,9 +71,13 @@ function playClip(url) {
  * @param {HTMLElement} holder
  */
 export function watchClipTaps(holder) {
+  holder.addEventListener("pointerdown", (event) => {
+    const button = /** @type {Element} */ (event.target).closest(".clip-open");
+    if (button) noteClipPress(button);
+  });
   holder.addEventListener("click", (event) => {
     const button = /** @type {Element} */ (event.target).closest(".clip-open");
     const url = button instanceof HTMLElement ? button.dataset.video : null;
-    if (url) playClip(url);
+    if (url) playClip(/** @type {HTMLElement} */ (button), url);
   });
 }

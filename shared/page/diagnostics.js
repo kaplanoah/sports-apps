@@ -10,8 +10,8 @@
 // season's list of days does (day-strip-log.js), of what became of each touch on a season's
 // standings and bracket (bracket-standings-log.js), of what became of each touch and click on
 // settings and Contact (settings-touch-log.js), of each change of the phone's look
-// (phone-look-log.js), and of each error the page's code doesn't catch (error-log.js). It records
-// nothing while it's off, which it starts as.
+// (phone-look-log.js), of how long each clip took to open (clip-log.js), and of each error the
+// page's code doesn't catch (error-log.js). It records nothing while it's off, which it starts as.
 
 import {
   formatClockTime,
@@ -37,6 +37,7 @@ import { forgetServiceWorkerSteps, readServiceWorkerSteps } from "./service-work
 import { SENT_MS } from "./sent-label.js";
 import { listSheetsInOpenDialogs } from "./sheet-reopen.js";
 import { bracketStandingsLog, watchTouches } from "./bracket-standings-log.js";
+import { clipLog } from "./clip-log.js";
 import { dayStripLog } from "./day-strip-log.js";
 import { errorLog, watchErrors } from "./error-log.js";
 import { phoneLookLog, watchPhoneLook } from "./phone-look-log.js";
@@ -66,6 +67,7 @@ const STEP_LOGS = [
   bracketStandingsLog,
   settingsTouchLog,
   phoneLookLog,
+  clipLog,
 ];
 const SERVICE_WORKER_TITLE = "Service worker";
 
