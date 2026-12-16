@@ -301,6 +301,7 @@
   --date-one-shift: 0.065em;
   --held-bar-line: var(--divider);
   --updates-head: var(--structure);
+  --updates-leading: 1.3;
   --sheet-part-head: var(--structure);
   --game-card-edge: var(--edge);
   /* A player's Out box takes the floor's edge a little lighter, richer, and toward the orange. */
@@ -1823,10 +1824,6 @@ th[aria-sort="ascending"] .roster-caret {
 .updates-count {
   font-family: var(--display);
   font-weight: var(--type-label-weight);
-}
-.updates-list .what,
-.move-card-text {
-  line-height: calc(1.3 * var(--leading));
 }
 /* A final's team names and a release note's word that should stand out stay in the line's font, at
    500, as MLB's do. */

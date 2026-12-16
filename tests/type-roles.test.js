@@ -123,6 +123,10 @@ test("every app sets the size and weight of each role its page uses", () => {
   }
 });
 
+// A share an app picks for a part, like --updates-leading, which the shared rule multiplies by the
+// app's --leading.
+const SHARE_TOKEN = /^calc\(var\((--[a-z-]+-leading)\) \* var\(--leading\)\)$/;
+
 // A line height in pixels is a box of the layout's, which keeps its pixels whatever the font.
 test("every line height set by its text's size is a share of the app's leading", () => {
   for (const path of listStylesheets()) {
@@ -132,9 +136,28 @@ test("every line height set by its text's size is a share of the app's leading",
         (declaration) =>
           !/^(var\(--leading\)|calc\([\d.]+ \* var\(--leading\)\)|[\d.]+px|normal|inherit|0)$/.test(
             declaration.value,
-          ),
+          ) && !SHARE_TOKEN.test(declaration.value),
       )
       .map((declaration) => `${readRule(declaration)} { line-height: ${declaration.value} }`);
+    assert.deepEqual(strays, [], path);
+  }
+});
+
+test("every share of the leading a line height reads is a number each app's :root sets", () => {
+  const tokens = new Set(
+    listStylesheets()
+      .flatMap(readDeclarations)
+      .filter((declaration) => declaration.property === "line-height")
+      .map((declaration) => SHARE_TOKEN.exec(declaration.value)?.[1])
+      .filter((token) => token !== undefined),
+  );
+  for (const path of listAppStylesheets()) {
+    const shares = new Map(
+      readDeclarations(path)
+        .filter((declaration) => readRule(declaration) === ":root")
+        .map((declaration) => [declaration.property, declaration.value]),
+    );
+    const strays = [...tokens].filter((token) => !/^[\d.]+$/.test(shares.get(token) ?? ""));
     assert.deepEqual(strays, [], path);
   }
 });

@@ -236,6 +236,7 @@
   --held-bar-line: var(--divider);
   --pager-label: var(--ink-dim);
   --updates-head: var(--highlight);
+  --updates-leading: 1.45;
   --sheet-part-head: var(--highlight);
   --network-logo-height: 13px;
   --network-gap: 16px;
