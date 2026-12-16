@@ -12,6 +12,7 @@ import {
   listReportedPlayers,
   nameInjuryReportRequest,
   readBackupGames,
+  listEspnSeasonGames,
   readEspnSeasonGames,
   trimNetworkAnswer,
 } from "../shared/worker/espn-adapter.js";
@@ -202,7 +203,7 @@ const findEvent = (answer, id) => answer.events.find((/** @type {any} */ event) 
 test("ESPN's season scoreboards read each game's place, time, state, and series wins, by ESPN's ids", () => {
   const months = Object.values(SEASON.months);
   const { records, rejected } = readEspnSeasonGames(months, findTeamCodeByEspnId);
-  assert.equal(rejected, 0);
+  assert.equal(rejected.size, 0);
   assert.equal(records.length, months.flatMap((month) => month.events).length);
   assert.deepEqual(
     records.find((game) => game.id === PLAYOFF_ID),
@@ -262,7 +263,7 @@ test("a season game its league can't read is counted and left out, and the rest 
     if (game.id === PLAYOFF_ID) throw new Error("unreadable");
     return game;
   });
-  assert.equal(rejected, 1);
+  assert.equal(rejected.size, 1);
   assert.equal(records.length, month.events.length - 1);
 });
 
@@ -291,9 +292,16 @@ test("a season game ESPN's scoreboard can't say is counted and left out, and the
   const month = structuredClone(SEASON.months["202610"]);
   findEvent(month, PLAYOFF_ID).competitions[0].date = "private-payload";
   const { records, rejected } = readEspnSeasonGames([month], findTeamCodeByEspnId);
-  assert.equal(rejected, 1);
+  assert.equal(rejected.size, 1);
   assert.equal(records.length, month.events.length - 1);
   assert.ok(!records.some((game) => game.id === PLAYOFF_ID));
+});
+
+test("a season game ESPN's month and day scoreboards both can't say is counted once", () => {
+  const month = structuredClone(SEASON.months["202610"]);
+  findEvent(month, PLAYOFF_ID).competitions[0].date = "private-payload";
+  const day = { events: [findEvent(month, PLAYOFF_ID)] };
+  assert.equal(listEspnSeasonGames([month], [day], findTeamCodeByEspnId).rejected, 1);
 });
 
 test("a game ESPN postponed or canceled, which it marks over but not completed, reads as yet to be played", () => {

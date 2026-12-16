@@ -6,7 +6,8 @@ import {
 } from "../../../../../shared/worker/sports-schema.js";
 import * as BasketballSeason from "../../../../../shared/worker/basketball-season.js";
 import { REGULATION_PERIODS } from "../../../page/js/periods.js";
-import { SNAPSHOT_VERSION, countWinsNeeded, nameSeries } from "../../../page/js/snapshot.js";
+import { nameSeries } from "#shared/playoff-rounds.js";
+import { SNAPSHOT_VERSION, countWinsNeeded } from "../../../page/js/snapshot.js";
 import { TEAMS } from "../../../page/js/teams.js";
 import { listNbaGames, readStandings } from "./espn-season.js";
 
@@ -15,7 +16,7 @@ const NBA = { teams: Object.keys(TEAMS), countWinsNeeded };
 
 /**
  * @typedef {object} EspnReads
- * @property {any[]} months ESPN's scoreboards of the season's months
+ * @property {any[]} months ESPN's scoreboards of the season's months, each null when not read
  * @property {any[]} days ESPN's day scoreboards read now
  * @property {{ conferences: any } | null} standings ESPN's conference standings, or null when not
  *   read
@@ -24,7 +25,7 @@ const NBA = { teams: Object.keys(TEAMS), countWinsNeeded };
 /** @typedef {{ seed: number, slot: number }} PlayoffPlace */
 
 /** @param {any} game */
-const isSeasonGame = (game) => game.phase !== "preseason" && !game.isAllStar;
+const isSeasonGame = (game) => game.phase !== "preseason";
 
 // The bracket lists each conference's first-round series from its top by the better seed in it, 1
 // against 8, 4 against 5, 3 against 6, and 2 against 7, and the East's above the West's.
@@ -120,6 +121,15 @@ const countSeries = (playoffGames) =>
   }));
 
 /**
+ * The reads ESPN didn't answer: its standings, or any of the season's months.
+ * @param {EspnReads} responses
+ */
+const listMissingReads = ({ months, standings }) => [
+  ...(standings ? [] : ["standings"]),
+  ...(months.every(Boolean) ? [] : ["months"]),
+];
+
+/**
  * The season's record and schedule from ESPN's reads, each game by the store's id for ESPN's, and
  * leaving out a game the store has no id for yet. Without ESPN's standings, the saved ones seed the
  * playoffs.
@@ -158,7 +168,7 @@ export function buildSnapshot(responses, { season, gameIds, savedStandings, now 
     series: parts.series,
     putOffStarts: parts.putOffStarts,
     standings,
-    missing: responses.standings ? [] : ["standings"],
+    missing: listMissingReads(responses),
     rejected: espn.rejected + read.rejected,
   });
 }

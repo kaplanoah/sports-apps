@@ -60,7 +60,6 @@ test("a playoff game reads its round, its number in the series, and each team's 
     isNeutral: false,
     phase: "playoffs",
     isCupFinal: false,
-    isAllStar: false,
     round: 4,
     number: 1,
   });

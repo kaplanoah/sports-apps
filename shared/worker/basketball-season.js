@@ -127,7 +127,7 @@ export function listNearestGames(games, series, teams) {
 }
 
 /** @param {any} game */
-const isTimedToCome = (game) => game.state === "pre" && game.isTimeSet;
+export const isTimedToCome = (game) => game.state === "pre" && game.isTimeSet;
 
 /**
  * When the league had each of the season's games it put off and hasn't played to start, regular
@@ -186,9 +186,11 @@ const POLL_LIVE_MS = 15 * 1000;
 const POLL_CLOSING_MS = 5 * 1000;
 const CLOSING_SECONDS = 5 * 60;
 
-// A clock reads like 4:32, or 45.2 under a minute.
-/** @param {string} clock */
-function readClockSeconds(clock) {
+/**
+ * The seconds left on a period's clock, which reads like 4:32, or 45.2 under a minute.
+ * @param {string} clock
+ */
+export function readClockSeconds(clock) {
   const [minutes, seconds] = clock.includes(":") ? clock.split(":") : ["0", clock];
   return Number(minutes) * 60 + Number(seconds);
 }

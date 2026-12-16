@@ -127,6 +127,7 @@ The Worker serves every file here, its `networks/` logos too, under `shared/`, b
 - `game-clubs.js`: which teams a game is between
 - `all-star.js`: an All-Star team's star
 - `series-text.js`: how a playoff game and its series read
+- `playoff-rounds.js`: a basketball league's series ids and the wins that take one
 
 ### Search
 

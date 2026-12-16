@@ -15,6 +15,7 @@ import { fetchFeedJson } from "./upstream.js";
 import { readEasternDay } from "#shared/days.js";
 import { hasBothTeams, mapById } from "#shared/nearest-games.js";
 import { readStoryLead } from "./story-lead.js";
+import { readClockSeconds } from "./basketball-season.js";
 
 export const ESPN_VENDOR = "espn";
 const ESPN_SITE = "https://site.api.espn.com/apis/site/v2/sports";
@@ -258,21 +259,22 @@ function readEspnCompetitionFacts(event) {
 
 /**
  * A season's games from ESPN's scoreboards, by ESPN's ids, each as the league reads it with its
- * competition's facts, counting each game it couldn't read.
+ * competition's facts, and each game it couldn't read, by ESPN's id.
  * @param {any[]} answers
  * @param {(id: string) => string | null} findTeam
  * @param {(game: any, facts: EspnCompetitionFacts) => any} [readLeagueGame]
  */
 export function readEspnSeasonGames(answers, findTeam, readLeagueGame = (game) => game) {
   const records = [];
-  let rejected = 0;
+  /** @type {Set<unknown>} */
+  const rejected = new Set();
   for (const event of answers.flatMap((answer) => answer?.events ?? [])) {
     try {
       records.push(
         readLeagueGame(readEspnSeasonGame(event, findTeam), readEspnCompetitionFacts(event)),
       );
     } catch {
-      rejected += 1;
+      rejected.add(event?.id ?? event);
     }
   }
   return { records, rejected };
@@ -301,7 +303,7 @@ const readMonthGame = (game) =>
 
 /**
  * A season's games between two known teams from ESPN's month scoreboards, each as a day scoreboard
- * read now has it where one lists it, counting each game it couldn't read.
+ * read now has it where one lists it, counting once each game it couldn't read from either.
  * @param {any[]} months
  * @param {any[]} days
  * @param {(id: string) => string | null} findTeam
@@ -314,7 +316,7 @@ export function listEspnSeasonGames(months, days, findTeam, readLeagueGame) {
   for (const game of daily.records) byId.set(game.id, game);
   return {
     games: [...byId.values()].filter(hasBothTeams),
-    rejected: monthly.rejected + daily.rejected,
+    rejected: new Set([...monthly.rejected, ...daily.rejected]).size,
   };
 }
 
@@ -469,13 +471,10 @@ const measurePeriod = (period, rules) =>
  * @param {string} clock
  */
 function countSecondsPlayed(period, clock, rules) {
-  const [minutes, seconds] = String(clock).includes(":")
-    ? String(clock).split(":").map(Number)
-    : [0, Number(clock)];
   const before = Array.from({ length: period - 1 }, (_, index) =>
     measurePeriod(index + 1, rules),
   ).reduce((sum, length) => sum + length, 0);
-  const left = Math.min(measurePeriod(period, rules), minutes * 60 + seconds);
+  const left = Math.min(measurePeriod(period, rules), readClockSeconds(String(clock)));
   return Math.round(before + measurePeriod(period, rules) - left);
 }
 

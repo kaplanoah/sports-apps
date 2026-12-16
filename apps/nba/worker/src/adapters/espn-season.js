@@ -38,7 +38,6 @@ export const readStandings = (answers, savedStandings) =>
 const PHASES = { 1: "preseason", 2: "regular", 3: "playoffs", 5: "play-in" };
 const ROUNDS = { RD16: 1, QTR: 2, SEMI: 3, FINAL: 4 };
 const CUP_FINAL = "CC";
-const ALL_STAR = "ALLSTAR";
 
 /**
  * @param {any} game
@@ -49,7 +48,6 @@ function readNbaGame(game, { seasonType, competitionType, gameNumber }) {
     ...game,
     phase: seasonType === null ? undefined : PHASES[seasonType],
     isCupFinal: competitionType === CUP_FINAL,
-    isAllStar: competitionType === ALL_STAR,
     round: ROUNDS[competitionType ?? ""] ?? null,
     number: gameNumber,
   });

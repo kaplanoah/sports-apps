@@ -4,7 +4,7 @@ import { readFileSync } from "node:fs";
 import { buildSnapshot, choosePollDelay } from "../worker/src/adapters/nba.js";
 import { readStandings } from "../worker/src/adapters/espn-season.js";
 
-// ESPN's 2025-26 season, recorded after the Finals, which the Knicks won over the Spurs in five.
+// ESPN's 2025-26 season, recorded after the Finals.
 const SEASON = JSON.parse(
   readFileSync(new URL("./fixtures/2026-12-16-espn-season.json", import.meta.url), "utf8"),
 );
@@ -96,6 +96,11 @@ test("without ESPN's standings, the saved ones seed the playoffs, and the standi
   assert.deepEqual(describeSeries(snapshot.series), BRACKET);
   assert.deepEqual(snapshot.standings, saved);
   assert.deepEqual(snapshot.missing, ["standings"]);
+});
+
+test("a month ESPN didn't answer is missing, where every month read is not", () => {
+  assert.deepEqual(buildSeason().missing, []);
+  assert.deepEqual(buildSeason({ months: [...MONTHS.slice(1), null] }).missing, ["months"]);
 });
 
 test("with no standings at all, the playoff games keep their rounds but no series or seeds", () => {

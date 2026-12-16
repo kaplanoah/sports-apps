@@ -33,12 +33,8 @@ import {
   mapById,
 } from "#shared/nearest-games.js";
 import { REGULATION_PERIODS } from "../../../page/js/periods.js";
-import {
-  SNAPSHOT_VERSION,
-  countWinsNeeded,
-  ROUNDS,
-  nameSeries,
-} from "../../../page/js/snapshot.js";
+import { nameSeries } from "#shared/playoff-rounds.js";
+import { SNAPSHOT_VERSION, countWinsNeeded, ROUNDS } from "../../../page/js/snapshot.js";
 
 export { formatEspnDay } from "../../../../../shared/worker/espn-adapter.js";
 export const ESPN_SPORT = "basketball/wnba";
@@ -677,7 +673,7 @@ const isReminderFeedHeard = (snapshot, name) =>
   !snapshot.missing.includes(name) || (name === "scoreboard" && snapshot.isTodayOnBackup);
 
 const isConfirmedReminderGame = (game, seriesById) =>
-  game.state === "pre" && game.isTimeSet && isToBePlayed(game, seriesById) && !game.isIfNeeded;
+  BasketballSeason.isTimedToCome(game) && isToBePlayed(game, seriesById) && !game.isIfNeeded;
 
 /** @param {string} name @param {any} answer @param {{ season?: number }} [options] */
 export function validateFeedResponse(name, answer, { season } = {}) {
