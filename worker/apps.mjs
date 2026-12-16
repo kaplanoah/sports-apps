@@ -15,19 +15,33 @@ const SERVICES_ROOT = new URL("../services/", import.meta.url);
  */
 export const findAppRoot = (app, appsRoot = APPS_ROOT) => new URL(`${app}/`, appsRoot);
 
-// A Worker is a folder whose Worker has a wrangler.toml.
 /** @param {URL} root the folder that holds every one of a kind */
-const listWorkerFolders = (root) =>
+const listFolders = (root) =>
   existsSync(root)
     ? readdirSync(root, { withFileTypes: true })
         .filter((entry) => entry.isDirectory())
         .map((entry) => entry.name)
-        .filter((name) => existsSync(new URL(`${name}/worker/wrangler.toml`, root)))
         .sort()
     : [];
 
+/**
+ * @param {URL} root the folder that holds every one of a kind
+ * @param {string} name
+ */
+const hasWorker = (root, name) => existsSync(new URL(`${name}/worker/wrangler.toml`, root));
+
+// A Worker is a folder whose Worker has a wrangler.toml.
+/** @param {URL} root the folder that holds every one of a kind */
+const listWorkerFolders = (root) => listFolders(root).filter((name) => hasWorker(root, name));
+
 /** @param {URL} [appsRoot] the folder that holds every app's */
 export const listApps = (appsRoot = APPS_ROOT) => listWorkerFolders(appsRoot);
+
+// A league's backend merges before its page, and its folder holds no Worker until the page PR
+// adds the Worker's config.
+/** @param {URL} [appsRoot] the folder that holds every app's */
+export const listLeaguesWithoutWorker = (appsRoot = APPS_ROOT) =>
+  listFolders(appsRoot).filter((name) => !hasWorker(appsRoot, name));
 
 /** @param {URL} [servicesRoot] the folder that holds every service's */
 export const listServices = (servicesRoot = SERVICES_ROOT) => listWorkerFolders(servicesRoot);
