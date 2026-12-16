@@ -50,10 +50,10 @@ function measureAge(birthday) {
   return today.getUTCFullYear() - year - (hasHad ? 0 : 1);
 }
 
-test("ESPN's roster of a team that lists no one is no roster", () => {
+test("ESPN's roster of a team that lists no one reads as a roster of no one", () => {
   const empty = Object.entries(ESPN.rosters).filter(([, answer]) => !listsPlayers(answer));
   assert.ok(empty.length > 0);
-  for (const [, answer] of empty) assert.throws(() => readEspnRoster(answer));
+  for (const [, answer] of empty) assert.deepEqual(readEspnRoster(answer).players, []);
 });
 
 test("every player on ESPN's rosters takes the id the league's roster has for her, but where the league's list hasn't caught up with her signing", async () => {
@@ -62,17 +62,17 @@ test("every player on ESPN's rosters takes the id the league's roster has for he
     if (!listsPlayers(answer)) continue;
     const team = key.split(":")[0];
     const roster = readEspnRoster(answer);
-    const ids = await mapPlayers(roster);
-    if (!ids) {
-      unmapped.push(team);
-      continue;
-    }
+    const ids = await mapPlayers(roster).catch((error) => {
+      unmapped.push(`${team}: ${error.message}`);
+      return null;
+    });
+    if (!ids) continue;
     const listed = new Set(
       describeTeamRoster(team, LEAGUE.rosters[key]).players.map((player) => player.id),
     );
     for (const id of ids) assert.ok(listed.has(id), `${team}'s ${id}`);
   }
-  assert.deepEqual(unmapped, ["MIN"]);
+  assert.deepEqual(unmapped, ["MIN: A player has no league id"]);
 });
 
 test("ESPN's roster, written as the league writes its own, reads as ESPN has it", async () => {
@@ -80,7 +80,7 @@ test("ESPN's roster, written as the league writes its own, reads as ESPN has it"
     if (!listsPlayers(answer)) continue;
     const team = key.split(":")[0];
     const roster = readEspnRoster(answer);
-    const ids = await mapPlayers(roster);
+    const ids = await mapPlayers(roster).catch(() => null);
     if (!ids) continue;
     const described = describeTeamRoster(team, describeEspnLeagueRoster(roster, ids));
     assert.equal(described.coach, roster.coach, `${team}'s coach`);
@@ -125,7 +125,7 @@ test("a name two of the league's players share takes the one the team's saved ro
     .rowSet.push(namesake);
   const kept = describeTeamRoster("ATL", LEAGUE.rosters["ATL:2026"]);
 
-  assert.equal(await mapPlayers(roster, { playerList }), null);
+  await assert.rejects(mapPlayers(roster, { playerList }), /A player has no league id/);
   assert.deepEqual(await mapPlayers(roster, { playerList, kept }), ids);
 });
 
@@ -147,10 +147,13 @@ test("ESPN's association with a player names her league id over her name, while 
         : null,
   });
 
-  assert.equal(await mapPlayers(renamed), null);
+  await assert.rejects(mapPlayers(renamed), /A player has no league id/);
   assert.deepEqual(await mapPlayers(renamed, { lookup: guardFirst(ids[0]) }), ids);
   assert.deepEqual(await mapPlayers(roster, { lookup: guardFirst("999999999") }), ids);
-  assert.equal(await mapPlayers(renamed, { lookup: guardFirst("999999999") }), null);
+  await assert.rejects(
+    mapPlayers(renamed, { lookup: guardFirst("999999999") }),
+    /A player has no league id/,
+  );
 });
 
 test("two of ESPN's players that would take one league id stand in for no one", async () => {
@@ -160,5 +163,5 @@ test("two of ESPN's players that would take one league id stand in for no one", 
     players: [...roster.players, { ...roster.players[0], id: "999999999" }],
   };
 
-  assert.equal(await mapPlayers(twice), null);
+  await assert.rejects(mapPlayers(twice), /Two players share a league id/);
 });

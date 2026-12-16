@@ -1,8 +1,8 @@
 import { describeError } from "./responses.js";
 
 // Each update's feed failures and earliest retry or settling deadline, handed to the store.
-// Which feeds have been failing, and why, are kept from each update, so the
-// Worker's health can say so before a fan notices. A feed counts as failing from the first of its
+// Which feeds have been failing, and why, are kept from each update and from each background job's
+// live run, so the Worker's health can say so before a fan notices. A feed counts as failing from the first of its
 // failed reads in a row, and only once that's FEED_FAILURE_MS old, so a moment's blip, which the
 // next read clears, never reaches the health.
 

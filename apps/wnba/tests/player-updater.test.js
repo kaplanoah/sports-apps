@@ -17,7 +17,7 @@ import {
   nameTotalsRequest,
 } from "../worker/src/adapters/player.js";
 import { namePlayerIndexKey } from "#shared/page-search.js";
-import { createPlayerJob, FEEDS } from "../worker/src/player-updater.js";
+import { createPlayerJob, ESPN_ROSTER_READS_PER_RUN, FEEDS } from "../worker/src/player-updater.js";
 import { addTurnovers, joinGameLogs } from "./player-fixtures.js";
 import { nameInjuriesRequest } from "../worker/src/injuries.js";
 import { createRosterServer } from "../worker/src/roster.js";
@@ -883,7 +883,7 @@ test("actual live player writes and historical refills reject malformed feeds an
       const job = createPlayerJob();
       await (historical ? job.updateHistory(context) : job.updateStore(context));
       assert.equal(docs.stored.get(statusKey).requests, league.requests.length - before);
-      const rosterReads = (historical ? 1 : 2) * TEAM_COUNT;
+      const rosterReads = TEAM_COUNT + (historical ? 0 : ESPN_ROSTER_READS_PER_RUN);
       assert.ok(league.requests.length - before <= STATS_FEEDS + rosterReads + 2);
       time += Math.max(...Object.values(FEEDS).map((feed) => feed.maxAgeMs)) + 1;
     };
@@ -1744,5 +1744,61 @@ test("an ESPN roster the store can't keep is turned away as ESPN's answer, not t
   run.wait(FAILED_FEED_WAIT_MS / MINUTE_MS);
   await run.runJob();
   assert.equal(espnReads(), 2);
+  assert.equal(run.docs.stored.get(nameRosterKey(2026, "NYL")).coach, "James Wade");
+});
+
+test("an ESPN roster that lists no one stands in for no one, and is kept as ESPN's answer, not a failing feed, until it's old", async () => {
+  const answers = listAnswers();
+  const connecticutLeagueRoster = nameLeagueRosterRequest("CON", 2026);
+  const connecticutEspnRoster = nameEspnRosterRequest("CON", 2026);
+  const leagueRoster = answers[connecticutLeagueRoster];
+  delete answers[connecticutLeagueRoster];
+  answers[connecticutEspnRoster] = ESPN_ROSTERS.rosters["CON:2026"];
+  const run = createRun({ answers });
+  const espnReads = () => run.league.requests.filter(isEspnRosterRead).length;
+  assert.equal(ESPN_ROSTERS.rosters["CON:2026"].athletes.length, 0);
+
+  await run.runJob();
+  assert.equal(espnReads(), 1);
+  assert.equal(run.docs.stored.get(nameRosterKey(2026, "CON")), undefined);
+  assert.deepEqual(Object.keys(run.feedFailures.at(-1) ?? {}), ["roster"]);
+
+  run.wait(FAILED_FEED_WAIT_MS / MINUTE_MS);
+  await run.runJob();
+  assert.equal(espnReads(), 1);
+  assert.deepEqual(Object.keys(run.feedFailures.at(-1) ?? {}), ["roster"]);
+
+  answers[connecticutLeagueRoster] = leagueRoster;
+  run.wait(FAILED_FEED_WAIT_MS / MINUTE_MS);
+  await run.runJob();
+  assert.deepEqual(
+    run.docs.stored
+      .get(nameRosterKey(2026, "CON"))
+      .players.map((/** @type {any} */ player) => player.id),
+    readLeagueRows(leagueRoster).map((row) => String(row.PLAYER_ID)),
+  );
+});
+
+test("while the league refuses every roster, a run reads a few of ESPN's, and later runs read the rest", async () => {
+  const answers = listAnswers();
+  for (const team of Object.keys(TEAMS)) {
+    delete answers[nameLeagueRosterRequest(team, 2026)];
+    answers[nameEspnRosterRequest(team, 2026)] = ESPN_ROSTERS.rosters[`${team}:2026`];
+  }
+  const run = createRun({ answers });
+  const espnReads = () => new Set(run.league.requests.filter(isEspnRosterRead));
+
+  const reads = [];
+  for (let runs = 0; espnReads().size < TEAM_COUNT && runs < TEAM_COUNT; runs += 1) {
+    const before = run.league.requests.length;
+    await run.runJob();
+    reads.push(run.league.requests.slice(before).filter(isEspnRosterRead).length);
+    assert.deepEqual(Object.keys(run.feedFailures.at(-1) ?? {}), ["roster"]);
+    run.wait(FAILED_FEED_WAIT_MS / MINUTE_MS);
+  }
+
+  assert.equal(espnReads().size, TEAM_COUNT);
+  assert.ok(reads.every((count) => count <= ESPN_ROSTER_READS_PER_RUN));
+  assert.equal(reads.length, Math.ceil(TEAM_COUNT / ESPN_ROSTER_READS_PER_RUN));
   assert.equal(run.docs.stored.get(nameRosterKey(2026, "NYL")).coach, "James Wade");
 });

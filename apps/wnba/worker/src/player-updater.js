@@ -1,4 +1,7 @@
-import { RequestBudgetExhausted } from "../../../../shared/worker/request-budget.js";
+import {
+  createRequestBudget,
+  RequestBudgetExhausted,
+} from "../../../../shared/worker/request-budget.js";
 import { isSameJson } from "#shared/compare.js";
 import { settleReads } from "../../../../shared/worker/upstream.js";
 import {
@@ -77,6 +80,9 @@ const RUN_DELAY_MS = 5 * MINUTE_MS;
 const STATUS_KEY = "players/status";
 export const PLAYER_JOB = "players";
 const TEAM_KEYS = Object.keys(TEAMS);
+// While the league refuses every roster, a run already makes one request per team, so ESPN's
+// rosters come a few a run to keep the alarm's requests under the store's allowance.
+export const ESPN_ROSTER_READS_PER_RUN = 3;
 
 export const FEEDS = {
   totals: { maxAgeMs: 6 * HOUR_MS, changesWithGames: true },
@@ -114,6 +120,7 @@ const NO_ONE_OUT = [];
 const NO_TEAM_OUT = {};
 
 /** @typedef {import("../../../../shared/worker/season-store.js").JobContext} JobContext */
+/** @typedef {ReturnType<typeof createRequestBudget>} RequestBudget */
 /**
  * What a run did, for its status: how many times it read each feed, how many documents it saved
  * in each collection, and the past season it filled.
@@ -326,15 +333,15 @@ function createStoreUpdate(historyOnly = false) {
   }
 
   /**
-   * ESPN's roster of a team, written as the league's, or null when ESPN has never answered, or a
-   * player on it has no league id.
+   * ESPN's roster of a team, written as the league's, or null when ESPN has no usable answer, lists
+   * no one, or its players can't each be given a league id of her own.
    * @param {RunContext} context
    * @param {number} season
    * @param {string} team
-   * @param {any} playerList
+   * @param {{ playerList: any, espnRosterBudget: RequestBudget }} reads
    * @returns {Promise<RosterAnswer | null>}
    */
-  async function readEspnStandIn(context, season, team, playerList) {
+  async function readEspnStandIn(context, season, team, { playerList, espnRosterBudget }) {
     const key = nameEspnRosterRequest(team, season);
     const roster = await readJobFeed(
       context,
@@ -345,18 +352,20 @@ function createStoreUpdate(historyOnly = false) {
         label: `${season}'s ${team} ESPN roster`,
         validate: (answer) => validateSportsData(EspnRoster, answer),
         load: async () => {
+          espnRosterBudget.spend();
           addOne(context.log.feeds, "espnRoster");
           return fetchEspnRoster(context.fetchImpl, team, season);
         },
       },
     ).catch(() => null);
-    const ids = roster && (await matchEspnPlayers(context, season, team, roster, playerList));
+    if (!roster?.players.length) return null;
+    const ids = await matchEspnPlayers(context, season, team, roster, playerList);
     return ids && { answer: describeEspnLeagueRoster(roster, ids), feed: "espnRoster", key };
   }
 
   /**
-   * The league's id for each player on ESPN's roster of a team, or null, noting why, when a player
-   * has none or matching fails, which leaves the rest of the run to go on.
+   * The league's id for each player on ESPN's roster of a team, or null, noting why, when matching
+   * fails, which leaves the rest of the run to go on.
    * @param {RunContext} context
    * @param {number} season
    * @param {string} team
@@ -366,13 +375,11 @@ function createStoreUpdate(historyOnly = false) {
   async function matchEspnPlayers(context, season, team, roster, playerList) {
     const what = `Matching ${team}'s ${season} ESPN roster`;
     try {
-      const ids = await mapEspnPlayers(roster, {
+      return await mapEspnPlayers(roster, {
         playerList,
         kept: await savedDocs.readDoc(context.docs, nameRosterKey(season, team)),
         lookup: context.identityLookup ?? null,
       });
-      if (!ids) noteFailure(context.failures, what, new Error("A player has no league id"));
-      return ids;
     } catch (error) {
       noteFailure(context.failures, what, error);
       return null;
@@ -385,13 +392,17 @@ function createStoreUpdate(historyOnly = false) {
    * @param {RunContext} context
    * @param {number} season
    * @param {string} team
-   * @param {{ isCurrent: boolean, playerListRead: Promise<any> }} reads
+   * @param {{ espnRosterBudget: RequestBudget | null, playerListRead: Promise<any> }} reads
+   *   the budget is null for a past season, which ESPN never stands in for
    */
-  async function readTeamRoster(context, season, team, { isCurrent, playerListRead }) {
+  async function readTeamRoster(context, season, team, { espnRosterBudget, playerListRead }) {
     const { roster, isFresh } = await readLeagueRoster(context, season, team);
-    if (isFresh || !isCurrent) return roster;
+    if (isFresh || !espnRosterBudget) return roster;
     const playerList = await playerListRead;
-    return (playerList && (await readEspnStandIn(context, season, team, playerList))) ?? roster;
+    if (!playerList) return roster;
+    return (
+      (await readEspnStandIn(context, season, team, { playerList, espnRosterBudget })) ?? roster
+    );
   }
 
   /**
@@ -530,11 +541,15 @@ function createStoreUpdate(historyOnly = false) {
       validate: (answer) =>
         validateRosterFeed(answer, "PlayerIndex", { season, now: context.now() }),
     }).catch(() => null);
-    const isCurrent = !!series;
+    const espnRosterBudget = series
+      ? createRequestBudget(reads.fetchImpl, ESPN_ROSTER_READS_PER_RUN)
+      : null;
     const [stats, rosterAnswers, outPlayers, playerList] = await Promise.all([
       readSeasonFeeds(reads, season).catch(() => null),
       Promise.all(
-        TEAM_KEYS.map((team) => readTeamRoster(reads, season, team, { isCurrent, playerListRead })),
+        TEAM_KEYS.map((team) =>
+          readTeamRoster(reads, season, team, { espnRosterBudget, playerListRead }),
+        ),
       ),
       readOutFeeds(reads, series),
       playerListRead,

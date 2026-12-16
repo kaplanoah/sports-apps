@@ -3,16 +3,16 @@ import {
   nameEspnRosterRequest as nameRosterRequest,
   readEspnRoster,
 } from "../../../../../shared/worker/espn-adapter.js";
-import { readNameLetters } from "../../../../../shared/worker/player-name.js";
+import { readPlayerName } from "../../../../../shared/worker/player-name.js";
 import { TEAMS } from "../../../page/js/teams.js";
 import { fetchEspnJson, readRequiredTable } from "../wnba.js";
 import { writeLeagueBirthday, writeLeagueHeight } from "./roster.js";
 import { ESPN_SPORT } from "./wnba.js";
 
 // While the league refuses a team's roster, ESPN's stands in, written as the league writes its
-// own, so the roster reads the same whichever answered. Each of ESPN's players takes the league's
-// id, and with it the league's facts on her, so a roster with anyone the league doesn't list
-// stands in for none.
+// own, so the roster reads the same whichever answered. Each of ESPN's players takes a league id of
+// her own, and with it the league's facts on her, so a roster with anyone the league doesn't list,
+// or two players the league lists once, stands in for none.
 
 /** @typedef {ReturnType<typeof readEspnRoster>} EspnRoster */
 
@@ -41,7 +41,10 @@ function groupByName(listed) {
   /** @type {Map<string, string[]>} */
   const byName = new Map();
   for (const row of listed) {
-    const name = readNameLetters(`${row.PLAYER_FIRST_NAME} ${row.PLAYER_LAST_NAME}`);
+    const name = readPlayerName({
+      firstName: row.PLAYER_FIRST_NAME,
+      lastName: row.PLAYER_LAST_NAME,
+    });
     byName.set(name, [...(byName.get(name) ?? []), String(row.PERSON_ID)]);
   }
   return byName;
@@ -55,15 +58,15 @@ function groupByName(listed) {
  * @param {Set<string>} keptIds
  */
 function findIdByName(player, byName, keptIds) {
-  const ids = byName.get(readNameLetters(`${player.firstName} ${player.lastName}`)) ?? [];
+  const ids = byName.get(readPlayerName(player)) ?? [];
   const candidates = ids.length > 1 ? ids.filter((id) => keptIds.has(id)) : ids;
   return candidates.length === 1 ? candidates[0] : null;
 }
 
 /**
  * The league's id for each of ESPN's players, in ESPN's order: the one ESPN's association with her
- * guards, when the league lists it, and otherwise the one her name finds. Null when a player has
- * none, or two players would share one.
+ * guards, when the league lists it, and otherwise the one her name finds. Throws, saying which,
+ * when a player has none or two players would share one.
  * @param {EspnRoster} roster
  * @param {object} reads
  * @param {any} reads.playerList every player the league has had, as the league answers it
@@ -81,10 +84,11 @@ export async function mapEspnPlayers(roster, { playerList, kept, lookup }) {
     const id = listedIds.has(guard?.internalId)
       ? guard.internalId
       : findIdByName(player, byName, keptIds);
-    if (!id) return null;
+    if (!id) throw new Error("A player has no league id");
     ids.push(id);
   }
-  return new Set(ids).size === ids.length ? ids : null;
+  if (new Set(ids).size < ids.length) throw new Error("Two players share a league id");
+  return ids;
 }
 
 /**

@@ -307,20 +307,18 @@ export const PositiveId = Count.positive();
 export const PlayerId = z.string().regex(/^\d{1,12}$/);
 export const EspnRoster = z.object({
   coach: z.string().min(1).nullable(),
-  players: z
-    .array(
-      z.object({
-        id: PlayerId,
-        firstName: z.string().min(1),
-        lastName: z.string().min(1),
-        displayName: z.string().min(1),
-        jersey: z.string().min(1).nullable(),
-        position: z.string().min(1).nullable(),
-        inches: Count.positive().nullable(),
-        birthday: Day.nullable(),
-      }),
-    )
-    .min(1),
+  players: z.array(
+    z.object({
+      id: PlayerId,
+      firstName: z.string().min(1),
+      lastName: z.string().min(1),
+      displayName: z.string().min(1),
+      jersey: z.string().min(1).nullable(),
+      position: z.string().min(1).nullable(),
+      inches: Count.positive().nullable(),
+      birthday: Day.nullable(),
+    }),
+  ),
 });
 const Nonnegative = z.number().nonnegative();
 const Innings = z.string().regex(/^\d+(?:\.[012])?$/);
