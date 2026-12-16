@@ -479,7 +479,7 @@ for (const viewport of [
     });
     const body = sheet.locator("#highlightsBody");
     await sheet.getByRole("tab", { name: "Highlights" }).click();
-    await expect(body).toHaveAttribute("aria-busy", "true");
+    await expectShown(sheet.locator("#highlightsSection"));
     expect(await readPreconnects(page)).toEqual([]);
 
     release();
