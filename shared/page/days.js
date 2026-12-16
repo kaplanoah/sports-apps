@@ -217,6 +217,7 @@ export function formatMinutesIntoDay(minutes) {
 /**
  * @param {Date} date
  * @param {Date} now
+ * @returns {"numeric" | undefined}
  */
 const readOtherYear = (date, now) =>
   date.getFullYear() === now.getFullYear() ? undefined : "numeric";
