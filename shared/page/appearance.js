@@ -125,7 +125,7 @@ const renderNote = ({ icon, picked, choice }) => {
       ></span></span
     ><span class="control-note"
       >Apple only sets icons when you add a site to your home screen. To update your icon,
-      <a href="${reAddAddress}">re-add the site</a></span
+      <a href="${reAddAddress}">reinstall the app</a></span
     >${renderDismissButton({ id: "dismissReAddNote", label: "Dismiss icon note" })}`;
 };
 

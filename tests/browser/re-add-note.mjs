@@ -57,7 +57,7 @@ const markLookChangeEasings = () => {
 };
 
 const NOTE_WORDS =
-  "Apple only sets icons when you add a site to your home screen. To update your icon, re-add the site";
+  "Apple only sets icons when you add a site to your home screen. To update your icon, reinstall the app";
 
 /**
  * @typedef {{
@@ -166,7 +166,7 @@ export async function checkReAddNote({
   expect(await readNoteIcons(page)).toEqual(["dark", "light"]);
   const safariAddress = new URL(page.url());
   safariAddress.searchParams.set("app-theme", "light");
-  await expect(note.getByRole("link", { name: "re-add the site" })).toHaveAttribute(
+  await expect(note.getByRole("link", { name: "reinstall the app" })).toHaveAttribute(
     "href",
     `x-safari-${safariAddress.href}`,
   );
@@ -196,7 +196,7 @@ export async function checkReAddNote({
   await expect(note).toBeVisible();
   expect(await readNoteIcons(page)).toEqual(["dark", "light"]);
   safariAddress.searchParams.set("app-theme", "auto");
-  await expect(note.getByRole("link", { name: "re-add the site" })).toHaveAttribute(
+  await expect(note.getByRole("link", { name: "reinstall the app" })).toHaveAttribute(
     "href",
     `x-safari-${safariAddress.href}`,
   );
@@ -413,7 +413,7 @@ export async function checkNoteWithoutIcon({ page, openApp, openSettings, looks 
   expect(await readNoteIcons(page)).toEqual(["dark", "light"]);
   const safariAddress = new URL(page.url());
   safariAddress.searchParams.set("app-theme", "auto");
-  await expect(note.getByRole("link", { name: "re-add the site" })).toHaveAttribute(
+  await expect(note.getByRole("link", { name: "reinstall the app" })).toHaveAttribute(
     "href",
     `x-safari-${safariAddress.href}`,
   );
@@ -680,7 +680,7 @@ const buildHandoffLink = (look) =>
   );
 
 /** @param {import("@playwright/test").Page} page */
-const findReAddLink = (page) => findNote(page).getByRole("link", { name: "re-add the site" });
+const findReAddLink = (page) => findNote(page).getByRole("link", { name: "reinstall the app" });
 
 // The page counts, in its own steps, each handoff it asks for as it asks, each answer as it
 // arrives, and each answer's body as it's read, so a test reads where the page is rather than

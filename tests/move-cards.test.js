@@ -14,6 +14,7 @@ import {
   TURN_ON_BUTTON,
   writeNotificationsText,
 } from "../shared/page/move-cards.js";
+import { convertToText, Markup } from "../shared/page/html.js";
 import { normalizeSpaces } from "./text.js";
 
 const AT_OLD_ADDRESS = {
@@ -65,7 +66,7 @@ test("the move's card and the notifications ask come before the re-add card", ()
  */
 const readTexts = (card, isOnIos = true) =>
   [...renderMoveCard(card, isOnIos).text.matchAll(/>([^<]+)</g)]
-    .map((match) => normalizeSpaces(match[1]).replace(/&#39;/g, "'").trim())
+    .map((match) => normalizeSpaces(convertToText(new Markup(match[1]))).trim())
     .filter(Boolean);
 
 test("the move's card asks the fan to add the new site, with the theme's icon", () => {
