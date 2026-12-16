@@ -182,6 +182,7 @@ The Worker serves every file here, its `networks/` logos too, under `shared/`, b
 - `highlights-view.js`: a finished game's Highlights, its recap and clips
 - `highlights-section.js`: a game sheet's Highlights section, read from the Worker
 - `clip-player.js`: playing a clip full screen in the device's own player
+- `clip-servers.js`: connecting to the servers a game's clips play from before a tap
 
 ### The store and reading
 

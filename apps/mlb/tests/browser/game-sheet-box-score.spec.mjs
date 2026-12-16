@@ -26,12 +26,13 @@ test.use({ contextOptions: { reducedMotion: "reduce" } });
  * Opens the evening of Oct 7 at one of its games, from the day it's on in the Games view.
  * @param {import("@playwright/test").Page} page
  * @param {string} game the start of its button's name
- * @param {{ boxScores?: Record<string, object>, store?: Record<string, object>, isDiagnosticsOn?: boolean }} [options]
+ * @param {{ boxScores?: Record<string, object>, store?: Record<string, object>, isDiagnosticsOn?: boolean, heldPath?: string }} [options]
+ *   heldPath: a Worker path whose reads wait until the returned `release` is called
  */
 async function openOctoberGame(
   page,
   game,
-  { boxScores = BOX_SCORES, store = {}, isDiagnosticsOn = false } = {},
+  { boxScores = BOX_SCORES, store = {}, isDiagnosticsOn = false, heldPath } = {},
 ) {
   const app = await openApp(page, {
     now: BROADCASTS_FIXTURE.now,
@@ -40,12 +41,13 @@ async function openOctoberGame(
     store,
   });
   if (isDiagnosticsOn) await turnOnDiagnostics(page);
+  const release = heldPath ? await holdRequests(page, matchPath(heldPath)) : () => {};
   await page.getByRole("tab", { name: "Games" }).click();
   await page
     .locator("#seasonGames")
     .getByRole("button", { name: new RegExp(`^Game details: ${game}`) })
     .click();
-  return { app, sheet: page.locator("#gameSheet") };
+  return { app, sheet: page.locator("#gameSheet"), release };
 }
 
 test("a final's Game section shows its innings, then each club's batters and pitchers under its name as a team's, in dim ink, below its row", async ({
@@ -428,6 +430,66 @@ test("a tap anywhere on a play's row plays its clip full screen in the browser's
     .poll(() => page.evaluate(() => /** @type {any} */ (window).clipsPlayed))
     .toEqual([{ src: video, isFullscreen: "true" }]);
 });
+
+/** @param {import("@playwright/test").Page} page */
+const readPreconnects = (page) =>
+  page
+    .locator('head link[rel="preconnect"]')
+    .evaluateAll((links) => links.map((link) => link.getAttribute("href")));
+
+/**
+ * Each server the Highlights' clips play from, once, in the order they show.
+ * @param {import("@playwright/test").Locator} body
+ */
+async function listClipServers(body) {
+  const videos = await body
+    .locator(".clip-open")
+    .evaluateAll((buttons) =>
+      buttons.map((button) => /** @type {HTMLElement} */ (button).dataset.video),
+    );
+  return [...new Set(videos.map((video) => new URL(video ?? "").origin))];
+}
+
+for (const viewport of [
+  { width: 390, height: 844 },
+  { width: 1280, height: 900 },
+]) {
+  test(`a final's Highlights connect to each server their clips play from once they show, not while its Game does, at ${viewport.width}px`, async ({
+    page,
+  }) => {
+    await page.setViewportSize(viewport);
+    const { sheet } = await openOctoberGame(page, "Brewers at Padres, Tue, Oct 6");
+    const body = sheet.locator("#highlightsBody");
+    await expect(body.locator(".clip-row")).toHaveCount(15);
+    expect(await readPreconnects(page)).toEqual([]);
+
+    await sheet.getByRole("tab", { name: "Highlights" }).click();
+
+    const servers = await listClipServers(body);
+    expect(servers.length).toBeGreaterThan(0);
+    await expect.poll(() => readPreconnects(page)).toEqual(servers);
+  });
+
+  test(`Highlights shown before their read lands connect to their clips' servers as the clips draw, at ${viewport.width}px`, async ({
+    page,
+  }) => {
+    await page.setViewportSize(viewport);
+    const { sheet, release } = await openOctoberGame(page, "Brewers at Padres, Tue, Oct 6", {
+      heldPath: "/highlights",
+    });
+    const body = sheet.locator("#highlightsBody");
+    await sheet.getByRole("tab", { name: "Highlights" }).click();
+    await expectShown(sheet.locator("#highlightsSection"));
+    expect(await readPreconnects(page)).toEqual([]);
+
+    release();
+
+    await expect(body.locator(".clip-row")).toHaveCount(15);
+    const servers = await listClipServers(body);
+    expect(servers.length).toBeGreaterThan(0);
+    await expect.poll(() => readPreconnects(page)).toEqual(servers);
+  });
+}
 
 test("with Diagnostics on, a tap on a play's row logs how long after the finger lifted, and pressed, its clip opened", async ({
   page,
