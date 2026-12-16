@@ -11,7 +11,7 @@ A league ships in parts. Its first PR with a page holds what a fan opens the app
 
 Its backend may merge before its page, in PRs of its own, each with its Node tests from step 6: step 2's adapters and the `page/js/` modules they share with the page, like `page/js/snapshot.js`, step 3's snapshot loader, and step 4's `season-updater.js` and `store.js`. Step 1's Worker config, `worker/src/index.js`, which reads the page's files, the page, and its browser specs wait for the page PR.
 
-Until then, the league's folder has no `worker/wrangler.toml`, so nothing deploys it, no browser test runs it, and its version doesn't start (the root's `worker/deploy-scope.mjs` and `worker/release.mjs`). Title a backend PR `chore:` when it changes nothing outside the league's folder. One that also changes `shared/` or a dependency deploys every Worker, so it takes `refactor:`, `fix:`, or `feat:`, as CI's `title` job checks.
+Until then, the league's folder has no `worker/wrangler.toml`, so nothing deploys it, no browser test runs it, and its version doesn't start (the root's `worker/deploy-scope.mjs` and `worker/release.mjs`). Title a backend PR `chore:` when nothing the deploy counts changes outside the league's folder, since the root's tests and docs don't count. Otherwise give it the type AGENTS.md gives for the change, like `build:` for a dependency or `refactor:` for a change to `shared/`, as CI's `title` job checks.
 
 While the league has no `worker/wrangler.toml`, its code may export what only its page or Worker entry will use, since the root's `knip.config.mjs` skips unused files, exports, and types in its folder. Its page PR adds that file, which ends the allowance, so it deletes whatever the league still doesn't use.
 
