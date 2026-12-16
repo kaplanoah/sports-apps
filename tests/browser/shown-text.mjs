@@ -6,8 +6,9 @@
  */
 export async function listShownTexts(page) {
   // A page still loading has no body until its parser reaches it, and a page held on its code
-  // finishes parsing well before it fires DOMContentLoaded. The check and the read are one call, so
-  // a navigation can't commit between them.
+  // finishes parsing well before it fires DOMContentLoaded. The check and the read are one call
+  // returning a string, which Playwright keeps outside the page, so no navigation can land between
+  // the read and its result.
   const texts = await page.waitForFunction(() => {
     if (document.readyState === "loading") return null;
 
@@ -33,7 +34,9 @@ export async function listShownTexts(page) {
       if (element.closest("[data-quoted]") || isScreenReaderOnly(element)) continue;
       blocks.add(findBlock(element));
     }
-    return [...blocks].map((block) => block.textContent.replace(/\s+/g, " ").trim());
+    return JSON.stringify(
+      [...blocks].map((block) => block.textContent.replace(/\s+/g, " ").trim()),
+    );
   });
-  return /** @type {string[]} */ (await texts.jsonValue());
+  return JSON.parse(await texts.jsonValue());
 }
