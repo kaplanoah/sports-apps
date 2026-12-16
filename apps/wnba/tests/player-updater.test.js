@@ -170,9 +170,14 @@ const FINAL_GAME = { id: "1", round: null, state: "final" };
 /**
  * A store whose current season is 2026, with 2025 kept from before, and the job that keeps its
  * players, run as the store runs it.
- * @param {{ series?: any[], answers?: Record<string, any>, job?: ReturnType<typeof createPlayerJob> }} [options]
+ * @param {{ series?: any[], answers?: Record<string, any>, job?: ReturnType<typeof createPlayerJob>, identityLookup?: any }} [options]
  */
-function createRun({ series = [], answers = listAnswers(), job = createPlayerJob() } = {}) {
+function createRun({
+  series = [],
+  answers = listAnswers(),
+  job = createPlayerJob(),
+  identityLookup = null,
+} = {}) {
   const docs = createDocs({
     "live/current": { season: 2026 },
     "seasons/2026": { year: 2026, games: [], series },
@@ -192,6 +197,7 @@ function createRun({ series = [], answers = listAnswers(), job = createPlayerJob
       env: {},
       fetchImpl: league.fetchImpl,
       now: () => clock.now,
+      identityLookup,
     };
     await job.updateStore({
       ...context,
@@ -509,6 +515,27 @@ test("ESPN's injury report is read once a run for the whole league, and says who
       .map((/** @type {any} */ player) => player.lastName);
   assert.deepEqual(listOut("NYL"), []);
   assert.deepEqual(listOut("IND"), ["Harris"]);
+});
+
+test("an injury report ESPN doesn't answer leaves no one out and names its feed for the health", async () => {
+  /** @type {any[]} */
+  const series = [
+    {
+      round: 1,
+      top: { team: "LVA", seed: 3, wins: 1 },
+      bottom: { team: "IND", seed: 6, wins: 1 },
+      winner: null,
+    },
+  ];
+  const answers = listAnswers();
+  delete answers[nameInjuriesRequest()];
+  const { docs, feedFailures, runJob } = createRun({ series, answers });
+  await runJob();
+
+  assert.deepEqual(Object.keys(feedFailures.at(-1) ?? {}), ["out"]);
+  assert.ok(
+    docs.stored.get("rosters/2026-IND").players.every((/** @type {any} */ player) => !player.out),
+  );
 });
 
 test("ESPN's injury report isn't read once no team plays", async () => {
@@ -1654,13 +1681,21 @@ for (const [espn, failure] of /** @type {const} */ ([
     /Matching NYL's 2026 ESPN roster failed: A player has no league id/,
   ],
   ["doesn't answer", /Reading 2026's NYL ESPN roster failed/],
+  ["can't be matched", /Matching NYL's 2026 ESPN roster failed: A malformed association/],
 ])) {
   test(`while the league refuses a team's roster and ESPN's ${espn}, the roster stays as the league last gave it, saying why`, async () => {
     const answers = listAnswers();
-    const run = createRun({ answers });
+    const identityLookup = {
+      readEligible: async () => {
+        if (espn.startsWith("can't")) throw new Error("A malformed association");
+        return null;
+      },
+    };
+    const run = createRun({ answers, identityLookup });
     await run.runJob();
     const kept = run.docs.stored.get(nameRosterKey(2026, "NYL"));
     delete answers[NYL_LEAGUE_ROSTER];
+    if (!espn.startsWith("doesn't")) answers[NYL_ESPN_ROSTER] = ESPN_ROSTERS.rosters["NYL:2026"];
     if (espn.startsWith("lists")) {
       const roster = structuredClone(ESPN_ROSTERS.rosters["NYL:2026"]);
       roster.athletes.push({

@@ -65,7 +65,8 @@ import { EspnRoster, validateSportsData } from "../../../../shared/worker/sports
 // the season's ranked numbers, which go after them, so a season that has them is whole, every
 // player's averages, for her team's Roster, and with them each team's leading scorers in the
 // season's record, from the totals her sheet is worked out from, the finals that went to overtime,
-// for search, and, once every team's roster has answered, the season's list of players. Live runs report in `players/status`, including how often a sheet needed a league read.
+// for search, and, once every team's roster has answered, the season's list of players. Live runs
+// report in `players/status`, including how often a sheet needed a league read.
 // A separate historical run fills one past season at a time, newest first, and reports its active
 // work in `players-history/status`. A completed season is read again only when its required
 // columns change.
@@ -233,12 +234,15 @@ function createStoreUpdate(historyOnly = false) {
    * @param {RunContext} context
    */
   const readOutPlayers = (context) =>
-    /** @type {ReturnType<typeof createFeedKeeper>} */ (keeper)
-      .readFeed("out", "league", async () => {
+    readJobFeed(context, /** @type {ReturnType<typeof createFeedKeeper>} */ (keeper), {
+      name: "out",
+      key: "league",
+      label: "the injury report",
+      load: async () => {
         addOne(context.log.feeds, "out");
         return listOutPlayers(await fetchInjuries(context.fetchImpl, null));
-      })
-      .catch(() => NO_TEAM_OUT);
+      },
+    }).catch(() => NO_TEAM_OUT);
 
   /** @param {number} season */
   const forgetOldTotals = (season) =>
@@ -288,8 +292,8 @@ function createStoreUpdate(historyOnly = false) {
   }
 
   /**
-   * A team's roster as the league last answered it, or null when it never has, and whether it
-   * answered this run.
+   * A team's roster as the league last answered it, or null when it never has, and whether the
+   * league's last read of it answered.
    * @param {RunContext} context
    * @param {number} season
    * @param {string} team
@@ -346,21 +350,33 @@ function createStoreUpdate(historyOnly = false) {
         },
       },
     ).catch(() => null);
-    if (!roster) return null;
-    const ids = await mapEspnPlayers(roster, {
-      playerList,
-      kept: await savedDocs.readDoc(context.docs, nameRosterKey(season, team)),
-      lookup: context.identityLookup ?? null,
-    });
-    if (!ids) {
-      noteFailure(
-        context.failures,
-        `Matching ${team}'s ${season} ESPN roster`,
-        new Error("A player has no league id"),
-      );
+    const ids = roster && (await matchEspnPlayers(context, season, team, roster, playerList));
+    return ids && { answer: describeEspnLeagueRoster(roster, ids), feed: "espnRoster", key };
+  }
+
+  /**
+   * The league's id for each player on ESPN's roster of a team, or null, noting why, when a player
+   * has none or matching fails, which leaves the rest of the run to go on.
+   * @param {RunContext} context
+   * @param {number} season
+   * @param {string} team
+   * @param {import("./adapters/espn-roster.js").EspnRoster} roster
+   * @param {any} playerList
+   */
+  async function matchEspnPlayers(context, season, team, roster, playerList) {
+    const what = `Matching ${team}'s ${season} ESPN roster`;
+    try {
+      const ids = await mapEspnPlayers(roster, {
+        playerList,
+        kept: await savedDocs.readDoc(context.docs, nameRosterKey(season, team)),
+        lookup: context.identityLookup ?? null,
+      });
+      if (!ids) noteFailure(context.failures, what, new Error("A player has no league id"));
+      return ids;
+    } catch (error) {
+      noteFailure(context.failures, what, error);
       return null;
     }
-    return { answer: describeEspnLeagueRoster(roster, ids), feed: "espnRoster", key };
   }
 
   /**

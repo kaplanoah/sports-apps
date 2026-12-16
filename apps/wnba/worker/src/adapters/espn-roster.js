@@ -6,14 +6,13 @@ import {
 import { readNameLetters } from "../../../../../shared/worker/player-name.js";
 import { TEAMS } from "../../../page/js/teams.js";
 import { fetchEspnJson, readRequiredTable } from "../wnba.js";
+import { writeLeagueBirthday, writeLeagueHeight } from "./roster.js";
 import { ESPN_SPORT } from "./wnba.js";
 
 // While the league refuses a team's roster, ESPN's stands in, written as the league writes its
 // own, so the roster reads the same whichever answered. Each of ESPN's players takes the league's
 // id, and with it the league's facts on her, so a roster with anyone the league doesn't list
 // stands in for none.
-
-const MONTHS = ["JAN", "FEB", "MAR", "APR", "MAY", "JUN", "JUL", "AUG", "SEP", "OCT", "NOV", "DEC"];
 
 /** @typedef {ReturnType<typeof readEspnRoster>} EspnRoster */
 
@@ -88,17 +87,6 @@ export async function mapEspnPlayers(roster, { playerList, kept, lookup }) {
   return new Set(ids).size === ids.length ? ids : null;
 }
 
-/** @param {number | null} inches */
-const formatHeight = (inches) => (inches ? `${Math.floor(inches / 12)}-${inches % 12}` : null);
-
-// The league writes a birthday as MAR 02, 1997.
-/** @param {string | null} birthday as YYYY-MM-DD */
-function formatBirthday(birthday) {
-  if (!birthday) return null;
-  const [year, month, day] = birthday.split("-");
-  return `${MONTHS[Number(month) - 1]} ${day}, ${year}`;
-}
-
 /**
  * ESPN's roster written as the league's answer, each player under the league's id `ids` gives her.
  * @param {EspnRoster} roster
@@ -114,8 +102,8 @@ export const describeEspnLeagueRoster = (roster, ids) => ({
         player.displayName,
         player.jersey,
         player.position,
-        formatHeight(player.inches),
-        formatBirthday(player.birthday),
+        writeLeagueHeight(player.inches),
+        writeLeagueBirthday(player.birthday),
       ]),
     },
     {
