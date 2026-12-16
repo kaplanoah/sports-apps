@@ -1,5 +1,4 @@
-import { readCapitals } from "./capitals.mjs";
-import { countTextLines } from "./text-lines.mjs";
+import { measureWords } from "./capitals.mjs";
 
 const LIFT = "--word-lift";
 
@@ -78,30 +77,29 @@ function measureRow(part, isPadded) {
  * @param {{ selector: string, isPadded: boolean }[]} rules
  */
 async function measureCapitals(page, rules) {
-  await page.evaluate(() => document.fonts.ready);
   const measured = await Promise.all(
     rules.map(async ({ selector, isPadded }) => {
       const parts = await page.locator(selector).filter({ visible: true }).all();
-      const lineCounts = await Promise.all(parts.map(countTextLines));
       return Promise.all(
-        parts
-          .filter((_, index) => lineCounts[index][0] === 1)
-          .map(async (part) => {
-            const [capitals, row] = await Promise.all([
-              readCapitals(part),
-              measureRow(part, isPadded),
-            ]);
-            return {
+        parts.map(async (part) => {
+          const [[{ lines, capitals }], row] = await Promise.all([
+            measureWords(part),
+            measureRow(part, isPadded),
+          ]);
+          if (!capitals || lines !== 1) return [];
+          return [
+            {
               selector,
               words: row.words,
               above: capitals.top - row.top,
               below: row.bottom - capitals.bottom,
-            };
-          }),
+            },
+          ];
+        }),
       );
     }),
   );
-  return measured.flat();
+  return measured.flat(2);
 }
 
 /**

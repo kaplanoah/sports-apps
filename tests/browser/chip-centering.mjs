@@ -1,4 +1,4 @@
-import { describeOffMiddle, isOff, measureCapitals, roundPx } from "./capital-centering.mjs";
+import { describeOffMiddle, isOff, measureWords, roundPx } from "./capitals.mjs";
 
 /**
  * Every shown chip (shared/page/chip.css) whose words a screen would draw off its middle: its
@@ -8,14 +8,14 @@ import { describeOffMiddle, isOff, measureCapitals, roundPx } from "./capital-ce
  * @returns {Promise<string[]>}
  */
 export const listChipsOffCenter = async (page) =>
-  (await measureCapitals(page.locator(".chip"))).flatMap((chip) => {
-    if (!chip) return [];
-    const offWhole = chip.baselineFromTop - Math.round(chip.baselineFromTop);
+  (await measureWords(page.locator(".chip"))).flatMap(({ name, capitals }) => {
+    if (!capitals) return [];
+    const offWhole = capitals.baselineFromTop - Math.round(capitals.baselineFromTop);
     const problems = [
-      isOff(chip.offMiddle) ? describeOffMiddle(chip.offMiddle) : "",
+      isOff(capitals.offMiddle) ? describeOffMiddle(capitals.offMiddle) : "",
       isOff(offWhole)
-        ? `baseline ${roundPx(chip.baselineFromTop)}px from its top, off a whole pixel`
+        ? `baseline ${roundPx(capitals.baselineFromTop)}px from its top, off a whole pixel`
         : "",
     ].filter(Boolean);
-    return problems.length ? [`${chip.name}: ${problems.join(", ")}`] : [];
+    return problems.length ? [`${name}: ${problems.join(", ")}`] : [];
   });

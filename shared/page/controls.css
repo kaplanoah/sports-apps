@@ -1,6 +1,7 @@
 /*
- * How every control shows its focus and its press, on every page an app has, the access code's
- * too. Apps link it after the other shared stylesheets and before their own styles.css.
+ * How every control shows its focus and its press, and how a button's words center on their
+ * capitals, on every page an app has, the access code's too. Apps link it after the other shared
+ * stylesheets and before their own styles.css.
  *
  * Beside chrome.css's --ink, --accent, and --focus-ring, an app's :root defines --raised, an
  * outlined button's fill. This sets --pressed-row, the tint a pressed row takes, and
@@ -32,11 +33,13 @@ body.kbd .contact-file:focus + .contact-secondary {
 }
 
 /* Every filled or outlined button's words center on their capitals: its own words, or the span
-   that holds them beside its icon or spinner. */
+   that holds them beside its icon or spinner. The tabs, filled only where they're a segmented
+   control, trim theirs there (chrome.css). */
 :is(
   .accent-button,
   .diagnostics-button,
   .open-button,
+  .pager-tabs button,
   .retry-button > span,
   .read-label,
   .contact-words

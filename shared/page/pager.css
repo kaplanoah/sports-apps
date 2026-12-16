@@ -168,7 +168,6 @@
   color: var(--pager-label);
   padding: 0 var(--control-room);
   align-content: center;
-  text-box: trim-both cap alphabetic;
   cursor: pointer;
 }
 .pager-tabs button[aria-selected="true"] {
