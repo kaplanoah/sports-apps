@@ -166,6 +166,18 @@ const listGuardedParts = (games, guarded) =>
     games.filter((game) => guarded.has(game.id)).map((game) => [nameGamePart(game.id), game]),
   );
 
+// The league adds teams from season to season, so each of ESPN's standings tables lists the teams
+// the season's games name.
+/** @param {any[]} games */
+const listSeasonTeams = (games) => [
+  ...new Set(
+    games
+      .filter((game) => !game.allStar)
+      .flatMap((game) => [game.away.team, game.home.team])
+      .filter(Boolean),
+  ),
+];
+
 /**
  * ESPN's answer for the season's record and schedule: each game it moved along, the series and
  * each team's nearest games those games give, and its standings, guarded as the store merges them.
@@ -180,6 +192,7 @@ export async function readEspnSeason(reads, lookup, ends = new Map()) {
   const guarded = await listGuardedGames(savedGames, espn.games, ends, lookup);
   const standings = readEspnStandingsTables(reads.standings, reads.record?.standings, {
     findTeam: findTeamCodeByEspnId,
+    teams: listSeasonTeams(savedGames),
     readClinch,
   });
   /** @type {Record<string, any>} */
