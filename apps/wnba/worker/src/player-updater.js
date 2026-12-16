@@ -145,6 +145,25 @@ const addOne = (counts, name) => {
   counts[name] = (counts[name] ?? 0) + 1;
 };
 
+/**
+ * A fetch that counts each read of a feed that went out, answered or not, and none the run's
+ * budget refused.
+ * @param {Record<string, number>} feeds
+ * @param {string} name
+ * @param {typeof fetch} fetchImpl
+ * @returns {typeof fetch}
+ */
+const countFeedReads = (feeds, name, fetchImpl) => async (input, init) => {
+  try {
+    const response = await fetchImpl(input, init);
+    addOne(feeds, name);
+    return response;
+  } catch (error) {
+    if (!(error instanceof RequestBudgetExhausted)) addOne(feeds, name);
+    throw error;
+  }
+};
+
 /** @param {number} season */
 const nameFilledKey = (season) => `filled:${season}`;
 // What a filled season was kept with, its columns and the documents saved from them, so one
@@ -210,13 +229,16 @@ function createStoreUpdate(historyOnly = false) {
       label: `${season}'s ${label}`,
       validate,
       onFailure,
-      load: async () => {
-        addOne(context.log.feeds, name);
-        return trimColumns(
-          await fetchWnbaJson(context.fetchImpl, url, null, hasTable(table)),
+      load: async () =>
+        trimColumns(
+          await fetchWnbaJson(
+            countFeedReads(context.log.feeds, name, context.fetchImpl),
+            url,
+            null,
+            hasTable(table),
+          ),
           columns,
-        );
-      },
+        ),
     });
 
   /**
@@ -248,10 +270,10 @@ function createStoreUpdate(historyOnly = false) {
       name: "out",
       key: "league",
       label: "the injury report",
-      load: async () => {
-        addOne(context.log.feeds, "out");
-        return listOutPlayers(await fetchInjuries(context.fetchImpl, null));
-      },
+      load: async () =>
+        listOutPlayers(
+          await fetchInjuries(countFeedReads(context.log.feeds, "out", context.fetchImpl), null),
+        ),
     }).catch(() => NO_TEAM_OUT);
 
   /** @param {number} season */
@@ -354,10 +376,12 @@ function createStoreUpdate(historyOnly = false) {
         key,
         label: `${season}'s ${team} ESPN roster`,
         validate: (answer) => validateSportsData(EspnRoster, answer),
-        load: async () => {
-          addOne(context.log.feeds, "espnRoster");
-          return fetchEspnRoster(espnRosterBudget.fetchImpl, team, season);
-        },
+        load: () =>
+          fetchEspnRoster(
+            countFeedReads(context.log.feeds, "espnRoster", espnRosterBudget.fetchImpl),
+            team,
+            season,
+          ),
       },
     ).catch(() => null);
     if (!roster?.players.length) return null;

@@ -279,7 +279,7 @@ Pages link these before their own stylesheet, and theme them with the tokens the
 - `source-merge.js`: which source each part of a stored document takes, in the league, ESPN, Balldontlie order
 - `detail-merge.js`: saving a game's read details onto the latest, a part a newer write changed keeping the latest
 - `detail-reads.js`: sharing store-owned detail reads and retaining usable answers across restarts
-- `request-budget.js`: bounding historical requests after live work and reminders
+- `request-budget.js`: the alarm's request allowance, and capping a run's requests, like history's or ESPN rosters'
 - `story-lead.js`: a story's first lines as plain text
 - `news-updater.js`: keeping a league's news from its outlets' feeds
 - `news-feeds.js`: reading a league's news outlets

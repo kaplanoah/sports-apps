@@ -65,6 +65,9 @@ const STATS_FEEDS = 5;
 const TEAM_COUNT = Object.keys(TEAMS).length;
 const STATUS_KEY = "players/status";
 
+/** @param {Record<string, number>} counts */
+const sumCounts = (counts) => Object.values(counts).reduce((sum, count) => sum + count, 0);
+
 test("historical players and rosters fill incrementally across restarts within their request budget", async () => {
   const { createRequestBudget, HISTORY_REQUESTS_PER_RUN } =
     await import("../../../shared/worker/request-budget.js");
@@ -85,7 +88,11 @@ test("historical players and rosters fill incrementally across restarts within t
     });
     const issued = league.requests.length - before;
     assert.ok(issued <= HISTORY_REQUESTS_PER_RUN);
-    if (issued) assert.equal(docs.stored.get("players-history/status").requests, issued);
+    if (issued) {
+      const status = docs.stored.get("players-history/status");
+      assert.equal(status.requests, issued);
+      assert.equal(sumCounts(status.feeds), issued);
+    }
     assert.equal(docs.stored.get("players-history/status").lastFailure, null);
     assert.equal(Object.hasOwn(docs.stored.get("players-history/status"), "leagueReads"), false);
     await createFeedKeeper({
@@ -1801,6 +1808,20 @@ test("while the league refuses every roster, a run reads a few of ESPN's, and la
   assert.ok(reads.every((count) => count <= ESPN_ROSTER_READS_PER_RUN));
   assert.equal(reads.length, Math.ceil(TEAM_COUNT / ESPN_ROSTER_READS_PER_RUN));
   assert.equal(run.docs.stored.get(nameRosterKey(2026, "NYL")).coach, "James Wade");
+});
+
+test("the status counts only the ESPN rosters a run read, not those its budget held back", async () => {
+  const answers = listAnswers();
+  for (const team of Object.keys(TEAMS)) {
+    delete answers[nameLeagueRosterRequest(team, 2026)];
+    answers[nameEspnRosterRequest(team, 2026)] = ESPN_ROSTERS.rosters[`${team}:2026`];
+  }
+  const run = createRun({ answers });
+
+  await run.runJob();
+
+  assert.equal(run.league.requests.filter(isEspnRosterRead).length, ESPN_ROSTER_READS_PER_RUN);
+  assert.equal(run.docs.stored.get(STATUS_KEY).feeds.espnRoster, ESPN_ROSTER_READS_PER_RUN);
 });
 
 test("teams whose ESPN roster keeps failing wait behind the rest for a run's few ESPN reads", async () => {
