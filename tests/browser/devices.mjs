@@ -11,7 +11,7 @@ export const ANDROID_AGENT =
   "Mozilla/5.0 (Linux; Android 15) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/141.0.0.0 Mobile Safari/537.36";
 // Each device names its screen, since every project starts from a desktop's, and an iPhone's
 // screen, narrower than any iPad's, is how the page tells the two apart.
-const IPAD = {
+export const IPAD = {
   viewport: { width: 1180, height: 820 },
   screen: { width: 820, height: 1180 },
   hasTouch: true,

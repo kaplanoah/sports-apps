@@ -7,7 +7,7 @@ import { expect } from "@playwright/test";
 import { takeAwayPush } from "./devices.mjs";
 import { holdClock, matchPath } from "./harness.mjs";
 import { holdRequests } from "./hold-requests.mjs";
-import { MENU_STEPS } from "./home-screen-steps.mjs";
+import { MENU_STEPS, SHARE_STEPS } from "./home-screen-steps.mjs";
 import { SETTINGS } from "./settings.mjs";
 import { SLID_CLOSED, hasStartedClosing } from "./sheet-motions.mjs";
 import { listTapsOffButtons } from "./tap-states.mjs";
@@ -124,7 +124,7 @@ export async function checkHelpOpensWelcome(app) {
   await findHelp(page).click();
   const welcome = page.locator(WELCOME);
   await expect(welcome).toBeVisible();
-  await expect(welcome).toContainText("Tap Share");
+  await expect(welcome).toContainText(SHARE_STEPS[0].step);
   await expect(page.locator(SETTINGS)).toBeVisible();
 
   await welcome.getByRole("button", { name: "Close" }).click();

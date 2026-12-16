@@ -2,7 +2,8 @@ import test from "node:test";
 import assert from "node:assert/strict";
 import { createContext, runInContext } from "node:vm";
 import { readRepoFile } from "./repo-files.js";
-import { ANDROID_AGENT, IPAD_AGENT, IPHONE, OLDER_IPHONE_AGENT } from "./browser/devices.mjs";
+import { removeTags } from "./text.js";
+import { ANDROID_AGENT, IPAD, IPAD_AGENT, IPHONE, OLDER_IPHONE_AGENT } from "./browser/devices.mjs";
 import {
   ANDROID_STEPS,
   ANDROID_TIP,
@@ -46,21 +47,13 @@ test("the welcome tells a phone, its Home Screen, and an iPhone or iPad as devic
   }
 });
 
-const PHONE_SCREEN = { width: 390, height: 844 };
-const IPAD_SCREEN = { width: 820, height: 1180 };
-
 /** @param {string} markup */
 const readIcon = (markup) => /<svg\s+class="([\w-]+)"/.exec(markup)?.[1];
 /**
  * The words between the markup's tags, with its spaces as a browser shows them.
  * @param {string} markup
  */
-const readText = (markup) =>
-  markup
-    .split(/<[^>]*>/)
-    .join("")
-    .replace(/\s+/g, " ")
-    .trim();
+const readText = (markup) => removeTags(markup).replace(/\s+/g, " ").trim();
 
 /**
  * Runs the welcome's plain script in a browser's place, as a device with this agent, for the steps
@@ -70,7 +63,7 @@ const readText = (markup) =>
  */
 function readStepsFor(
   userAgent,
-  { platform = "", maxTouchPoints = 5, screen = PHONE_SCREEN } = {},
+  { platform = "", maxTouchPoints = 5, screen = IPHONE.screen } = {},
 ) {
   const context = createContext({ navigator: { userAgent, platform, maxTouchPoints }, screen });
   runInContext(readRepoFile("shared/page/draw-home-screen-asks.js"), context);
@@ -160,7 +153,16 @@ const DEVICES = [
     name: "Safari 26 on an iPad",
     agent: IPAD_AGENT,
     platform: "MacIntel",
-    screen: IPAD_SCREEN,
+    screen: IPAD.screen,
+    device: "ios",
+    steps: SHARE_STEPS,
+    tip: SHARE_TIP,
+  },
+  {
+    name: "Safari 26 on an iPad mini, the narrowest iPad",
+    agent: IPAD_AGENT,
+    platform: "MacIntel",
+    screen: { width: 744, height: 1133 },
     device: "ios",
     steps: SHARE_STEPS,
     tip: SHARE_TIP,

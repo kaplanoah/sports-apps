@@ -3,6 +3,7 @@ import { drawIcon } from "../../../../tests/browser/home-screen-icons.mjs";
 import { IPHONE_BROWSER_STEPS, WELCOME } from "../../../../tests/browser/home-screen-help.mjs";
 import {
   HOME_SCREEN_BENEFIT,
+  MENU_STEPS,
   MENU_TIP,
   SHARE_TIP,
 } from "../../../../tests/browser/home-screen-steps.mjs";
@@ -186,7 +187,7 @@ test.describe("on an iPhone, in the browser", () => {
     await openSettings(page);
     const caption = await readRole(page, "caption");
     const names = page.locator("#homeScreenTip .home-screen-steps b");
-    await expect(names).toHaveText(["Page menu", "Share", "Add to Home Screen"]);
+    await expect(names).toHaveText(MENU_STEPS.map(({ step }) => step.replace(/^Tap /, "")));
     for (const name of await names.all())
       await expect(name).toHaveCSS("font-weight", String(caption.weight + 75));
   });

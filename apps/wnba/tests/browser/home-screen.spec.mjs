@@ -1,8 +1,10 @@
 import { ANDROID_PHONE, IPHONE } from "../../../../tests/browser/devices.mjs";
 import { IPHONE_BROWSER_STEPS, WELCOME } from "../../../../tests/browser/home-screen-help.mjs";
 import {
+  ANDROID_STEPS,
   ANDROID_TIP,
   HOME_SCREEN_BENEFIT,
+  MENU_STEPS,
   MENU_TIP,
 } from "../../../../tests/browser/home-screen-steps.mjs";
 import { drawIcon, measureIconRedraw } from "../../../../tests/browser/home-screen-icons.mjs";
@@ -211,7 +213,7 @@ test.describe("on an iPhone, in the browser", () => {
     await openSettings(page);
     const caption = await readRole(page, "caption");
     const names = page.locator("#homeScreenTip .home-screen-steps b");
-    await expect(names).toHaveText(["Page menu", "Share", "Add to Home Screen"]);
+    await expect(names).toHaveText(MENU_STEPS.map(({ step }) => step.replace(/^Tap /, "")));
     for (const name of await names.all())
       await expect(name).toHaveCSS("font-weight", String(caption.weight + 100));
   });
@@ -262,8 +264,7 @@ test.describe("on an Android phone, in the browser", () => {
     await openApp(page, { isShowingWelcome: true });
     await expect(listWelcomeSteps(page)).toHaveText([
       PICK_STEP,
-      "Tap Menu",
-      "Tap Add to Home screen",
+      ...ANDROID_STEPS.map(({ step }) => step),
     ]);
     await page.locator(WELCOME).getByRole("button", CONTINUE).click();
     await openSettings(page);
@@ -310,7 +311,7 @@ test.describe("on an Android phone, in the browser", () => {
     await openSettings(page);
     await page.locator("#homeScreenTip").getByRole("button", { name: "Install" }).click();
 
-    await expect(page.locator("#homeScreenTip")).toContainText("Tap Menu then Add to Home screen");
+    await expect(page.locator("#homeScreenTip")).toContainText(ANDROID_TIP);
     await expect(page.locator("#homeScreenTip").getByRole("button")).toHaveCount(0);
     expect(await page.evaluate(() => /** @type {any} */ (window).installShown)).toBe(1);
   });
