@@ -3,7 +3,7 @@
 // season shown doesn't have under the notification's ID may be kept under another ID the store
 // knows it by, as when an old notification names a game by the league's number.
 import { listOpenDialogs } from "./sheet.js";
-import { openPageTab } from "./page-tabs.js";
+import { openPageTab, readShownTab } from "./page-tabs.js";
 import { SHEET_FETCH_TIMEOUT_MS } from "./sheet-reads.js";
 import { RECORD_ID_PATH, isRecordId } from "./store-path.js";
 import { fetchFromWorker } from "./worker-fetch.js";
@@ -38,8 +38,11 @@ export async function openNotificationGame({ showYear, openGame }) {
 async function openGameByAnyId(id, openGame) {
   if (openGame(id)) return;
   const kept = await fetchKeptGameId(id);
-  if (kept !== id) openGame(kept);
+  if (kept !== id && isStillOnGames()) openGame(kept);
 }
+
+// A fan who moves on while the store answers keeps what they moved to.
+const isStillOnGames = () => readShownTab() === "games" && !listOpenDialogs().length;
 
 /** @param {string} id */
 const fetchKeptGameId = async (id) =>

@@ -50,8 +50,8 @@ export const isRecordId = (type, id) =>
 export const isRecordType = (type) =>
   typeof type === "string" && Object.hasOwn(MINTED_PREFIXES, type);
 
-// Where a page asks for the ID the store keeps a record under, by any ID it has for it, like an old
-// notification's.
+// Where a page asks for the ID the store keeps a record under, by the league's ID or its minted ID,
+// like an old notification's.
 export const RECORD_ID_PATH = "record-id";
 
 /** @param {unknown} path */

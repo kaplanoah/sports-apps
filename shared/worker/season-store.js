@@ -407,7 +407,7 @@ export function createSeasonStore(league) {
       return this.readDoc(`${path.collection}/${path.id}`);
     }
 
-    // Answers the ID the store keeps a record under for any ID the ledger holds for it, and an ID
+    // Answers the ID the store keeps a record under for the league's ID or its minted ID, and an ID
     // it doesn't hold as it is, so a page can open what an old link names.
     async serveRecordId(request, searchParams) {
       if (request.method !== "GET") return respondMethodNotAllowed(["GET"]);
