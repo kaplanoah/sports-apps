@@ -436,6 +436,22 @@ export async function checkNoHelpWithoutTouch({ page, openApp, openSettings }) {
   await expect(findHelp(page)).toHaveCount(0);
 }
 
+// Safari's icons, as Safari 26's steps show each.
+export const SAFARI_ICONS = MENU_STEPS.flatMap(({ icon }) => (icon ? [icon] : []));
+
+/**
+ * Safari's icons each sit 1px down in the settings' box, as set by eye to center on their words'
+ * capitals in each app's font.
+ * @param {import("@playwright/test").Page} page
+ */
+export async function checkSafariIconsInBox(page) {
+  for (const icon of SAFARI_ICONS)
+    await expect(page.locator(`#homeScreenTip .home-screen-steps .${icon}`)).toHaveCSS(
+      "vertical-align",
+      "-1px",
+    );
+}
+
 /**
  * Android's menu dots reach into their icon's sides in the settings' box, and sit as set by eye
  * in each.

@@ -1,5 +1,9 @@
 import { ANDROID_PHONE, IPHONE } from "../../../../tests/browser/devices.mjs";
-import { IPHONE_BROWSER_STEPS, WELCOME } from "../../../../tests/browser/home-screen-help.mjs";
+import {
+  IPHONE_BROWSER_STEPS,
+  WELCOME,
+  checkSafariIconsInBox,
+} from "../../../../tests/browser/home-screen-help.mjs";
 import {
   ANDROID_STEPS,
   ANDROID_TIP,
@@ -198,11 +202,7 @@ test.describe("on an iPhone, in the browser", () => {
   test("the settings' box's Safari icons sit as set by eye, each 1px down", async ({ page }) => {
     await openApp(page);
     await openSettings(page);
-    for (const icon of ["page-menu-glyph", "share-glyph", "add-glyph"])
-      await expect(page.locator(`#homeScreenTip .home-screen-steps .${icon}`)).toHaveCSS(
-        "vertical-align",
-        "-1px",
-      );
+    await checkSafariIconsInBox(page);
   });
 
   test("the settings' box sets its buttons' names a step over its caption's weight", async ({

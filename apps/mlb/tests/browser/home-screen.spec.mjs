@@ -1,6 +1,11 @@
 import { IPHONE, useIpad } from "../../../../tests/browser/devices.mjs";
 import { drawIcon } from "../../../../tests/browser/home-screen-icons.mjs";
-import { IPHONE_BROWSER_STEPS, WELCOME } from "../../../../tests/browser/home-screen-help.mjs";
+import {
+  IPHONE_BROWSER_STEPS,
+  SAFARI_ICONS,
+  WELCOME,
+  checkSafariIconsInBox,
+} from "../../../../tests/browser/home-screen-help.mjs";
 import {
   HOME_SCREEN_BENEFIT,
   MENU_STEPS,
@@ -171,15 +176,11 @@ test.describe("on an iPhone, in the browser", () => {
   }) => {
     await openApp(page, { isShowingWelcome: true });
     const welcome = page.locator(WELCOME);
-    for (const icon of ["page-menu-glyph", "share-glyph", "add-glyph"])
+    for (const icon of SAFARI_ICONS)
       await expect(welcome.locator(`.welcome-step .${icon}`)).toHaveCSS("top", "-1.5px");
     await welcome.getByRole("button", { name: "Continue in browser" }).click();
     await openSettings(page);
-    for (const icon of ["page-menu-glyph", "share-glyph", "add-glyph"])
-      await expect(page.locator(`#homeScreenTip .home-screen-steps .${icon}`)).toHaveCSS(
-        "vertical-align",
-        "-1px",
-      );
+    await checkSafariIconsInBox(page);
   });
 
   test("the settings' box sets its buttons' names three quarters of a step over its caption's weight", async ({
