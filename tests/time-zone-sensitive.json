@@ -98,6 +98,7 @@
     "tests/check-push.test.js",
     "tests/check-service.test.js",
     "tests/ci-workflow.test.js",
+    "tests/clip-log.test.js",
     "tests/codex-acceptance.test.js",
     "tests/codex-rate-budget.test.js",
     "tests/codex-rate-controller.test.js",

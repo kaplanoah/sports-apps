@@ -16,6 +16,9 @@ import { listChipsOffCenter } from "../../../../tests/browser/chip-centering.mjs
 import { expectShown } from "../../../../tests/browser/sheet-row.mjs";
 import { drag } from "../../../../tests/browser/touch.mjs";
 import { comeBackTo, passTime, setHidden } from "../../../../tests/browser/visibility.mjs";
+import { turnOnDiagnostics } from "../../../../tests/browser/diagnostics-switch.mjs";
+import { readLog } from "../../../../tests/browser/diagnostics-records.mjs";
+import { openSettings } from "../../../../tests/browser/settings.mjs";
 
 test.use({ contextOptions: { reducedMotion: "reduce" } });
 
@@ -23,15 +26,20 @@ test.use({ contextOptions: { reducedMotion: "reduce" } });
  * Opens the evening of Oct 7 at one of its games, from the day it's on in the Games view.
  * @param {import("@playwright/test").Page} page
  * @param {string} game the start of its button's name
- * @param {{ boxScores?: Record<string, object>, store?: Record<string, object> }} [options]
+ * @param {{ boxScores?: Record<string, object>, store?: Record<string, object>, isDiagnosticsOn?: boolean }} [options]
  */
-async function openOctoberGame(page, game, { boxScores = BOX_SCORES, store = {} } = {}) {
+async function openOctoberGame(
+  page,
+  game,
+  { boxScores = BOX_SCORES, store = {}, isDiagnosticsOn = false } = {},
+) {
   const app = await openApp(page, {
     now: BROADCASTS_FIXTURE.now,
     snapshots: { 2026: buildFixtureSnapshot(BROADCASTS_FIXTURE) },
     boxScores,
     store,
   });
+  if (isDiagnosticsOn) await turnOnDiagnostics(page);
   await page.getByRole("tab", { name: "Games" }).click();
   await page
     .locator("#seasonGames")
@@ -289,9 +297,12 @@ test("a starter's name in the matchup opens his sheet", async ({ page }) => {
 /**
  * Opens a final of Oct 6 at its Highlights.
  * @param {import("@playwright/test").Page} page
+ * @param {{ isDiagnosticsOn?: boolean }} [options]
  */
-async function openHighlights(page) {
-  const { app, sheet } = await openOctoberGame(page, "Brewers at Padres, Tue, Oct 6");
+async function openHighlights(page, { isDiagnosticsOn = false } = {}) {
+  const { app, sheet } = await openOctoberGame(page, "Brewers at Padres, Tue, Oct 6", {
+    isDiagnosticsOn,
+  });
   await sheet.getByRole("tab", { name: "Highlights" }).click();
   const body = sheet.locator("#highlightsBody");
   await expect(body.locator(".clip-row")).toHaveCount(15);
@@ -364,11 +375,13 @@ test("a final's plays sit 13px apart with no line between them, each still 128px
   }
 });
 
-test("a tap anywhere on a play's row plays its clip full screen in the browser's own player", async ({
-  page,
-}) => {
-  const { body } = await openHighlights(page);
-  await page.evaluate(() => {
+/**
+ * Stands in for the browser's player, keeping each clip it's asked to play and whether it was
+ * asked to go full screen first.
+ * @param {import("@playwright/test").Page} page
+ */
+function watchClipsPlayed(page) {
+  return page.evaluate(() => {
     const played = /** @type {any} */ (window);
     played.clipsPlayed = [];
     HTMLElement.prototype.requestFullscreen = function () {
@@ -380,12 +393,27 @@ test("a tap anywhere on a play's row plays its clip full screen in the browser's
       return Promise.resolve();
     };
   });
-  const row = body.locator(".clip-row").nth(6);
+}
+
+/**
+ * Where a finger lands on a play's row: its title's center, scrolled into view.
+ * @param {import("@playwright/test").Locator} row
+ */
+async function findRowTapSpot(row) {
   await row.scrollIntoViewIfNeeded();
-  const video = await row.getAttribute("data-video");
   const title = await row.locator(".clip-title").boundingBox();
   if (!title) throw new Error("The row's title isn't shown");
-  const center = { x: title.x + title.width / 2, y: title.y + title.height / 2 };
+  return { x: title.x + title.width / 2, y: title.y + title.height / 2 };
+}
+
+test("a tap anywhere on a play's row plays its clip full screen in the browser's own player", async ({
+  page,
+}) => {
+  const { body } = await openHighlights(page);
+  await watchClipsPlayed(page);
+  const row = body.locator(".clip-row").nth(6);
+  const video = await row.getAttribute("data-video");
+  const center = await findRowTapSpot(row);
   const landsOn = await page.evaluate(
     ({ x, y }) =>
       /** @type {HTMLElement | null} */ (document.elementFromPoint(x, y)?.closest(".clip-open"))
@@ -432,6 +460,26 @@ for (const viewport of [
     await expect.poll(() => readPreconnects(page)).toEqual(servers);
   });
 }
+
+test("with Diagnostics on, a tap on a play's row logs how long after the finger lifted, and pressed, its clip opened", async ({
+  page,
+}) => {
+  const { sheet, body } = await openHighlights(page, { isDiagnosticsOn: true });
+  await watchClipsPlayed(page);
+  const center = await findRowTapSpot(body.locator(".clip-row").nth(6));
+
+  await page.mouse.click(center.x, center.y);
+  await expect
+    .poll(() => page.evaluate(() => /** @type {any} */ (window).clipsPlayed.length))
+    .toBe(1);
+  await page.keyboard.press("Escape");
+  await expect(sheet).toBeHidden();
+  await openSettings(page);
+
+  expect(await readLog(page, "Clips")).toContainEqual(
+    expect.stringMatching(/^Opened \d+ms after the lift, \d+ms after the press$/),
+  );
+});
 
 test("a still that doesn't load leaves its box's plain color, with no broken picture", async ({
   page,
