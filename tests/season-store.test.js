@@ -282,6 +282,61 @@ test("a league that fails to load counts as a failing feed, keeping the feeds fa
   });
 });
 
+test("a background job's failing feeds count in the store's health under the job's name beside the update's, from their first failure in a row until a run reads them again", async () => {
+  const context = createDurableObjectContext();
+  let now = NOW;
+  /** @type {Record<string, string>} */
+  let jobFailures = { roster: "No answer in 8000 ms" };
+  const SeasonStore = createSeasonStore({
+    ...QUIET_LEAGUE,
+    listFeedFailures: () => ({ standings: "No answer in 8000 ms" }),
+    backgroundJobs: {
+      players: {
+        chooseDelay: () => 60_000,
+        updateStore: async (/** @type {any} */ { saveFeedFailures }) => {
+          await saveFeedFailures(jobFailures);
+        },
+        updateHistory: async (/** @type {any} */ { saveFeedFailures }) => {
+          await saveFeedFailures?.({ playerList: "No answer in 8000 ms" });
+        },
+      },
+    },
+  });
+  const store = new SeasonStore(context.ctx, {}, { now: () => now });
+  const env = {
+    STORE: {
+      idFromName: (/** @type {string} */ name) => name,
+      get: () => ({ fetch: (/** @type {string} */ url) => store.fetch(new Request(url)) }),
+    },
+  };
+  const runJobs = async () => {
+    await store.alarm();
+    await store.jobRuns.get("players");
+    await store.historyRun;
+  };
+  const since = new Date(NOW).toISOString();
+
+  await runJobs();
+  now += 60_000;
+  jobFailures = { roster: "404 for /roster", espnRoster: "No answer in 8000 ms" };
+  await runJobs();
+  await store.loadAndSaveSeason();
+
+  assert.deepEqual((await readStoreHealth(env)).feeds, {
+    "players.espnRoster": { reason: "No answer in 8000 ms", since: new Date(now).toISOString() },
+    "players.roster": { reason: "404 for /roster", since },
+    standings: { reason: "No answer in 8000 ms", since },
+  });
+
+  now += 60_000;
+  jobFailures = { espnRoster: "No answer in 8000 ms" };
+  await runJobs();
+  assert.deepEqual(Object.keys((await readStoreHealth(env)).feeds), [
+    "standings",
+    "players.espnRoster",
+  ]);
+});
+
 test("a store takes no changes from the page", async () => {
   const context = createDurableObjectContext();
   const SeasonStore = createSeasonStore(QUIET_LEAGUE);

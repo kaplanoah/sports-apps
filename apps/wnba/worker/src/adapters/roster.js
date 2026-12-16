@@ -76,7 +76,11 @@ export const namePlayerListRequest = (season) =>
 export const nameRosterKey = (season, team) => `rosters/${season}-${team}`;
 
 // The league writes a height as 6-4.
-/** @param {string | null | undefined} height */
+/** @param {number | null} inches */
+export const writeLeagueHeight = (inches) =>
+  inches ? `${Math.floor(inches / 12)}-${inches % 12}` : null;
+
+/** @param {string | null | undefined} height as the league writes it */
 function formatHeight(height) {
   const [feet, inches] = String(height ?? "").split("-");
   return feet && inches !== undefined ? `${feet}'${inches}"` : null;
@@ -98,7 +102,14 @@ function readDebut(value) {
 const MONTHS = ["JAN", "FEB", "MAR", "APR", "MAY", "JUN", "JUL", "AUG", "SEP", "OCT", "NOV", "DEC"];
 
 // The roster writes a birthday as MAR 02, 1997.
-/** @param {string | null | undefined} birthday */
+/** @param {string | null} birthday as YYYY-MM-DD */
+export function writeLeagueBirthday(birthday) {
+  if (!birthday) return null;
+  const [year, month, day] = birthday.split("-");
+  return `${MONTHS[Number(month) - 1]} ${day}, ${year}`;
+}
+
+/** @param {string | null | undefined} birthday as the roster writes it */
 function readBirthday(birthday) {
   const [, month, day, year] =
     String(birthday ?? "").match(/^([A-Z]{3}) (\d{1,2}), (\d{4})$/) ?? [];

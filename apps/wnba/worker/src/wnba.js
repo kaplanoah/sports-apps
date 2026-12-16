@@ -52,10 +52,11 @@ export const fetchWnbaJson = (fetchImpl, url, cacheSeconds, hasData) =>
   });
 
 /**
- * Reads one of ESPN's feeds, letting Cloudflare's edge keep the answer for `cacheSeconds`.
+ * Reads one of ESPN's feeds, letting Cloudflare's edge keep the answer for `cacheSeconds`, or not
+ * at all when it's null.
  * @param {(input: string, init: object) => Promise<Response>} fetchImpl
  * @param {string} url
- * @param {number} cacheSeconds
+ * @param {number | null} cacheSeconds
  */
 export const fetchEspnJson = (fetchImpl, url, cacheSeconds) =>
   fetchSharedEspnJson(fetchImpl, url, cacheSeconds, ESPN_HEADERS);

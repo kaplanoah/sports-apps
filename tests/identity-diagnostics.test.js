@@ -112,7 +112,12 @@ function assertReadOnly(harness, before) {
   assert.deepEqual(harness.calls.mutations, []);
   assert.equal(harness.calls.vendor, 0);
   assert.ok(
-    harness.calls.reads.every((key) => String(key).startsWith("identity:") || key === "live/feeds"),
+    harness.calls.reads.every(
+      (key) =>
+        String(key).startsWith("identity:") ||
+        key === "live/feeds" ||
+        /^job:[^:]+:feeds$/.test(String(key)),
+    ),
   );
   assert.ok(
     harness.calls.lists.every(
