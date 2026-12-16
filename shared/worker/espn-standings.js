@@ -213,7 +213,7 @@ const compareConferencePlaces = (first, second) =>
  * @param {any[] | undefined} savedStandings
  * @param {object} league
  * @param {(id: string) => string | null} league.findTeam
- * @param {string[]} [league.teams] the teams every season of the league has, for each table to list
+ * @param {string[]} [league.teams] the league's teams this season, for each table to list
  * @param {(clincher: string | null) => string | null} [league.readClinch] the league's letter for
  *   how a team clinched or was eliminated, ESPN's unless the league writes its own
  */

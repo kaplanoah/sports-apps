@@ -666,6 +666,27 @@ test("ESPN's standings stand in only while its tables list every team once, each
     null,
   );
   assert.equal(withoutPlace.recordParts.standings, undefined);
+
+  const leftOut = String(east.standings.entries[0].team.id);
+  /** @param {any[]} rows */
+  const omitLeftOut = (rows) => rows.filter((row) => String(row.team.id) !== leftOut);
+  const bothLeaveOut = await readEspnSeason(
+    {
+      ...reads,
+      record: { ...reads.record, standings: [] },
+      standings: {
+        league: { standings: { entries: omitLeftOut(entries) } },
+        conferences: {
+          children: [
+            { ...east, standings: { entries: omitLeftOut(east.standings.entries) } },
+            west,
+          ],
+        },
+      },
+    },
+    null,
+  );
+  assert.equal(bothLeaveOut.recordParts.standings, undefined);
 });
 
 test("ESPN's WNBA standings take each team's record from the league-wide table and its conference place from the conference one", async () => {
