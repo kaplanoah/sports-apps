@@ -1,9 +1,10 @@
 import { ANDROID_PHONE, IPHONE } from "../../../../tests/browser/devices.mjs";
+import { IPHONE_BROWSER_STEPS, WELCOME } from "../../../../tests/browser/home-screen-help.mjs";
 import {
-  IPHONE_BROWSER_STEPS,
-  IPHONE_TIP_STEPS,
-  WELCOME,
-} from "../../../../tests/browser/home-screen-help.mjs";
+  ANDROID_TIP,
+  HOME_SCREEN_BENEFIT,
+  MENU_TIP,
+} from "../../../../tests/browser/home-screen-steps.mjs";
 import { drawIcon, measureIconRedraw } from "../../../../tests/browser/home-screen-icons.mjs";
 import { MIDDLE_ALLOWANCE, measureStepNumbers } from "../../../../tests/browser/step-numbers.mjs";
 import { test, expect, openApp } from "./harness.mjs";
@@ -187,7 +188,7 @@ test.describe("on an iPhone, in the browser", () => {
     await expect(page.locator(WELCOME)).toBeHidden();
     await openSettings(page);
     await expect(page.locator("#homeScreenTip")).toHaveText(
-      `Use this site like an app ${IPHONE_TIP_STEPS}. It'll open full screen, without the browser's bars.`,
+      `Use this site like an app ${MENU_TIP}. ${HOME_SCREEN_BENEFIT}.`,
       { useInnerText: true },
     );
   });
@@ -267,7 +268,7 @@ test.describe("on an Android phone, in the browser", () => {
     await page.locator(WELCOME).getByRole("button", CONTINUE).click();
     await openSettings(page);
     await expect(page.locator("#homeScreenTip")).toHaveText(
-      "Use this site like an app Tap Menu then Add to Home screen. It'll open full screen, without the browser's bars.",
+      `Use this site like an app ${ANDROID_TIP}. ${HOME_SCREEN_BENEFIT}.`,
       { useInnerText: true },
     );
   });
@@ -285,7 +286,7 @@ test.describe("on an Android phone, in the browser", () => {
     await page.locator(WELCOME).getByRole("button", CONTINUE).click();
     await openSettings(page);
     await expect(page.locator("#homeScreenTip")).toHaveText(
-      "Use this site like an app It'll open full screen, without the browser's bars INSTALL",
+      `Use this site like an app ${HOME_SCREEN_BENEFIT} INSTALL`,
       { useInnerText: true },
     );
   });

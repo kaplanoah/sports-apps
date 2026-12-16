@@ -57,8 +57,12 @@ const isIosDevice = () =>
 // Another browser on an iPhone names itself beside Safari's words, and some, like Edge, keep
 // Safari's version too, though their own menus differ.
 const OTHER_IPHONE_BROWSERS = /CriOS|FxiOS|EdgiOS|OPiOS|OPT\/|DuckDuckGo|GSA\//;
+// An iPhone asking for a site's desktop version names itself a Mac, as an iPad does, so its screen,
+// narrower than any iPad's, tells them apart.
+const IPAD_SHORTEST_SIDE = 744;
+const isIphone = () => isIosDevice() && Math.min(screen.width, screen.height) < IPAD_SHORTEST_SIDE;
 /** @param {string} agent */
-const isIphoneSafari = (agent) => /iPhone|iPod/.test(agent) && !OTHER_IPHONE_BROWSERS.test(agent);
+const isIphoneSafari = (agent) => isIphone() && !OTHER_IPHONE_BROWSERS.test(agent);
 // Safari's own version is the one to read, since its agent names every later iOS as 18.
 /** @param {string} agent */
 const readSafariVersion = (agent) => Number(/Version\/(\d+)/.exec(agent)?.[1]);

@@ -1,10 +1,11 @@
 import { IPHONE, useIpad } from "../../../../tests/browser/devices.mjs";
 import { drawIcon } from "../../../../tests/browser/home-screen-icons.mjs";
+import { IPHONE_BROWSER_STEPS, WELCOME } from "../../../../tests/browser/home-screen-help.mjs";
 import {
-  IPHONE_BROWSER_STEPS,
-  IPHONE_TIP_STEPS,
-  WELCOME,
-} from "../../../../tests/browser/home-screen-help.mjs";
+  HOME_SCREEN_BENEFIT,
+  MENU_TIP,
+  SHARE_TIP,
+} from "../../../../tests/browser/home-screen-steps.mjs";
 import { SETTINGS } from "../../../../tests/browser/settings.mjs";
 import { MIDDLE_ALLOWANCE, measureStepNumbers } from "../../../../tests/browser/step-numbers.mjs";
 import { test, expect, openApp, openSettings, readColor } from "./harness.mjs";
@@ -128,7 +129,7 @@ test.describe("on an iPhone, in the browser", () => {
     await openApp(page);
     await openSettings(page);
     await expect(page.locator("#homeScreenTip")).toContainText(
-      `${IPHONE_TIP_STEPS}. It'll open full screen`,
+      `${MENU_TIP}. ${HOME_SCREEN_BENEFIT}`,
     );
     const { belowHeader, aboveSettings } = await measureTip(page);
     expect([belowHeader, aboveSettings]).toEqual([14, 14]);
@@ -247,7 +248,7 @@ test.describe("on a tablet, in the browser", () => {
   }) => {
     await openApp(page);
     await openSettings(page);
-    await expect(page.locator("#homeScreenTip")).toContainText("Tap Share then Add to Home Screen");
+    await expect(page.locator("#homeScreenTip")).toContainText(SHARE_TIP);
     const { aboveSettings, belowHeader } = await measureTip(page);
     expect([aboveSettings, belowHeader]).toEqual([14, 14]);
     expect(await readSettingsTopLine(page)).toBe("solid");

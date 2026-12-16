@@ -7,6 +7,7 @@ import { expect } from "@playwright/test";
 import { takeAwayPush } from "./devices.mjs";
 import { holdClock, matchPath } from "./harness.mjs";
 import { holdRequests } from "./hold-requests.mjs";
+import { MENU_STEPS } from "./home-screen-steps.mjs";
 import { SETTINGS } from "./settings.mjs";
 import { SLID_CLOSED, hasStartedClosing } from "./sheet-motions.mjs";
 import { listTapsOffButtons } from "./tap-states.mjs";
@@ -14,15 +15,10 @@ import { drag } from "./touch.mjs";
 
 export const WELCOME = "#homeScreenWelcome";
 
-// An iPhone's Safari keeps Share in the menu at the left of its address bar, which the menu's step
-// says under it.
-export const IPHONE_BROWSER_STEPS = [
-  "Tap Page menu At the left of the address bar",
-  "Tap Share",
-  "Tap Add to Home Screen",
-];
-export const IPHONE_TIP_STEPS =
-  "Tap Page menu at the left of the address bar, then Share and Add to Home Screen";
+// An iPhone's steps as the welcome's list shows each, its note after it.
+export const IPHONE_BROWSER_STEPS = MENU_STEPS.map(({ step, note }) =>
+  note ? `${step} ${note}` : step,
+);
 const HOME_SCREEN_NOTE = /add this site to your home screen/;
 
 /**
@@ -438,25 +434,6 @@ export async function checkNoHelpWithoutTouch({ page, openApp, openSettings }) {
   await openSettings(page);
   await expect(page.locator("#notifyNote")).toHaveText(HOME_SCREEN_NOTE);
   await expect(findHelp(page)).toHaveCount(0);
-}
-
-/**
- * Where Share isn't in Safari 26's menu by an iPhone's address bar, as on an iPad, in Safari 18,
- * or in another browser, the welcome and the settings' box start at Share.
- * @param {App} app
- */
-export async function checkShareFirst({ page, openApp, openSettings }) {
-  await openApp(page, { isShowingWelcome: true });
-  await expect(page.locator(`${WELCOME} .welcome-steps > li:visible > .welcome-step`)).toHaveText([
-    /^Pick your theme/,
-    "Tap Share",
-    "Tap Add to Home Screen",
-  ]);
-  await page.locator(WELCOME).getByRole("button", { name: "Continue in browser" }).click();
-  await openSettings(page);
-  await expect(page.locator("#homeScreenTip .home-screen-steps:visible")).toHaveText(
-    "Tap Share then Add to Home Screen. It'll open full screen, without the browser's bars.",
-  );
 }
 
 /**

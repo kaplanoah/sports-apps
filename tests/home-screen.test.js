@@ -2,7 +2,16 @@ import test from "node:test";
 import assert from "node:assert/strict";
 import { createContext, runInContext } from "node:vm";
 import { readRepoFile } from "./repo-files.js";
-import { ANDROID_AGENT, IPAD_AGENT, IPHONE, OLDER_IPHONE } from "./browser/devices.mjs";
+import { ANDROID_AGENT, IPAD_AGENT, IPHONE, OLDER_IPHONE_AGENT } from "./browser/devices.mjs";
+import {
+  ANDROID_STEPS,
+  ANDROID_TIP,
+  HOME_SCREEN_BENEFIT,
+  MENU_STEPS,
+  MENU_TIP,
+  SHARE_STEPS,
+  SHARE_TIP,
+} from "./browser/home-screen-steps.mjs";
 
 /** @param {string} path from the repo's root @param {RegExp} pattern */
 const readNamed = (path, pattern) => readRepoFile(path).match(pattern)?.[1];
@@ -37,30 +46,39 @@ test("the welcome tells a phone, its Home Screen, and an iPhone or iPad as devic
   }
 });
 
+const PHONE_SCREEN = { width: 390, height: 844 };
+const IPAD_SCREEN = { width: 820, height: 1180 };
+
+/** @param {string} markup */
+const readIcon = (markup) => /<svg\s+class="([\w-]+)"/.exec(markup)?.[1];
+/** @param {string} markup */
+const readText = (markup) =>
+  markup
+    .replace(/<svg[\s\S]*?<\/svg>\s*/g, "")
+    .replace(/<[^>]+>/g, "")
+    .trim();
+
 /**
- * Runs the welcome's plain script in a browser's place, as a device with this agent, naming each
- * step's icon by its class.
+ * Runs the welcome's plain script in a browser's place, as a device with this agent, for the steps
+ * it lists, each with its icon's class, and the settings' box's line.
  * @param {string} userAgent
- * @param {{ platform?: string, maxTouchPoints?: number }} [device]
+ * @param {{ platform?: string, maxTouchPoints?: number, screen?: { width: number, height: number } }} [device]
  */
-function readStepsFor(userAgent, { platform = "", maxTouchPoints = 5 } = {}) {
-  const context = createContext({ navigator: { userAgent, platform, maxTouchPoints } });
+function readStepsFor(
+  userAgent,
+  { platform = "", maxTouchPoints = 5, screen = PHONE_SCREEN } = {},
+) {
+  const context = createContext({ navigator: { userAgent, platform, maxTouchPoints }, screen });
   runInContext(readRepoFile("shared/page/draw-home-screen-asks.js"), context);
   const device = runInContext("readTouchDevice()", context);
   const steps = [...runInContext(`listBrowserSteps("${device}")`, context)].map(
-    (/** @type {{ step: string, note?: string }} */ { step, note }) => ({
-      step: step.replace(/<svg\s+class="([\w-]+)"[\s\S]*?<\/svg>/, "[$1]"),
-      ...(note && { note }),
-    }),
+    (/** @type {{ step: string, note?: string }} */ { step, note }) => {
+      const icon = readIcon(step);
+      return { ...(icon && { icon }), step: readText(step), ...(note && { note }) };
+    },
   );
-  return { device, steps };
+  return { device, steps, tip: readText(runInContext(`writeTipSteps("${device}")`, context)) };
 }
-
-const SHARE_STEPS = [{ step: "Tap [share-glyph] Share" }, { step: "Tap Add to Home Screen" }];
-const MENU_STEPS = [
-  { step: "Tap [page-menu-glyph] Page menu", note: "At the left of the address bar" },
-  ...SHARE_STEPS,
-];
 
 const SAFARI_26 = IPHONE.userAgent;
 /** @param {string} token what the agent says in place of Safari 26.0's version */
@@ -78,61 +96,93 @@ const OTHER_IPHONE_BROWSERS = {
   "the Google app": "GSA/388.0.773459078",
 };
 
-// Each device and browser, with the device the welcome reads and the steps it shows.
-/** @type {{ name: string, agent: string, platform?: string, device: string, steps: { step: string, note?: string }[] }[]} */
+// Each device and browser, with the device the welcome reads and the steps it and the settings'
+// box show.
+/**
+ * @type {{
+ *   name: string,
+ *   agent: string,
+ *   platform?: string,
+ *   screen?: { width: number, height: number },
+ *   device: string,
+ *   steps: { icon?: string, step: string, note?: string }[],
+ *   tip: string,
+ * }[]}
+ */
 const DEVICES = [
   ...Object.entries(OTHER_IPHONE_BROWSERS).map(([browser, token]) => ({
     name: `${browser} on an iPhone`,
     agent: SAFARI_26.replace(" Mobile/", ` ${token} Mobile/`),
     device: "ios",
     steps: SHARE_STEPS,
+    tip: SHARE_TIP,
   })),
   {
     name: "Safari 26 on an iPhone",
     agent: SAFARI_26,
     device: "ios-share-in-menu",
     steps: MENU_STEPS,
+    tip: MENU_TIP,
   },
   {
     name: "Safari 26.1",
     agent: writeSafariAgent("Version/26.1"),
     device: "ios-share-in-menu",
     steps: MENU_STEPS,
+    tip: MENU_TIP,
   },
   {
     name: "Safari 27",
     agent: writeSafariAgent("Version/27.0"),
     device: "ios-share-in-menu",
     steps: MENU_STEPS,
+    tip: MENU_TIP,
   },
   {
     name: "Safari 18 on an iPhone",
-    agent: OLDER_IPHONE.userAgent,
+    agent: OLDER_IPHONE_AGENT,
     device: "ios",
     steps: SHARE_STEPS,
+    tip: SHARE_TIP,
   },
   {
     name: "an iPhone without Safari's version",
     agent: writeSafariAgent(""),
     device: "ios",
     steps: SHARE_STEPS,
+    tip: SHARE_TIP,
   },
   {
     name: "Safari 26 on an iPad",
     agent: IPAD_AGENT,
     platform: "MacIntel",
+    screen: IPAD_SCREEN,
     device: "ios",
     steps: SHARE_STEPS,
+    tip: SHARE_TIP,
+  },
+  {
+    name: "Safari 26 on an iPhone asking for the desktop site",
+    agent: IPAD_AGENT,
+    platform: "MacIntel",
+    device: "ios-share-in-menu",
+    steps: MENU_STEPS,
+    tip: MENU_TIP,
   },
   {
     name: "Chrome on Android",
     agent: ANDROID_AGENT,
     device: "android",
-    steps: [{ step: "Tap [menu-glyph] Menu" }, { step: "Tap Add to Home screen" }],
+    steps: ANDROID_STEPS,
+    tip: ANDROID_TIP,
   },
 ];
 
-test("only Safari 26 or later on an iPhone starts at the menu by the address bar", () => {
-  for (const { name, agent, platform, device, steps } of DEVICES)
-    assert.deepEqual(readStepsFor(agent, { platform }), { device, steps }, name);
+test("only Safari 26 or later on an iPhone starts at the menu by the address bar, in the welcome and the settings' box", () => {
+  for (const { name, agent, platform, screen, device, steps, tip } of DEVICES)
+    assert.deepEqual(
+      readStepsFor(agent, { platform, screen }),
+      { device, steps, tip: `${tip}. ${HOME_SCREEN_BENEFIT}.` },
+      name,
+    );
 });

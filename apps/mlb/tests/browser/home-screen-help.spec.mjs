@@ -2,7 +2,6 @@ import {
   ANDROID_PHONE,
   IPAD_AGENT,
   IPHONE,
-  OLDER_IPHONE,
   WIDE_IPHONE,
   useIpad,
 } from "../../../../tests/browser/devices.mjs";
@@ -14,7 +13,6 @@ import {
   checkMenuDots,
   checkNoHelpWithoutTouch,
   checkPickKeepsWelcome,
-  checkShareFirst,
   checkRiseAfterEarlyClose,
   checkWelcomeRises,
   checkWelcomeClosesOnTap,
@@ -98,10 +96,6 @@ test.describe("on an iPad, in the browser", () => {
   }) => {
     await checkCaretPlaceOnTablet({ page, openApp, openSettings });
   });
-
-  test("the steps start at Share, which an iPad's toolbar shows", async ({ page }) => {
-    await checkShareFirst({ page, openApp, openSettings });
-  });
 });
 
 test.describe("on an iPad with a trackpad, in the browser", () => {
@@ -121,13 +115,5 @@ test.describe("on an Android phone, in the browser", () => {
     page,
   }) => {
     await checkMenuDots({ page, openApp, openSettings });
-  });
-});
-
-test.describe("on an iPhone on Safari 18, in the browser", () => {
-  test.use(OLDER_IPHONE);
-
-  test("the steps start at Share, which Safari's toolbar shows", async ({ page }) => {
-    await checkShareFirst({ page, openApp, openSettings });
   });
 });

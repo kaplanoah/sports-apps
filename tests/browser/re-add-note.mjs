@@ -1,6 +1,6 @@
 import { expect } from "@playwright/test";
 import { EASE_HALFWAY_MS, finishTimedAnimations, listAnimations } from "./animations.mjs";
-import { ANDROID_AGENT, IPHONE_AGENT } from "./devices.mjs";
+import { ANDROID_AGENT, IPHONE } from "./devices.mjs";
 import { LOCKED_PAGE_PATH, matchPath } from "./harness.mjs";
 import { listLowContrastText } from "./contrast.mjs";
 import { WELCOME } from "./home-screen-help.mjs";
@@ -849,13 +849,7 @@ export async function checkReAddHandoff(app) {
   await expect(link).toHaveAttribute("href", buildHandoffLink("dark"));
   const safariAddress = (await link.getAttribute("href")).replace("x-safari-", "");
 
-  const safari = await browser.newContext({
-    userAgent: IPHONE_AGENT,
-    viewport: { width: 390, height: 844 },
-    hasTouch: true,
-    isMobile: true,
-    reducedMotion: "reduce",
-  });
+  const safari = await browser.newContext({ ...IPHONE, reducedMotion: "reduce" });
   const safariPage = await safari.newPage();
   await serveLockedApp(safariPage, { accessCode: "FASTBREAK" });
   await safariPage.goto(safariAddress);
