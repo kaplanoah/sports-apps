@@ -129,8 +129,8 @@ export default [
   },
   {
     // Markup reaches the page only through setHtml, which escapes whatever html`` didn't build,
-    // and only html.js marks text as markup, so nothing reaches the page unescaped. Lists of facts
-    // join only through joinWithSeparator, so they all read the same way.
+    // and page code never imports Markup, so it can't mark text as markup by mistake. Lists of
+    // facts join only through joinWithSeparator, so they all read the same way.
     // show-last-drawn.js only puts back markup setHtml wrote.
     files: ["apps/*/page/js/**/*.js", "shared/page/**/*.js"],
     ignores: ["shared/page/html.js", "shared/page/show-last-drawn.js"],
