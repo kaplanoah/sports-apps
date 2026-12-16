@@ -1,3 +1,5 @@
+import { createTeamFinder } from "#shared/team-finder.js";
+
 // Keyed by the league's own three-letter codes. `id` is the league's team ID, which its
 // standings name teams by, and `espnId` is ESPN's, which the backup scores name teams by. Colors
 // are the top and bottom of the team's dot, in the shades of its own logo, and `dotSplit` is the
@@ -196,12 +198,5 @@ export const TEAMS = {
   },
 };
 
-const CODE_BY_ID = new Map(Object.entries(TEAMS).map(([code, team]) => [team.id, code]));
-
-/** @param {number} id */
-export const findTeamCode = (id) => CODE_BY_ID.get(Number(id)) ?? null;
-
-const CODE_BY_ESPN_ID = new Map(Object.entries(TEAMS).map(([code, team]) => [team.espnId, code]));
-
-/** @param {number | string} espnId */
-export const findTeamCodeByEspnId = (espnId) => CODE_BY_ESPN_ID.get(Number(espnId)) ?? null;
+export const findTeamCode = createTeamFinder(TEAMS, "id");
+export const findTeamCodeByEspnId = createTeamFinder(TEAMS, "espnId");

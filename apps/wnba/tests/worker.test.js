@@ -18,7 +18,8 @@ import {
 } from "../worker/src/adapters/lead.js";
 import { describePreview } from "../worker/src/adapters/preview.js";
 import { describeSnapshotStatus, listFeedFailures } from "../worker/src/season-updater.js";
-import { NETWORKS_MS, createSnapshotLoader, describeFailures } from "../worker/src/snapshot.js";
+import { createSnapshotLoader, describeFailures } from "../worker/src/snapshot.js";
+import { ESPN_MONTH_READ_MS } from "../../../shared/worker/espn-months.js";
 import { trimNetworkAnswer } from "../../../shared/worker/espn-adapter.js";
 import { ESPN, readAfternoonEspn, SEP_30 } from "./espn-fixtures.js";
 import { moveScheduleToNextSeason } from "./next-season-fixtures.js";
@@ -41,7 +42,7 @@ const RESPONSES = AFTERNOON.responses;
 
 // ESPN's scoreboards and standings for the 2026 season.
 const ESPN_SEASON = JSON.parse(
-  readFileSync(`${import.meta.dirname}/fixtures/2026-12-15-espn-season.json`, "utf8"),
+  readFileSync(`${import.meta.dirname}/fixtures/2026-12-16-espn-season.json`, "utf8"),
 );
 
 // Where ESPN says the afternoon's games, and the day before's, were on.
@@ -104,7 +105,7 @@ for (const isWarm of [false, true]) {
     let now = NOW;
     const loader = createSnapshotLoader({ fetchImpl: league.fetchImpl, now: () => now });
     const first = isWarm ? await loader.loadSnapshot(2026) : null;
-    if (isWarm) now += NETWORKS_MS + 1;
+    if (isWarm) now += ESPN_MONTH_READ_MS + 1;
     for (const answer of Object.values(espn))
       for (const event of answer.events) {
         event.competitions[0].date = "unreadable-date";
@@ -869,22 +870,24 @@ test("network listing budgets, failures and finalized answers survive loader res
   const first = await restart().loadSnapshot(2026);
   assert.equal(league.countReads("networks"), 2);
   const saved = (await storage.get("networks:202610")).data;
-  assert.deepEqual(Object.keys(saved.events[0]).sort(), ["competitions", "date", "id"]);
+  assert.deepEqual(Object.keys(saved.events[0]).sort(), ["competitions", "date", "id", "season"]);
   assert.deepEqual(Object.keys(saved.events[0].competitions[0]).sort(), [
     "broadcasts",
     "competitors",
     "date",
     "neutralSite",
+    "notes",
     "series",
     "status",
     "timeValid",
+    "type",
     "venue",
   ]);
   now += HOUR_MS;
   await restart().loadSnapshot(2026);
   assert.equal(league.countReads("networks"), 2);
   refuse.networks = "error";
-  now += NETWORKS_MS;
+  now += ESPN_MONTH_READ_MS;
   const failed = await restart().loadSnapshot(2026);
   assert.equal(league.countReads("networks"), 3);
   assert.ok(failed.failures.networks);
@@ -897,67 +900,73 @@ test("network listing budgets, failures and finalized answers survive loader res
   assert.equal(league.countReads("networks"), 3);
   assert.equal(kept.failures.networks, failed.failures.networks);
   delete refuse.networks;
-  now += NETWORKS_MS;
+  now += ESPN_MONTH_READ_MS;
   const recovered = await restart().loadSnapshot(2026);
   assert.equal(league.countReads("networks"), 4);
   assert.equal(recovered.failures.networks, undefined);
 });
 
-for (const failsFirst of [false, true]) {
-  test(`an ended month saved without event IDs refreshes across restarts${failsFirst ? " after a failed upgrade" : " once"}`, async () => {
-    /** @type {Record<string, "page" | "error">} */
-    const refuse = {};
-    const league = createLeague({ refuse });
-    const storage = createMemoryStorage();
-    let now = Date.parse("2026-10-05T16:00:00Z");
-    const restart = () =>
-      createSnapshotLoader({ fetchImpl: league.fetchImpl, storage, now: () => now });
-    const first = await restart().loadSnapshot(2026);
-    const month = "202609";
-    const request = NETWORKS_REQUEST(month);
-    const legacy = trimNetworkAnswer(ESPN_SCOREBOARD.answers[request]);
-    for (const event of legacy.events) delete event.id;
-    await storage.put(`networks:${month}`, {
-      readAt: now,
-      answeredAt: now,
-      data: legacy,
-      failure: null,
-    });
-    const countMonthReads = () => league.reads.filter((read) => read.url === request).length;
-    const before = countMonthReads();
-    if (failsFirst) refuse.networks = "error";
-    let updated = await restart().loadSnapshot(2026);
-    assert.equal(countMonthReads(), before + 1);
-    if (failsFirst) {
-      assert.ok(updated.failures.networks);
-      assert.deepEqual(
-        updated.games.map((game) => game.networks),
-        first.games.map((game) => game.networks),
-      );
-      now += NETWORKS_MS - 1;
-      await restart().loadSnapshot(2026);
+const OLD_MONTHS = [
+  { name: "without event IDs", edition: undefined, field: "id" },
+  { name: "without ESPN's part of the season", edition: 2, field: "season" },
+];
+
+for (const oldMonth of OLD_MONTHS)
+  for (const failsFirst of [false, true])
+    test(`an ended month saved ${oldMonth.name} refreshes across restarts${failsFirst ? " after a failed upgrade" : " once"}`, async () => {
+      /** @type {Record<string, "page" | "error">} */
+      const refuse = {};
+      const league = createLeague({ refuse });
+      const storage = createMemoryStorage();
+      let now = Date.parse("2026-10-05T16:00:00Z");
+      const restart = () =>
+        createSnapshotLoader({ fetchImpl: league.fetchImpl, storage, now: () => now });
+      const first = await restart().loadSnapshot(2026);
+      const month = "202609";
+      const request = NETWORKS_REQUEST(month);
+      const legacy = trimNetworkAnswer(ESPN_SCOREBOARD.answers[request]);
+      for (const event of legacy.events) delete event[oldMonth.field];
+      await storage.put(`networks:${month}`, {
+        edition: oldMonth.edition,
+        readAt: now,
+        answeredAt: now,
+        data: legacy,
+        failure: null,
+      });
+      const countMonthReads = () => league.reads.filter((read) => read.url === request).length;
+      const before = countMonthReads();
+      if (failsFirst) refuse.networks = "error";
+      let updated = await restart().loadSnapshot(2026);
       assert.equal(countMonthReads(), before + 1);
-      delete refuse.networks;
-      now += 1;
-      updated = await restart().loadSnapshot(2026);
-      assert.equal(countMonthReads(), before + 2);
-    }
-    const eventIds = new Set(ESPN_SCOREBOARD.answers[request].events.map((event) => event.id));
-    const { ctx } = createDurableObjectContext();
-    const store = new SeasonStore(ctx, {}, { now: () => now });
-    await store.saveSeason(updated);
-    const matches = (await store.docs.list("espnMatches")).filter((match) =>
-      eventIds.has(match.eventId),
-    );
-    assert.ok(matches.length > 0);
-    for (const match of matches)
-      assert.equal(await store.identities.lookup.read("game", "espn", match.eventId), match.id);
-    const completedReads = countMonthReads();
-    now += 24 * HOUR_MS;
-    await restart().loadSnapshot(2026, { verify: true });
-    assert.equal(countMonthReads(), completedReads);
-  });
-}
+      if (failsFirst) {
+        assert.ok(updated.failures.networks);
+        assert.deepEqual(
+          updated.games.map((game) => game.networks),
+          first.games.map((game) => game.networks),
+        );
+        now += ESPN_MONTH_READ_MS - 1;
+        await restart().loadSnapshot(2026);
+        assert.equal(countMonthReads(), before + 1);
+        delete refuse.networks;
+        now += 1;
+        updated = await restart().loadSnapshot(2026);
+        assert.equal(countMonthReads(), before + 2);
+      }
+      const eventIds = new Set(ESPN_SCOREBOARD.answers[request].events.map((event) => event.id));
+      const { ctx } = createDurableObjectContext();
+      const store = new SeasonStore(ctx, {}, { now: () => now });
+      await store.saveSeason(updated);
+      const matches = (await store.docs.list("espnMatches")).filter((match) =>
+        eventIds.has(match.eventId),
+      );
+      assert.ok(matches.length > 0);
+      for (const match of matches)
+        assert.equal(await store.identities.lookup.read("game", "espn", match.eventId), match.id);
+      const completedReads = countMonthReads();
+      now += 24 * HOUR_MS;
+      await restart().loadSnapshot(2026, { verify: true });
+      assert.equal(countMonthReads(), completedReads);
+    });
 
 test("without ESPN's scoreboard, the games still show, with nowhere to watch them", async () => {
   const league = createLeague({ refuse: { networks: "error" } });

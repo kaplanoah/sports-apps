@@ -2,7 +2,7 @@ import fs from "node:fs";
 import path from "node:path";
 import { ESPN_SITE } from "../../worker/src/adapters/wnba.js";
 import { TEAMS } from "../../page/js/teams.js";
-import { fetchEspnJson, recordEspnGame } from "./espn-recording.js";
+import { fetchEspnJsonAsWorker, recordEspnGame } from "./espn-recording.js";
 
 // Records what the box score reads from ESPN while the league doesn't answer, for the games whose
 // league box scores 2026-10-01-games.json holds: each day's scoreboard and each game's summary,
@@ -71,7 +71,7 @@ const trimSummary = ({ header, boxscore, plays }) => ({
 });
 
 async function recordRoster({ espnId }) {
-  const { athletes } = await fetchEspnJson(`${ESPN_SITE}/teams/${espnId}/roster`);
+  const { athletes } = await fetchEspnJsonAsWorker(`${ESPN_SITE}/teams/${espnId}/roster`);
   return athletes.map(({ displayName }) => displayName);
 }
 

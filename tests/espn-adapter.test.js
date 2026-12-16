@@ -10,12 +10,10 @@ import {
   readNetworkGame,
   fetchInjuryReport,
   listReportedPlayers,
-  nameEspnStandingsRequest,
   nameInjuryReportRequest,
   readBackupGames,
+  listEspnSeasonGames,
   readEspnSeasonGames,
-  readEspnStandings,
-  trimEspnStandings,
   trimNetworkAnswer,
 } from "../shared/worker/espn-adapter.js";
 
@@ -196,7 +194,7 @@ test("each league injury report has its own address", () => {
   );
 });
 
-const SEASON = readRecorded("2026-12-15-espn-season");
+const SEASON = readRecorded("2026-12-16-espn-season");
 const PLAYOFF_ID = "401918022";
 
 /** @param {any} answer @param {string} id */
@@ -205,7 +203,7 @@ const findEvent = (answer, id) => answer.events.find((/** @type {any} */ event) 
 test("ESPN's season scoreboards read each game's place, time, state, and series wins, by ESPN's ids", () => {
   const months = Object.values(SEASON.months);
   const { records, rejected } = readEspnSeasonGames(months, findTeamCodeByEspnId);
-  assert.equal(rejected, 0);
+  assert.equal(rejected.size, 0);
   assert.equal(records.length, months.flatMap((month) => month.events).length);
   assert.deepEqual(
     records.find((game) => game.id === PLAYOFF_ID),
@@ -226,6 +224,47 @@ test("ESPN's season scoreboards read each game's place, time, state, and series 
   const regular = records.find((game) => game.start < "2026-09-21");
   assert.ok(regular);
   assert.deepEqual([regular.home.seriesWins, regular.away.seriesWins], [null, null]);
+});
+
+test("a league reads each season game with ESPN's part of the season, kind of game, and game number, kept when the month is trimmed", () => {
+  const month = structuredClone(SEASON.months["202610"]);
+  const event = findEvent(month, PLAYOFF_ID);
+  event.season = { type: 3 };
+  Object.assign(event.competitions[0], {
+    type: { abbreviation: "SEMI" },
+    notes: [
+      { type: "event", headline: "Semifinals - Game 3" },
+      { type: "event", headline: "private-payload" },
+    ],
+  });
+  /** @type {(answer: any) => any} */
+  const readFacts = (answer) =>
+    readEspnSeasonGames([answer], findTeamCodeByEspnId, (game, facts) => ({
+      ...game,
+      facts,
+    })).records.find((game) => game.id === PLAYOFF_ID).facts;
+  for (const answer of [month, trimNetworkAnswer(month)])
+    assert.deepEqual(readFacts(answer), {
+      seasonType: 3,
+      competitionType: "SEMI",
+      gameNumber: 3,
+    });
+  assert.deepEqual(findEvent(trimNetworkAnswer(month), PLAYOFF_ID).competitions[0].notes, [
+    { headline: "Semifinals - Game 3" },
+  ]);
+  delete event.season;
+  Object.assign(event.competitions[0], { type: undefined, notes: [] });
+  assert.deepEqual(readFacts(month), { seasonType: null, competitionType: null, gameNumber: null });
+});
+
+test("a season game its league can't read is counted and left out, and the rest still read", () => {
+  const month = SEASON.months["202610"];
+  const { records, rejected } = readEspnSeasonGames([month], findTeamCodeByEspnId, (game) => {
+    if (game.id === PLAYOFF_ID) throw new Error("unreadable");
+    return game;
+  });
+  assert.equal(rejected.size, 1);
+  assert.equal(records.length, month.events.length - 1);
 });
 
 test("a season game's score reads whether ESPN sends it as text or a number, and one it gives no score for reads as none", () => {
@@ -253,9 +292,16 @@ test("a season game ESPN's scoreboard can't say is counted and left out, and the
   const month = structuredClone(SEASON.months["202610"]);
   findEvent(month, PLAYOFF_ID).competitions[0].date = "private-payload";
   const { records, rejected } = readEspnSeasonGames([month], findTeamCodeByEspnId);
-  assert.equal(rejected, 1);
+  assert.equal(rejected.size, 1);
   assert.equal(records.length, month.events.length - 1);
   assert.ok(!records.some((game) => game.id === PLAYOFF_ID));
+});
+
+test("a season game ESPN's month and day scoreboards both can't say is counted once", () => {
+  const month = structuredClone(SEASON.months["202610"]);
+  findEvent(month, PLAYOFF_ID).competitions[0].date = "private-payload";
+  const day = { events: [findEvent(month, PLAYOFF_ID)] };
+  assert.equal(listEspnSeasonGames([month], [day], findTeamCodeByEspnId).rejected, 1);
 });
 
 test("a game ESPN postponed or canceled, which it marks over but not completed, reads as yet to be played", () => {
@@ -302,89 +348,33 @@ test("ESPN's scores standing in for the league's carry each playoff team's serie
   );
 });
 
-test("ESPN's standings read one row for each team, under its conference or league-wide", () => {
-  const league = readEspnStandings(SEASON.standings.league, findTeamCodeByEspnId);
-  const conferences = readEspnStandings(SEASON.standings.conferences, findTeamCodeByEspnId);
-  assert.deepEqual([league.rejected, conferences.rejected], [0, 0]);
-  assert.equal(league.rows.length, 15);
-  assert.deepEqual(
-    conferences.rows.map((row) => row.team).sort(),
-    league.rows.map((row) => row.team).sort(),
+test("only a game ESPN puts in its playoffs keeps the series wins ESPN hangs on every game two teams play", () => {
+  const months = Object.values(SEASON.months);
+  const games = readEspnSeasonGames(months, findTeamCodeByEspnId).records;
+  const backups = readBackupGames({ answers: months }, findTeamCodeByEspnId);
+  const events = months.flatMap((month) => month.events);
+  const outside = events.filter((event) => event.season.type !== 3 && event.competitions[0].series);
+  assert.ok(outside.length);
+  /** @param {any} event */
+  const readSeriesWins = (event) =>
+    [games.find((game) => game.id === event.id), backups[events.indexOf(event)]].map((game) => [
+      game?.home.seriesWins,
+      game?.away.seriesWins,
+    ]);
+  for (const event of outside)
+    assert.deepEqual(readSeriesWins(event), [
+      [null, null],
+      [null, null],
+    ]);
+  const playoff = findEvent(SEASON.months["202610"], PLAYOFF_ID);
+  assert.deepEqual(readSeriesWins(playoff), [
+    [2, 1],
+    [2, 1],
+  ]);
+  const unmarked = structuredClone(SEASON.months["202610"]);
+  delete findEvent(unmarked, PLAYOFF_ID).season;
+  const [game] = readEspnSeasonGames([unmarked], findTeamCodeByEspnId).records.filter(
+    (record) => record.id === PLAYOFF_ID,
   );
-  assert.deepEqual(new Set(league.rows.map((row) => row.group)), new Set([null]));
-  assert.deepEqual(conferences.rows.filter((row) => row.group === "Eastern Conference").length, 7);
-  assert.deepEqual(league.rows[0], {
-    team: "MIN",
-    group: null,
-    seed: 1,
-    wins: 33,
-    losses: 11,
-    gamesBack: 0,
-    clincher: "*",
-    streak: "W 1",
-    lastTen: "6-4",
-    pointsFor: 90.8,
-    pointsAgainst: 83.7,
-    pointDifferential: 316,
-    home: "15-7",
-    road: "18-4",
-  });
-});
-
-test("a standings row for a team the league doesn't know is counted and left out", () => {
-  const answer = structuredClone(SEASON.standings.league);
-  answer.standings.entries[0].team.id = "999";
-  const { rows, rejected } = readEspnStandings(answer, findTeamCodeByEspnId);
-  assert.equal(rejected, 1);
-  assert.equal(rows.length, 14);
-  assert.ok(!rows.some((row) => row.team === "MIN"));
-});
-
-test('a standings stat ESPN leaves blank, writes as "-", or gives no text for reads as none', () => {
-  const answer = structuredClone(SEASON.standings.league);
-  const [entry] = answer.standings.entries;
-  const setStat = (/** @type {string} */ name, /** @type {unknown} */ displayValue) => {
-    entry.stats.find((/** @type {any} */ stat) => stat.name === name).displayValue = displayValue;
-  };
-  setStat("clincher", "-");
-  setStat("streak", " ");
-  setStat("Home", undefined);
-  setStat("avgPointsFor", null);
-  setStat("avgPointsAgainst", " ");
-  setStat("playoffSeed", "-");
-  const team = findTeamCodeByEspnId(String(entry.team.id));
-  const row = readEspnStandings(answer, findTeamCodeByEspnId).rows.find(
-    (read) => read.team === team,
-  );
-  assert.ok(row);
-  assert.deepEqual(
-    [row.clincher, row.streak, row.home, row.pointsFor, row.pointsAgainst, row.seed],
-    [null, null, null, null, null, null],
-  );
-  assert.equal(row.gamesBack, 0);
-});
-
-test("trimmed standings keep only what the reader reads, and read the same", () => {
-  for (const answer of [SEASON.standings.league, SEASON.standings.conferences]) {
-    const padded = structuredClone(answer);
-    const [entry] = padded.standings?.entries ?? padded.children[0].standings.entries;
-    entry.team.logo = "private-payload";
-    entry.stats.push({ name: "divisionWinPercent", displayValue: "private-payload" });
-    const trimmed = trimEspnStandings(padded);
-    assert.deepEqual(trimmed, answer);
-    assert.deepEqual(trimEspnStandings(trimmed), trimmed);
-    assert.deepEqual(
-      readEspnStandings(trimmed, findTeamCodeByEspnId),
-      readEspnStandings(padded, findTeamCodeByEspnId),
-    );
-  }
-});
-
-test("each league's standings have their own address, league-wide or by conference", () => {
-  const site = "https://site.api.espn.com/apis/v2/sports/basketball/wnba/standings?season=2026";
-  assert.equal(nameEspnStandingsRequest("basketball/wnba", 2026), site);
-  assert.equal(
-    nameEspnStandingsRequest("basketball/wnba", 2026, { isLeagueWide: true }),
-    `${site}&level=1`,
-  );
+  assert.deepEqual([game.home.seriesWins, game.away.seriesWins], [null, null]);
 });

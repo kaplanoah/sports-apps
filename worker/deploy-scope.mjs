@@ -9,7 +9,7 @@
 // runs it, whether or not a Worker deploys, and the production deploy never does.
 import { execFileSync } from "node:child_process";
 import { fileURLToPath } from "node:url";
-import { isService } from "./apps.mjs";
+import { isService, listWorkers } from "./apps.mjs";
 
 // What only configures the repository's checks, or what nothing runs, like the license, which
 // neither a deploy nor a browser test needs.
@@ -21,7 +21,7 @@ export const CONFIG_ONLY_FILES = new Set([
   ".githooks/check-push.mjs",
   ".prettierignore",
   "eslint.config.mjs",
-  "knip.json",
+  "knip.config.mjs",
   "stryker.config.mjs",
   "tests/time-zone-sensitive.json",
   "tsconfig.json",
@@ -168,15 +168,17 @@ const readWorkerFolder = (path) => path.match(/^(?:apps|services)\/([^/]+)\//)?.
 // service's.
 const SERVICE_CONFIG = /^services\/[^/]+\/worker\/wrangler\.toml$/;
 
+// A league's folder holds no Worker until its page PR adds the Worker's config, so the backend it
+// merges first deploys nothing.
 /**
  * @param {string} path
  * @param {string} [worker] with none, whether the path deploys any Worker
  */
 const isForWorker = (path, worker) => {
   const folder = readWorkerFolder(path);
-  return (
-    !worker || !folder || folder === worker || (SERVICE_CONFIG.test(path) && !isService(worker))
-  );
+  if (SERVICE_CONFIG.test(path)) return !worker || folder === worker || !isService(worker);
+  if (!folder) return true;
+  return worker ? folder === worker : listWorkers().includes(folder);
 };
 
 /**

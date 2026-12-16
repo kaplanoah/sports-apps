@@ -182,6 +182,12 @@ export const EspnSeasonGame = EspnGameState.extend({
   arena: z.object({ name: z.string(), city: z.string(), state: z.string() }).nullable(),
   isNeutral: z.boolean(),
 });
+export const EspnCompetitionGame = EspnSeasonGame.extend({
+  phase: z.enum(["preseason", "regular", "play-in", "playoffs"]),
+  isCupFinal: z.boolean(),
+  round: NullableCount,
+  number: NullableCount,
+});
 const RecordText = z
   .string()
   .regex(/^\d+-\d+$/)

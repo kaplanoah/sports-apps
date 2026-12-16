@@ -1,7 +1,21 @@
-{
-  "$schema": "https://unpkg.com/knip@6/schema.json",
-  "stryker": false,
-  "entry": [
+// Knip fails on unused files, exports, and types everywhere but in a league with no Worker yet,
+// since its backend merges first, before the page that will use it. The page PR adds the league's
+// Worker config, which ends the allowance, and knip checks its code as every other league's.
+import { listLeaguesWithoutWorker } from "./worker/apps.mjs";
+
+/** @type {("files" | "exports" | "types" | "nsExports" | "nsTypes")[]} */
+const UNUSED_CODE = ["files", "exports", "types", "nsExports", "nsTypes"];
+
+/** @param {URL} [appsRoot] the folder that holds every app's */
+export const listUnusedCodeAllowances = (appsRoot) =>
+  Object.fromEntries(
+    listLeaguesWithoutWorker(appsRoot).map((app) => [`apps/${app}/**`, UNUSED_CODE]),
+  );
+
+/** @satisfies {import("knip").KnipConfig} */
+export default {
+  stryker: false,
+  entry: [
     "stryker.config.mjs",
     "tests/no-network.js",
     "apps/*/page/js/app.js",
@@ -32,9 +46,9 @@
     "apps/*/tests/browser/**/*.spec.mjs",
     "apps/*/tests/fixtures/record*.js",
     ".claude/hooks/*.mjs",
-    ".githooks/*.mjs"
+    ".githooks/*.mjs",
   ],
-  "project": [
+  project: [
     "apps/*/page/js/**/*.js",
     "apps/*/worker/**/*.{js,mjs}",
     "apps/*/tests/**/*.{js,mjs}",
@@ -44,9 +58,10 @@
     "tests/**/*.{js,mjs}",
     "*.mjs",
     ".claude/hooks/*.mjs",
-    ".githooks/*.mjs"
+    ".githooks/*.mjs",
   ],
-  "ignore": ["apps/*/page/js/sortable.min.js"],
-  "ignoreBinaries": ["jq", "codex", "openssl"],
-  "ignoreDependencies": ["cloudflare"]
-}
+  ignore: ["apps/*/page/js/sortable.min.js"],
+  ignoreBinaries: ["jq", "codex", "openssl"],
+  ignoreDependencies: ["cloudflare"],
+  ignoreIssues: listUnusedCodeAllowances(),
+};

@@ -10,7 +10,7 @@ import { findDeployedChanges } from "./deploy-scope.mjs";
 
 // Each Worker's version at the commit its count starts from, so a change to how merges count never
 // moves a version that already shipped. A Worker not listed counts from FIRST_VERSION at the merge
-// that added its folder.
+// that added its config, so a league's backend, merged before its page, moves no version.
 const BASELINES = {
   mlb: { commit: "3cf716ccf7c056c3e598a7e4ce82c0c591ac210c", version: "2.32.2" },
   wnba: { commit: "3cf716ccf7c056c3e598a7e4ce82c0c591ac210c", version: "1.14.1" },
@@ -143,7 +143,7 @@ function findBaseline(worker, git, servicesRoot) {
     "--reverse",
     "--format=%H",
     "--",
-    findWorkerFolder(worker, servicesRoot),
+    `${findWorkerFolder(worker, servicesRoot)}worker/wrangler.toml`,
   ])
     .split("\n")
     .filter(Boolean);

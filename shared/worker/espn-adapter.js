@@ -8,17 +8,17 @@ import {
   BasketballBoxScore,
   EspnGameState,
   EspnSeasonGame,
-  EspnStandingsRow,
   GameListing,
   validateSportsData,
 } from "./sports-schema.js";
 import { fetchFeedJson } from "./upstream.js";
 import { readEasternDay } from "#shared/days.js";
+import { hasBothTeams, mapById } from "#shared/nearest-games.js";
 import { readStoryLead } from "./story-lead.js";
+import { readClockSeconds } from "./basketball-season.js";
 
 export const ESPN_VENDOR = "espn";
 const ESPN_SITE = "https://site.api.espn.com/apis/site/v2/sports";
-const ESPN_STANDINGS = "https://site.api.espn.com/apis/v2/sports";
 // ESPN answers any caller, so it needs only to be asked for JSON.
 const JSON_HEADERS = { accept: "application/json" };
 // ESPN's word for a detail it doesn't know.
@@ -175,8 +175,7 @@ function readEspnStatus(status) {
 
 /** @param {any} event */
 function readBackupGame(event, findTeam) {
-  const competition = event.competitions?.[0] ?? {};
-  const { start, home, away } = readEspnEvent(event, readSeriesSides(competition.series), findTeam);
+  const { competition, start, home, away } = readEspnEvent(event, readSeriesSides(event), findTeam);
   return validateSportsData(EspnGameState, {
     start,
     ...readEspnStatus(competition.status ?? event.status),
@@ -185,12 +184,22 @@ function readBackupGame(event, findTeam) {
   });
 }
 
-// ESPN's series on a game counts each team's wins by the team's ESPN id. Only a playoff game has
-// one, so a regular season game's sides have no series wins.
-/** @param {any} series */
-function readSeriesSides(series) {
+const ESPN_PLAYOFFS = 3;
+
+// ESPN hangs a season's playoff series between two teams on every game they play that season, so
+// only a game ESPN puts in its playoffs keeps its series wins.
+/** @param {any} event */
+const readPlayoffSeries = (event) =>
+  event.season?.type === ESPN_PLAYOFFS ? event.competitions?.[0]?.series : undefined;
+
+// ESPN's series on a game counts each team's wins by the team's ESPN id.
+/** @param {any} event */
+function readSeriesSides(event) {
   const wins = new Map(
-    (series?.competitors ?? []).map((/** @type {any} */ side) => [String(side.id), side.wins]),
+    (readPlayoffSeries(event)?.competitors ?? []).map((/** @type {any} */ side) => [
+      String(side.id),
+      side.wins,
+    ]),
   );
   return (/** @type {any} */ competitor) => {
     const seriesWins = wins.get(String(competitor.id));
@@ -210,8 +219,7 @@ function readEspnArena(venue) {
 
 /** @param {any} event @param {(id: string) => string | null} findTeam */
 function readEspnSeasonGame(event, findTeam) {
-  const competition = event.competitions?.[0] ?? {};
-  const { start, home, away } = readEspnEvent(event, readSeriesSides(competition.series), findTeam);
+  const { competition, start, home, away } = readEspnEvent(event, readSeriesSides(event), findTeam);
   return validateSportsData(EspnSeasonGame, {
     id: event.id == null ? "" : String(event.id),
     start: start ?? null,
@@ -224,19 +232,92 @@ function readEspnSeasonGame(event, findTeam) {
   });
 }
 
-// A season's games from ESPN's scoreboards, by ESPN's ids, counting each game it couldn't read.
-/** @param {any[]} answers @param {(id: string) => string | null} findTeam */
-export function readEspnSeasonGames(answers, findTeam) {
+/**
+ * @typedef {object} EspnCompetitionFacts
+ * @property {number | null} seasonType ESPN's number for the part of the season, like 3 for its
+ *   playoffs
+ * @property {string | null} competitionType ESPN's abbreviation for the kind of game, like a round
+ *   or a final
+ * @property {number | null} gameNumber a series game's number, which only its note's headline gives
+ */
+
+/**
+ * What ESPN says of a game's competition, which a league reads by its own numbers and names.
+ * @param {any} event
+ * @returns {EspnCompetitionFacts}
+ */
+function readEspnCompetitionFacts(event) {
+  const competition = event.competitions?.[0] ?? {};
+  const [, gameNumber] =
+    String(competition.notes?.[0]?.headline ?? "").match(/ - Game (\d+)$/) ?? [];
+  return {
+    seasonType: event.season?.type ?? null,
+    competitionType: competition.type?.abbreviation ?? null,
+    gameNumber: gameNumber === undefined ? null : Number(gameNumber),
+  };
+}
+
+/**
+ * A season's games from ESPN's scoreboards, by ESPN's ids, each as the league reads it with its
+ * competition's facts, and each game it couldn't read, by ESPN's id.
+ * @param {any[]} answers
+ * @param {(id: string) => string | null} findTeam
+ * @param {(game: any, facts: EspnCompetitionFacts) => any} [readLeagueGame]
+ */
+export function readEspnSeasonGames(answers, findTeam, readLeagueGame = (game) => game) {
   const records = [];
-  let rejected = 0;
+  /** @type {Set<unknown>} */
+  const rejected = new Set();
   for (const event of answers.flatMap((answer) => answer?.events ?? [])) {
     try {
-      records.push(readEspnSeasonGame(event, findTeam));
+      records.push(
+        readLeagueGame(readEspnSeasonGame(event, findTeam), readEspnCompetitionFacts(event)),
+      );
     } catch {
-      rejected += 1;
+      rejected.add(event?.id ?? event);
     }
   }
   return { records, rejected };
+}
+
+/** @param {any} side */
+const clearScore = (side) => ({ ...side, score: null });
+
+// A month's copy can be hours old, so only a day read now says where a game under way stands.
+/**
+ * A month's copy of a game as it stood before it began, once it's under way.
+ * @param {any} game
+ */
+const readMonthGame = (game) =>
+  game.state === "live"
+    ? {
+        ...game,
+        state: "pre",
+        status: "",
+        period: null,
+        clock: null,
+        home: clearScore(game.home),
+        away: clearScore(game.away),
+      }
+    : game;
+
+/**
+ * A season's games between two known teams from ESPN's month scoreboards, each as a day scoreboard
+ * read now has it where one lists it, counting once each game that either read couldn't read.
+ * @param {any[]} months
+ * @param {any[]} days
+ * @param {(id: string) => string | null} findTeam
+ * @param {(game: any, facts: EspnCompetitionFacts) => any} [readLeagueGame]
+ */
+export function listEspnSeasonGames(months, days, findTeam, readLeagueGame) {
+  const monthly = readEspnSeasonGames(months, findTeam, readLeagueGame);
+  const daily = readEspnSeasonGames(days, findTeam, readLeagueGame);
+  const byId = mapById(monthly.records.map(readMonthGame));
+  for (const game of daily.records) byId.set(game.id, game);
+  return {
+    games: [...byId.values()].filter(hasBothTeams),
+    rejected: new Set([...monthly.rejected, ...daily.rejected]).size,
+  };
 }
 
 /** @param {{ answers: any[] } | null | undefined} backup */
@@ -309,16 +390,19 @@ export function readNetworkGame(event, findTeam) {
 export const readNetworkGames = (answers, findTeam) =>
   answers.flatMap((answer) => answer.events ?? []).map((event) => readNetworkGame(event, findTeam));
 
-// A stored month keeps what its games' listings, scores, series and arenas read, without team
-// profiles, leaders, links or media.
+// A stored month keeps what its games' listings, scores, series, arenas and competitions read,
+// without team profiles, leaders, links or media.
 /** @param {any} answer */
 export function trimNetworkAnswer(answer) {
   return {
     events: (answer.events ?? []).map((event) => ({
       id: event.id,
       date: event.date,
+      season: event.season && { type: event.season.type },
       competitions: (event.competitions ?? []).slice(0, 1).map((competition) => ({
         date: competition.date,
+        type: competition.type && { abbreviation: competition.type.abbreviation },
+        notes: competition.notes?.slice(0, 1).map(({ headline }) => ({ headline })),
         ...readGameNumberFacts(competition.gameNumber),
         timeValid: competition.timeValid,
         neutralSite: competition.neutralSite,
@@ -358,17 +442,13 @@ const trimEspnStatus = (status) =>
 
 /** @param {string} sport */
 export const nameEspnSite = (sport) => `${ESPN_SITE}/${sport}`;
-// The league-wide table seeds every team; the default one splits a league into its conferences.
-/** @param {string} sport @param {number} season @param {{ isLeagueWide?: boolean }} [options] */
-export const nameEspnStandingsRequest = (sport, season, { isLeagueWide = false } = {}) =>
-  `${ESPN_STANDINGS}/${sport}/standings?season=${season}${isLeagueWide ? "&level=1" : ""}`;
 /** @param {number} ms */
 export const formatEspnDay = (ms) => readEasternDay(ms).date.replaceAll("-", "");
 /** @param {string} sport @param {string} day */
 export const nameEspnDayRequest = (sport, day) => `${nameEspnSite(sport)}/scoreboard?dates=${day}`;
 /** @param {string} sport @param {string} month */
 export const nameEspnNetworksRequest = (sport, month) =>
-  `${nameEspnSite(sport)}/scoreboard?dates=${month}&limit=200`;
+  `${nameEspnSite(sport)}/scoreboard?dates=${month}&limit=500`;
 /** @param {string} sport @param {string} eventId */
 export const nameEspnSummaryRequest = (sport, eventId) =>
   `${nameEspnSite(sport)}/summary?event=${eventId}`;
@@ -391,13 +471,10 @@ const measurePeriod = (period, rules) =>
  * @param {string} clock
  */
 function countSecondsPlayed(period, clock, rules) {
-  const [minutes, seconds] = String(clock).includes(":")
-    ? String(clock).split(":").map(Number)
-    : [0, Number(clock)];
   const before = Array.from({ length: period - 1 }, (_, index) =>
     measurePeriod(index + 1, rules),
   ).reduce((sum, length) => sum + length, 0);
-  const left = Math.min(measurePeriod(period, rules), minutes * 60 + seconds);
+  const left = Math.min(measurePeriod(period, rules), readClockSeconds(String(clock)));
   return Math.round(before + measurePeriod(period, rules) - left);
 }
 
@@ -698,112 +775,4 @@ export function describeEspnBoxScore(summary, id, index, findTeam) {
     away,
     home,
   });
-}
-
-// ESPN's standings give each number as text too, with "-" where a team has none.
-/** @param {unknown} text */
-function readStandingsNumber(text) {
-  if (typeof text !== "string" || text.trim() === "" || text === "-") return null;
-  const value = Number(text);
-  return Number.isFinite(value) ? value : null;
-}
-
-// ESPN writes a leader's games back as "-".
-/** @param {unknown} text */
-const readGamesBack = (text) => (text === "-" ? 0 : readStandingsNumber(text));
-
-// ESPN writes "-" where a team has nothing, like a clinch it hasn't made.
-/** @param {unknown} text */
-function readStandingsText(text) {
-  const value = typeof text === "string" ? text.trim() : "";
-  return value && value !== "-" ? value : null;
-}
-
-// ESPN writes a streak as "W5", and the league as "W 5".
-/** @param {unknown} text */
-const readStreak = (text) => readStandingsText(text)?.replace(/^([WL])(\d+)$/, "$1 $2") ?? null;
-
-/** @type {[field: string, stat: string, read: (text: unknown) => unknown][]} */
-const STANDINGS_FIELDS = [
-  ["seed", "playoffSeed", readStandingsNumber],
-  ["wins", "wins", readStandingsNumber],
-  ["losses", "losses", readStandingsNumber],
-  ["gamesBack", "gamesBehind", readGamesBack],
-  ["clincher", "clincher", readStandingsText],
-  ["streak", "streak", readStreak],
-  ["lastTen", "Last Ten Games", readStandingsText],
-  ["pointsFor", "avgPointsFor", readStandingsNumber],
-  ["pointsAgainst", "avgPointsAgainst", readStandingsNumber],
-  ["pointDifferential", "pointDifferential", readStandingsNumber],
-  ["home", "Home", readStandingsText],
-  ["road", "Road", readStandingsText],
-];
-
-const STANDINGS_STATS = new Set(STANDINGS_FIELDS.map(([, stat]) => stat));
-
-/** @param {any} entry @param {string | null} group @param {(id: string) => string | null} findTeam */
-function readStandingsEntry(entry, group, findTeam) {
-  const stats = new Map(
-    (entry.stats ?? []).map((/** @type {any} */ stat) => [stat.name, stat.displayValue]),
-  );
-  return validateSportsData(EspnStandingsRow, {
-    team: findTeam(String(entry.team?.id)),
-    group,
-    ...Object.fromEntries(
-      STANDINGS_FIELDS.map(([field, stat, read]) => [field, read(stats.get(stat))]),
-    ),
-  });
-}
-
-/** @param {any} entry */
-const trimStandingsEntry = (entry) => ({
-  team: { id: entry.team?.id },
-  stats: (entry.stats ?? [])
-    .filter((/** @type {any} */ stat) => STANDINGS_STATS.has(stat.name))
-    .map(({ name, displayValue }) => ({ name, displayValue })),
-});
-
-/**
- * ESPN's standings with only what `readEspnStandings` reads, for keeping.
- * @param {any} answer
- */
-export function trimEspnStandings(answer) {
-  if (answer?.standings)
-    return { standings: { entries: (answer.standings.entries ?? []).map(trimStandingsEntry) } };
-  return {
-    children: (answer?.children ?? []).map((/** @type {any} */ child) => ({
-      name: child.name,
-      standings: { entries: (child.standings?.entries ?? []).map(trimStandingsEntry) },
-    })),
-  };
-}
-
-/** @param {any} answer */
-const listStandingsGroups = (answer) =>
-  answer?.standings
-    ? [{ name: null, entries: answer.standings.entries ?? [] }]
-    : (answer?.children ?? []).map((/** @type {any} */ child) => ({
-        name: child.name ?? null,
-        entries: child.standings?.entries ?? [],
-      }));
-
-/**
- * ESPN's standings as one row for each team, each under the group ESPN lists it in, or none in a
- * league-wide table, counting each row it couldn't read.
- * @param {any} answer
- * @param {(id: string) => string | null} findTeam
- */
-export function readEspnStandings(answer, findTeam) {
-  const rows = [];
-  let rejected = 0;
-  for (const group of listStandingsGroups(answer)) {
-    for (const entry of group.entries) {
-      try {
-        rows.push(readStandingsEntry(entry, group.name, findTeam));
-      } catch {
-        rejected += 1;
-      }
-    }
-  }
-  return { rows, rejected };
 }

@@ -12,7 +12,7 @@ import {
 } from "#shared/stamp.js";
 import { isGameToday, readGameDay } from "./days.js";
 import { describeLiveMoment } from "./games-view.js";
-import { isPlayable, isToBePlayed, mapById } from "./nearest-games.js";
+import { hasBothTeams, isPlayable, isToBePlayed, mapById } from "#shared/nearest-games.js";
 import { nameTeam, orderBySeriesWins } from "./series.js";
 import { listSeasonGames } from "./snapshot.js";
 
@@ -28,9 +28,6 @@ const FEED_NAMES = {
   bracket: "the bracket",
   standings: "the standings",
 };
-
-/** @param {Game} game */
-const hasBothTeams = (game) => !!(game.away.team && game.home.team);
 
 /** @param {Game} game */
 const readStart = (game) => Date.parse(game.start ?? "");

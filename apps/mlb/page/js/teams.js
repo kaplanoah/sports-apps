@@ -1,3 +1,5 @@
+import { createTeamFinder } from "#shared/team-finder.js";
+
 // `city` is the place in the club's name, as in "New York Mets", and empty for the Athletics, who
 // name none. `titles` are the seasons the franchise won the World Series, under any name or city, which a
 // tracked season's champion adds to (see listTitles in clubs.js). `firstSeason` is only needed
@@ -352,10 +354,7 @@ export const TEAMS = {
   },
 };
 
-const CLUB_BY_ESPN_ID = new Map(Object.entries(TEAMS).map(([club, team]) => [team.espnId, club]));
-
-/** @param {string | number} espnId */
-export const findClubByEspnId = (espnId) => CLUB_BY_ESPN_ID.get(Number(espnId)) ?? null;
+export const findClubByEspnId = createTeamFinder(TEAMS, "espnId");
 
 export function nameTeam(id) {
   return TEAMS[id] ? TEAMS[id].name : "?";
