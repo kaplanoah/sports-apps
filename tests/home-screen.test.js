@@ -55,7 +55,8 @@ test("the welcome tells a phone, its Home Screen, and an iPhone or iPad as devic
 });
 
 /** @param {string} markup */
-const readIcon = (markup) => /<svg\s+class="([\w-]+)"/.exec(markup)?.[1];
+const listIcons = (markup) =>
+  [...markup.matchAll(/<svg\s+class="([\w-]+)"/g)].map(([, icon]) => icon);
 /**
  * The words between the markup's tags, with its spaces as a browser shows them.
  * @param {string} markup
@@ -64,7 +65,7 @@ const readText = (markup) => removeTags(markup).replace(/\s+/g, " ").trim();
 
 /**
  * Runs the welcome's plain script in a browser's place, as a device with this agent, for the steps
- * it lists, each with its icon's class, and the settings' box's line.
+ * it lists, each with its icon's class, and the settings' box's line with its icons' classes.
  * @param {string} userAgent
  * @param {{ platform?: string, maxTouchPoints?: number, screen?: { width: number, height: number } }} [device]
  */
@@ -77,11 +78,12 @@ function readStepsFor(
   const device = runInContext("readTouchDevice()", context);
   const steps = [...runInContext(`listBrowserSteps("${device}")`, context)].map(
     (/** @type {{ step: string, note?: string }} */ { step, note }) => {
-      const icon = readIcon(step);
+      const [icon] = listIcons(step);
       return { ...(icon && { icon }), step: readText(step), ...(note && { note }) };
     },
   );
-  return { device, steps, tip: readText(runInContext(`writeTipSteps("${device}")`, context)) };
+  const tip = runInContext(`writeTipSteps("${device}")`, context);
+  return { device, steps, tip: readText(tip), tipIcons: listIcons(tip) };
 }
 
 const SAFARI_26 = IPHONE.userAgent;
@@ -192,11 +194,16 @@ const DEVICES = [
   },
 ];
 
-test("only Safari 26 or later on an iPhone starts at the menu by the address bar, in the welcome and the settings' box", () => {
+test("only Safari 26 or later on an iPhone starts at the menu by the address bar, in the welcome and the settings' box, which shows each step's icon", () => {
   for (const { name, agent, platform, screen, device, steps, tip } of DEVICES)
     assert.deepEqual(
       readStepsFor(agent, { platform, screen }),
-      { device, steps, tip: `${tip}. ${HOME_SCREEN_BENEFIT}.` },
+      {
+        device,
+        steps,
+        tip: `${tip}. ${HOME_SCREEN_BENEFIT}.`,
+        tipIcons: steps.flatMap(({ icon }) => (icon ? [icon] : [])),
+      },
       name,
     );
 });
