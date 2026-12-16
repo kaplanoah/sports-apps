@@ -1,10 +1,7 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { fileURLToPath } from "node:url";
-import { ESLint } from "eslint";
-import { REPO_ROOT } from "./repo-files.js";
+import { listLintMessages } from "./lint.js";
 
-const eslint = new ESLint({ cwd: fileURLToPath(REPO_ROOT) });
 const MESSAGE = "Call what the control's listener calls instead of faking a person's input.";
 
 /**
@@ -12,12 +9,8 @@ const MESSAGE = "Call what the control's listener calls instead of faking a pers
  * @param {string} code
  * @param {string} filePath
  */
-async function listSyntheticInputs(code, filePath) {
-  const [result] = await eslint.lintText(code, {
-    filePath: fileURLToPath(new URL(filePath, REPO_ROOT)),
-  });
-  return result.messages.filter((message) => message.message === MESSAGE);
-}
+const listSyntheticInputs = async (code, filePath) =>
+  (await listLintMessages(code, filePath)).filter((message) => message === MESSAGE);
 
 const FAKED = [
   'document.querySelector("button").click();',
