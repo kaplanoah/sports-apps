@@ -31,6 +31,19 @@ body.kbd .contact-file:focus + .contact-secondary {
   outline-offset: 2px;
 }
 
+/* Every filled or outlined button's words center on their capitals: its own words, or the span
+   that holds them beside its icon or spinner. */
+:is(
+  .accent-button,
+  .diagnostics-button,
+  .open-button,
+  .retry-button > span,
+  .read-label,
+  .contact-words
+) {
+  text-box: trim-both cap alphabetic;
+}
+
 /* A press (press.js) shows at once and eases back as it lets go, as an iPhone's controls do. A
    filled button darkens, an outlined one takes some ink, a clip darkens its still and dims its
    words (highlights.css), and every other control fades. A row's button leaves its press to its

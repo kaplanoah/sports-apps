@@ -1011,7 +1011,6 @@ body.kbd .notify-help:focus {
   margin: 0 -1.5px;
   vertical-align: -1.5px;
 }
-/* Its words center on their capitals, as every button's do. */
 .accent-button {
   height: 30px;
   padding: 0 12px;
@@ -1021,7 +1020,6 @@ body.kbd .notify-help:focus {
   color: var(--accent-ink);
   font: inherit;
   align-content: center;
-  text-box: trim-both cap alphabetic;
   cursor: pointer;
 }
 .home-screen-install {

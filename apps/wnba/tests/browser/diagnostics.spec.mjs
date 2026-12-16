@@ -12,7 +12,7 @@ import {
   readLog,
   showDipAndOffViewport,
 } from "../../../../tests/browser/diagnostics-records.mjs";
-import { listButtonsOffCenter } from "../../../../tests/browser/button-centering.mjs";
+import { measureButtonCentering } from "../../../../tests/browser/button-centering.mjs";
 import { listLowContrastTextInEachTheme } from "../../../../tests/browser/contrast.mjs";
 import { RECORD_MS, reloadAndRecord, reloadToRecord } from "./diagnostics-records.mjs";
 
@@ -182,7 +182,9 @@ test("Share report's words center on their capitals", async ({ page }) => {
   await openSettings(page);
   await expect(page.locator("#diagnosticsReport")).toBeVisible();
 
-  expect(await listButtonsOffCenter(page)).toEqual([]);
+  const buttons = await measureButtonCentering(page);
+  expect(buttons.measured).toContain("Share report");
+  expect(buttons.offCenter).toEqual([]);
 });
 
 test("a return to the page is recorded with how long it was away", async ({ page }) => {
