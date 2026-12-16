@@ -671,6 +671,9 @@ export async function checkReAddWelcome(app) {
     "Tap Add to Home Screen",
     `Delete the old ${appName} app`,
   ]);
+  await expect(welcome.locator(".welcome-steps > li").last().locator(".welcome-note")).toHaveText(
+    "Press and hold the older one, not the one you just added, then tap Delete Bookmark",
+  );
   await expect(welcome.getByRole("radio", { name: looks.dark, exact: true })).toBeChecked();
   await expect(safariPage.getByRole("textbox", { name: "Access code" })).toHaveCount(0);
   await checkCardReads(safariPage);

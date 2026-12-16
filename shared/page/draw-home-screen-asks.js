@@ -73,10 +73,6 @@ const listBrowserSteps = (isOnIos) =>
     : [`Tap ${MENU_GLYPH} Menu`, "Tap Add to Home screen"];
 
 /** @param {boolean} isOnIos */
-const writeDeleteNote = (isOnIos) =>
-  isOnIos ? "Press and hold, then tap Delete Bookmark" : "Press and hold, then remove it";
-
-/** @param {boolean} isOnIos */
 const writeTipSteps = (isOnIos) =>
   isOnIos
     ? `Tap ${SHARE_GLYPH} <b>Share</b> then <b>Add to Home Screen</b>. ${BENEFIT}.`
@@ -85,6 +81,13 @@ const writeTipSteps = (isOnIos) =>
 const isFinishingMove = () => readPageMove() !== null;
 
 const isReAdding = () => readPageMove()?.reAdd === true;
+
+// A re-add's two apps share a name, and an icon too where the fan keeps their look.
+/** @param {boolean} isOnIos */
+function writeDeleteNote(isOnIos) {
+  const which = isReAdding() ? " the older one, not the one you just added" : "";
+  return `Press and hold${which}, then ${isOnIos ? "tap Delete Bookmark" : "remove it"}`;
+}
 
 /** @param {string} name */
 function copyChoices(name) {
