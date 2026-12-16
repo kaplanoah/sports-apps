@@ -50,6 +50,27 @@ export function formatClipLength(seconds) {
 const isPlayable = (clip, now) =>
   isWebAddress(clip.video) && !(clip.expiresAt && Date.parse(clip.expiresAt) <= now);
 
+/**
+ * The recap and plays a viewer can still play.
+ * @param {Highlights} highlights
+ * @param {number} now
+ */
+function pickPlayable(highlights, now) {
+  const recap = highlights.recap && isPlayable(highlights.recap, now) ? highlights.recap : null;
+  const plays = (highlights.plays ?? []).filter((clip) => isPlayable(clip, now));
+  return { recap, plays };
+}
+
+/**
+ * The video of each clip the Highlights show.
+ * @param {Highlights} highlights
+ * @param {number} now
+ */
+export function listPlayableVideos(highlights, now) {
+  const { recap, plays } = pickPlayable(highlights, now);
+  return [recap, ...plays].flatMap((clip) => (clip ? [clip.video] : []));
+}
+
 /** @param {Clip} clip */
 function renderStill(clip) {
   const length = formatClipLength(clip.length);
@@ -122,8 +143,7 @@ function renderPlay(clip, describePlay) {
  * @param {number} options.now
  */
 export function renderHighlights(highlights, { describePlay, now }) {
-  const recap = highlights.recap && isPlayable(highlights.recap, now) ? highlights.recap : null;
-  const plays = (highlights.plays ?? []).filter((clip) => isPlayable(clip, now));
+  const { recap, plays } = pickPlayable(highlights, now);
   if (!recap && !highlights.story && plays.length === 0)
     return html`<p class="sheet-message">No highlights for this game yet</p>`;
   return html`${recap && renderRecap(recap)}${highlights.story && renderStory(highlights.story)}${

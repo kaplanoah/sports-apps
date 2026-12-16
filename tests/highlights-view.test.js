@@ -1,7 +1,11 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { noteFailedImage } from "../shared/page/failed-images.js";
-import { formatClipLength, renderHighlights } from "../shared/page/highlights-view.js";
+import {
+  formatClipLength,
+  listPlayableVideos,
+  renderHighlights,
+} from "../shared/page/highlights-view.js";
 import { renderReadButton } from "../shared/page/news-view.js";
 import { stripTags } from "./text.js";
 
@@ -105,6 +109,23 @@ test("a clip whose video isn't a web address leaves the list", () => {
   };
 
   assert.doesNotMatch(readText(renderHighlights(highlights, { describePlay, now: NOW })), /Odd/);
+});
+
+test("the videos to connect to ahead are those of the clips shown, the recap's first", () => {
+  const highlights = {
+    ...HIGHLIGHTS,
+    plays: [
+      describeClip("Taken down", { expiresAt: "2026-10-08T11:00:00Z" }),
+      describeClip("Odd", { video: "javascript:alert(1)" }),
+      describeClip("Still up", { expiresAt: "2026-10-09T00:00:00Z" }),
+    ],
+  };
+
+  assert.deepEqual(listPlayableVideos(highlights, NOW), [
+    HIGHLIGHTS.recap.video,
+    describeClip("Still up").video,
+  ]);
+  assert.deepEqual(listPlayableVideos({ recap: null, story: null, plays: [] }, NOW), []);
 });
 
 test("a story whose address isn't a web address shows without a button to read it", () => {

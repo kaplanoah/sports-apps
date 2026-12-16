@@ -401,6 +401,25 @@ test("a tap anywhere on a play's row plays its clip full screen in the browser's
     .toEqual([{ src: video, isFullscreen: "true" }]);
 });
 
+test("a final's Highlights connect to each server their clips play from before a tap", async ({
+  page,
+}) => {
+  const { body } = await openHighlights(page);
+
+  const videos = await body
+    .locator(".clip-open")
+    .evaluateAll((buttons) =>
+      buttons.map((button) => /** @type {HTMLElement} */ (button).dataset.video),
+    );
+  const servers = [...new Set(videos.map((video) => new URL(video ?? "").origin))];
+  expect(servers.length).toBeGreaterThan(0);
+  expect(
+    await page
+      .locator('head link[rel="preconnect"]')
+      .evaluateAll((links) => links.map((link) => link.getAttribute("href"))),
+  ).toEqual(servers);
+});
+
 test("a still that doesn't load leaves its box's plain color, with no broken picture", async ({
   page,
 }) => {

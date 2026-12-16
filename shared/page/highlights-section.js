@@ -1,11 +1,16 @@
 // A game sheet's Highlights section, which shows a finished game's highlights from the app's
 // Worker (highlights-view.js): its placeholders until they arrive, what a reload kept while they
-// read again, and a Try again block where a read failed. A tap on a clip plays it
-// (clip-player.js).
+// read again, and a Try again block where a read failed. Once its clips show, it connects to the
+// servers they play from (clip-servers.js), and a tap on a clip plays it (clip-player.js).
 
 import { watchClipTaps } from "./clip-player.js";
+import { preconnectVideoServers } from "./clip-servers.js";
 import { watchFailedImages } from "./failed-images.js";
-import { renderHighlights, renderPendingHighlights } from "./highlights-view.js";
+import {
+  listPlayableVideos,
+  renderHighlights,
+  renderPendingHighlights,
+} from "./highlights-view.js";
 import { setHtml } from "./html.js";
 import { classifyReadFailure, renderRetryBlock } from "./retry.js";
 
@@ -44,6 +49,7 @@ export function createHighlightsSection(body, describePlay) {
       const highlights = await load();
       if (shown !== opened) return;
       Object.assign(opened, { highlights, error: null });
+      preconnectVideoServers(listPlayableVideos(highlights, Date.now()));
     } catch (error) {
       if (shown !== opened) return;
       if (/** @type {any} */ (error)?.status === 404) opened.highlights = NO_HIGHLIGHTS;
