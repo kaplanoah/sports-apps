@@ -17,7 +17,7 @@ export const describeOffMiddle = (offMiddle) => `capitals ${roundPx(offMiddle)}p
  * @property {string} words
  * @property {number} top From the top of the viewport.
  * @property {number} middle
- * @property {number} bottom The words' baseline.
+ * @property {number} bottom The baseline of the words' first line.
  * @property {number} offMiddle How far their middle sits below the middle of the room inside the
  *   element's borders.
  * @property {number} baselineFromTop How far their baseline sits below the element's top.
@@ -93,8 +93,9 @@ async function findWords(elements, clearColor) {
   };
 
   /**
-   * Sets a box with no height inline after the words, whose top is on their baseline. It shares a
-   * span with them, since in a flex or grid each would be an item of its own.
+   * Sets a box with no height inline before the words, whose top is on their first line's
+   * baseline, wherever they wrap. It shares a span with them, since in a flex or grid each would be
+   * an item of its own.
    * @param {Element} element
    */
   const probeWords = (element) => {
@@ -104,7 +105,7 @@ async function findWords(elements, clearColor) {
     const probe = document.createElement("span");
     probe.style.cssText = "display: inline-block; width: 0; height: 0";
     words.replaceWith(line);
-    line.append(words, probe);
+    line.append(probe, words);
     return { element, words, line, probe };
   };
 
