@@ -438,6 +438,8 @@ export async function checkNoHelpWithoutTouch({ page, openApp, openSettings }) {
 
 // Safari's icons, as Safari 26's steps show each.
 export const SAFARI_ICONS = MENU_STEPS.flatMap(({ icon }) => (icon ? [icon] : []));
+// The buttons' names Safari 26's settings' box sets in bold, each step's words after its "Tap".
+export const SAFARI_BUTTON_NAMES = MENU_STEPS.map(({ step }) => step.replace(/^Tap (the )?/, ""));
 
 /**
  * Safari's icons each sit 1px down in the settings' box, as set by eye to center on their words'

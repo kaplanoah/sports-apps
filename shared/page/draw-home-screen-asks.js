@@ -52,7 +52,7 @@ const ADD_GLYPH = `<svg
   aria-hidden="true"
 >
   <path d="M7 3.75h10A3.25 3.25 0 0 1 20.25 7v10A3.25 3.25 0 0 1 17 20.25H7A3.25 3.25 0 0 1 3.75 17V7A3.25 3.25 0 0 1 7 3.75Z" />
-  <path d="M12 7.5v9M7.5 12h9" />
+  <path d="M12 8.5v7M8.5 12h7" />
 </svg>`;
 const MENU_GLYPH = `<svg class="menu-glyph" viewBox="0 0 24 24" fill="currentColor" aria-hidden="true">
   <circle cx="12" cy="5" r="2" />
@@ -125,7 +125,7 @@ function listBrowserSteps(device) {
     { step: `Tap ${ADD_GLYPH} Add to Home Screen` },
   ];
   if (device === "ios") return steps;
-  return [{ step: `Tap ${PAGE_MENU_GLYPH} Page menu`, note: PAGE_MENU_PLACE }, ...steps];
+  return [{ step: `Tap the ${PAGE_MENU_GLYPH} Page menu`, note: PAGE_MENU_PLACE }, ...steps];
 }
 
 /** @param {TouchDevice} device */
@@ -134,7 +134,7 @@ function writeTipSteps(device) {
     return `Tap ${MENU_GLYPH} <b>Menu</b> then <b>Add to Home screen</b>. ${BENEFIT}.`;
   if (device === "ios")
     return `Tap ${SHARE_GLYPH} <b>Share</b> then ${ADD_GLYPH} <b>Add to Home Screen</b>. ${BENEFIT}.`;
-  return `Tap ${PAGE_MENU_GLYPH} <b>Page menu</b> ${PAGE_MENU_PLACE.toLowerCase()}, then ${SHARE_GLYPH} <b>Share</b> and ${ADD_GLYPH} <b>Add to Home Screen</b>. ${BENEFIT}.`;
+  return `Tap the ${PAGE_MENU_GLYPH} <b>Page menu</b> ${PAGE_MENU_PLACE.toLowerCase()}, then ${SHARE_GLYPH} <b>Share</b> and ${ADD_GLYPH} <b>Add to Home Screen</b>. ${BENEFIT}.`;
 }
 
 /** @param {BrowserStep} step */
@@ -156,12 +156,9 @@ const isFinishingMove = () => readPageMove() !== null;
 
 const isReAdding = () => readPageMove()?.reAdd === true;
 
-// A re-add's two apps share a name, and an icon too where the fan keeps their look.
 /** @param {TouchDevice} device */
-function writeDeleteNote(device) {
-  const which = isReAdding() ? " the older one, not the one you just added" : "";
-  return `Press and hold${which}, then ${device === "android" ? "remove it" : "tap Delete Bookmark"}`;
-}
+const writeDeleteNote = (device) =>
+  `Tap and hold the old app, then ${device === "android" ? "remove it" : "choose Delete Bookmark"}`;
 
 /** @param {string} name */
 function copyChoices(name) {

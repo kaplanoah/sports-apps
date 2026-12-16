@@ -207,3 +207,29 @@ test("only Safari 26 or later on an iPhone starts at the menu by the address bar
       name,
     );
 });
+
+test("the step to delete the old app says to tap and hold it, then what each phone's menu calls removing it", () => {
+  const context = createContext({});
+  runInContext(readRepoFile("shared/page/draw-home-screen-asks.js"), context);
+  const readDeleteNote = (/** @type {string} */ device) =>
+    runInContext(`writeDeleteNote("${device}")`, context);
+  for (const device of ["ios", "ios-share-in-menu"])
+    assert.equal(readDeleteNote(device), "Tap and hold the old app, then choose Delete Bookmark");
+  assert.equal(readDeleteNote("android"), "Tap and hold the old app, then remove it");
+});
+
+// Safari's plus.square leaves room around its plus, which spans less than half its square.
+test("the Add to Home Screen icon's plus spans less than half its square, as Safari's does", () => {
+  const context = createContext({});
+  runInContext(readRepoFile("shared/page/draw-home-screen-asks.js"), context);
+  const icon = runInContext("ADD_GLYPH", context);
+  const [, side, corner] = icon.match(/<path d="M[\d.]+ [\d.]+h([\d.]+)A([\d.]+)/).map(Number);
+  const [, down, across] = icon
+    .match(/<path d="M12 [\d.]+v([\d.]+)M[\d.]+ 12h([\d.]+)"/)
+    .map(Number);
+  const square = side + 2 * corner;
+  assert.ok(
+    down < square / 2 && across < square / 2,
+    `a ${down} by ${across} plus in a ${square} square`,
+  );
+});

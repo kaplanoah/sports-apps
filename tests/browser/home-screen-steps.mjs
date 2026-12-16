@@ -8,7 +8,7 @@ export const SHARE_STEPS = [
 ];
 // Safari 26 on an iPhone keeps Share in the menu at the left of its address bar.
 export const MENU_STEPS = [
-  { icon: "page-menu-glyph", step: "Tap Page menu", note: "At the left of the address bar" },
+  { icon: "page-menu-glyph", step: "Tap the Page menu", note: "At the left of the address bar" },
   ...SHARE_STEPS,
 ];
 export const ANDROID_STEPS = [
@@ -18,6 +18,6 @@ export const ANDROID_STEPS = [
 
 export const SHARE_TIP = "Tap Share then Add to Home Screen";
 export const MENU_TIP =
-  "Tap Page menu at the left of the address bar, then Share and Add to Home Screen";
+  "Tap the Page menu at the left of the address bar, then Share and Add to Home Screen";
 export const ANDROID_TIP = "Tap Menu then Add to Home screen";
 export const HOME_SCREEN_BENEFIT = "It'll open full screen, without the browser's bars";

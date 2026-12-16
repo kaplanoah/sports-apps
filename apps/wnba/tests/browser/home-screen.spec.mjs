@@ -1,6 +1,7 @@
 import { ANDROID_PHONE, IPHONE } from "../../../../tests/browser/devices.mjs";
 import {
   IPHONE_BROWSER_STEPS,
+  SAFARI_BUTTON_NAMES,
   WELCOME,
   checkSafariIconsInBox,
 } from "../../../../tests/browser/home-screen-help.mjs";
@@ -8,7 +9,6 @@ import {
   ANDROID_STEPS,
   ANDROID_TIP,
   HOME_SCREEN_BENEFIT,
-  MENU_STEPS,
   MENU_TIP,
 } from "../../../../tests/browser/home-screen-steps.mjs";
 import { drawIcon, measureIconRedraw } from "../../../../tests/browser/home-screen-icons.mjs";
@@ -212,7 +212,7 @@ test.describe("on an iPhone, in the browser", () => {
     await openSettings(page);
     const caption = await readRole(page, "caption");
     const names = page.locator("#homeScreenTip .home-screen-steps b");
-    await expect(names).toHaveText(MENU_STEPS.map(({ step }) => step.replace(/^Tap /, "")));
+    await expect(names).toHaveText(SAFARI_BUTTON_NAMES);
     for (const name of await names.all())
       await expect(name).toHaveCSS("font-weight", String(caption.weight + 100));
   });
