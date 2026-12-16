@@ -9,19 +9,18 @@ import {
 } from "../../../../../shared/worker/sports-schema.js";
 import {
   ESPN_VENDOR,
-  readEspnSeasonGames,
+  listEspnSeasonGames,
   readNetworkGames,
 } from "../../../../../shared/worker/espn-adapter.js";
 import { readEspnStandingsTables } from "../../../../../shared/worker/espn-standings.js";
 import { listSeasonGames } from "../../../page/js/snapshot.js";
 import { findTeamCodeByEspnId } from "../../../page/js/teams.js";
-import { mapById } from "../../../page/js/nearest-games.js";
+import { mapById } from "#shared/nearest-games.js";
 import {
   addEspnListings,
   applyEspnGame,
   describeSeasonParts,
   findSameDayEspnGame,
-  hasBothTeams,
 } from "./wnba.js";
 
 /** @typedef {import("../../../../../shared/worker/identity.js").IdentityGuard} IdentityGuard */
@@ -59,18 +58,8 @@ export function readGamePart(game) {
  * @property {number} rejected ESPN's games and standings rows it couldn't read
  */
 
-// A month's copy can be hours old, so only a day read now says where a game under way stands.
 /** @param {any[]} months @param {any[]} days */
-function listEspnGames(months, days) {
-  const monthly = readEspnSeasonGames(months, findTeamCodeByEspnId);
-  const daily = readEspnSeasonGames(days, findTeamCodeByEspnId);
-  const byId = mapById(monthly.records.filter((game) => game.state !== "live"));
-  for (const game of daily.records) byId.set(game.id, game);
-  return {
-    games: [...byId.values()].filter(hasBothTeams),
-    rejected: monthly.rejected + daily.rejected,
-  };
-}
+const listEspnGames = (months, days) => listEspnSeasonGames(months, days, findTeamCodeByEspnId);
 
 /** @param {any} record @param {any} schedule */
 const listSavedGames = (record, schedule) => listSeasonGames(record, schedule).map(readGamePart);

@@ -1,7 +1,7 @@
 import { nameNetworkMonthKey } from "./network-storage.js";
 import { nameScheduleKey } from "../../page/js/snapshot.js";
 import { findTeamCodeByEspnId } from "../../page/js/teams.js";
-import { mapById } from "../../page/js/nearest-games.js";
+import { mapById } from "#shared/nearest-games.js";
 import * as WNBASnapshot from "./adapters/wnba.js";
 import { createFeedKeeper, createMemoryStorage } from "../../../../shared/worker/feed-keeper.js";
 import { createFeedReadStatus } from "../../../../shared/worker/feed-failures.js";

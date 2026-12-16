@@ -1,6 +1,6 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { findTeamNearestGames } from "../page/js/nearest-games.js";
+import { findTeamNearestGames } from "../shared/page/nearest-games.js";
 
 /**
  * @param {string} id

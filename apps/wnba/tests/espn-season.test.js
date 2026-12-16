@@ -8,7 +8,7 @@ import {
   NETWORKS_REQUEST,
   REQUESTS,
 } from "../worker/src/adapters/wnba.js";
-import { mapById } from "../page/js/nearest-games.js";
+import { mapById } from "#shared/nearest-games.js";
 import { nameGamePart, readEspnSeason } from "../worker/src/adapters/espn-season.js";
 import { nameSummaryRequest } from "../worker/src/adapters/lead.js";
 import { findTeamCodeByEspnId } from "../page/js/teams.js";

@@ -127,6 +127,7 @@ The Worker serves every file here, its `networks/` logos too, under `shared/`, b
 - `game-clubs.js`: which teams a game is between
 - `all-star.js`: an All-Star team's star
 - `series-text.js`: how a playoff game and its series read
+- `playoff-rounds.js`: a basketball league's series ids and the wins that take one
 
 ### Search
 
@@ -172,7 +173,7 @@ The Worker serves every file here, its `networks/` logos too, under `shared/`, b
 - `team-sheet.js`: a team's sheet
 - `team-colors.js`: the colors two teams take when they share a chart
 - `game-cards.js`: the cards of a team's nearest games
-- `nearest-games.js`: which games those are
+- `nearest-games.js`: which games those are, and which of a season's games will be played
 - `season-series.js`: a game's two teams' season series
 - `rank-curve.js`: a player's number beside its rank, on a curve
 - `team-numbers.js`: a team's playoff numbers against the playoff field's
@@ -259,8 +260,9 @@ Pages link these before their own stylesheet, and theme them with the tokens the
 - `timeout.js`: giving up on a call that doesn't answer in time
 - `highlights-job.js`: keeping each final's highlights
 - `game-details-job.js`: keeping each finished game's details
-- `espn-adapter.js`: shared ESPN requests and parsing, with league-supplied mappings and basketball rules
+- `espn-adapter.js`: shared ESPN requests, parsing, and a season's games, with league-supplied mappings and basketball rules
 - `espn-standings.js`: ESPN's standings tables read into a league's, placed by conference and, where the league seeds league-wide, in the league
+- `basketball-season.js`: a basketball season's parts, series counted from its games, if-needed games, and how soon to read again
 - `player-name.js`: normalized player-name letters shared by matching and injury reports
 - `identity.js`: atomic scoped vendor mappings, candidate-group indexes, matching evidence, discovery, reconciliation, persistent quarantine and eligibility guards
 - `identity-matching.js`: confident game and player matches with explicit doubleheader evidence

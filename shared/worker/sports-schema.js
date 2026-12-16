@@ -185,7 +185,6 @@ export const EspnSeasonGame = EspnGameState.extend({
 export const EspnCompetitionGame = EspnSeasonGame.extend({
   phase: z.enum(["preseason", "regular", "play-in", "playoffs"]),
   isCupFinal: z.boolean(),
-  isAllStar: z.boolean(),
   round: NullableCount,
   number: NullableCount,
 });

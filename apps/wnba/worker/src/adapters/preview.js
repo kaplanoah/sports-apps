@@ -1,6 +1,7 @@
 import { REQUESTS } from "./wnba.js";
 import { GAME_PREFIXES } from "./game-facts.js";
 import { TEAMS } from "../../../page/js/teams.js";
+import { hasBothTeams } from "#shared/nearest-games.js";
 import { fetchWnbaJson } from "../wnba.js";
 
 // The schedule changes at most a few times a day, so its answer is kept an hour once it's checked.
@@ -65,7 +66,7 @@ export const nameMeetingsKey = (season, teams) =>
  */
 export function listUpcomingMeetings(schedule, { season, games, nearestGames = [] }) {
   const pairs = [...games, ...nearestGames]
-    .filter((game) => game.state === "pre" && game.away.team && game.home.team)
+    .filter((game) => game.state === "pre" && hasBothTeams(game))
     .map((game) => [game.away.team, game.home.team].sort());
   const uniquePairs = [...new Map(pairs.map((teams) => [teams.join(), teams])).values()];
   return uniquePairs
