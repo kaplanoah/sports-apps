@@ -51,21 +51,16 @@ const IPAD_SCREEN = { width: 820, height: 1180 };
 
 /** @param {string} markup */
 const readIcon = (markup) => /<svg\s+class="([\w-]+)"/.exec(markup)?.[1];
-/** @param {string} markup */
-const dropGlyphsAndTags = (markup) =>
-  markup.replace(/<svg[\s\S]*?<\/svg>\s*/g, "").replace(/<[^>]*>/g, "");
 /**
- * Drops tags until none are left, since dropping one can join the text around it into another.
+ * The words between the markup's tags, with its spaces as a browser shows them.
  * @param {string} markup
  */
-function readText(markup) {
-  let text = markup;
-  for (let previous = ""; text !== previous;) {
-    previous = text;
-    text = dropGlyphsAndTags(previous);
-  }
-  return text.trim();
-}
+const readText = (markup) =>
+  markup
+    .split(/<[^>]*>/)
+    .join("")
+    .replace(/\s+/g, " ")
+    .trim();
 
 /**
  * Runs the welcome's plain script in a browser's place, as a device with this agent, for the steps
