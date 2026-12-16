@@ -1,5 +1,5 @@
-// Keeps one open issue for a problem the workflows watch, found by its title, with its body saying
-// what the problem is now, and closes it once the problem is gone.
+// Keeps one open issue for a problem the workflows watch, found by its title, and closes it once
+// the problem is gone.
 /** @typedef {ReturnType<typeof import('./github-api.mjs').createGitHub>} GitHub */
 
 /**
