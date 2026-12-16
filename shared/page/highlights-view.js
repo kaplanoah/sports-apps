@@ -45,11 +45,21 @@ export function formatClipLength(seconds) {
 }
 
 /**
+ * When ESPN took a clip down, or null while it's still up or never had a video.
  * @param {Clip} clip
  * @param {number} now
  */
-const isPlayable = (clip, now) =>
-  isWebAddress(clip.video) && !(clip.expiresAt && Date.parse(clip.expiresAt) <= now);
+function readTakenDownTime(clip, now) {
+  if (!isWebAddress(clip.video) || !clip.expiresAt) return null;
+  const expiresAt = Date.parse(clip.expiresAt);
+  return expiresAt <= now ? expiresAt : null;
+}
+
+/**
+ * @param {Clip} clip
+ * @param {number} now
+ */
+const isPlayable = (clip, now) => isWebAddress(clip.video) && readTakenDownTime(clip, now) === null;
 
 /**
  * The recap and plays a viewer can still play.
@@ -168,9 +178,8 @@ export function renderHighlights(highlights, { describePlay, now }) {
  */
 function readLastTakenDown(highlights, now) {
   const times = [highlights.recap, ...(highlights.plays ?? [])]
-    .flatMap((clip) => (clip?.expiresAt && isWebAddress(clip.video) ? [clip.expiresAt] : []))
-    .map((expiresAt) => Date.parse(expiresAt))
-    .filter((time) => time <= now);
+    .flatMap((clip) => (clip ? [readTakenDownTime(clip, now)] : []))
+    .filter((time) => time !== null);
   return times.length > 0 ? new Date(Math.max(...times)) : null;
 }
 
