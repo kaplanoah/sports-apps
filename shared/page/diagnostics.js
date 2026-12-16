@@ -10,8 +10,8 @@
 // season's list of days does (day-strip-log.js), of what became of each touch on a season's
 // standings and bracket (bracket-standings-log.js), of what became of each touch and click on
 // settings and Contact (settings-touch-log.js), of each change of the phone's look
-// (phone-look-log.js), and of each error the page's code doesn't catch (error-log.js). It records
-// nothing while it's off, which it starts as.
+// (phone-look-log.js), of how long each clip took to open (clip-log.js), and of each error the
+// page's code doesn't catch (error-log.js). It records nothing while it's off, which it starts as.
 
 import {
   formatClockTime,
@@ -37,6 +37,7 @@ import { forgetServiceWorkerSteps, readServiceWorkerSteps } from "./service-work
 import { SENT_MS } from "./sent-label.js";
 import { listSheetsInOpenDialogs } from "./sheet-reopen.js";
 import { bracketStandingsLog, watchTouches } from "./bracket-standings-log.js";
+import { clipLog } from "./clip-log.js";
 import { dayStripLog } from "./day-strip-log.js";
 import { errorLog, watchErrors } from "./error-log.js";
 import { phoneLookLog, watchPhoneLook } from "./phone-look-log.js";
@@ -66,6 +67,7 @@ const STEP_LOGS = [
   bracketStandingsLog,
   settingsTouchLog,
   phoneLookLog,
+  clipLog,
 ];
 const SERVICE_WORKER_TITLE = "Service worker";
 
@@ -833,11 +835,12 @@ function noteReturn(awayMs) {
 /**
  * Wires the settings switch (#diagnosticsSwitch) and the records under it (#diagnostics), and,
  * while the switch is on, records this load, each return to the page, each change to the
- * viewport, each step of a dialog's row of sheets, what became of each touch on the standings
- * and bracket and on settings and Contact, and each change of the phone's look. A page that
- * leaves the screen keeps what it recorded so far, as when it reloads for a new release or the
- * phone drops it. The page starts it before drawing anything, so a load's first reading is what
- * show-last-drawn.js put back.
+ * viewport, each step of a dialog's row of sheets, what a season's list of days does, what became
+ * of each touch on the standings and bracket and on settings and Contact, how long each clip took
+ * to open and play, each change of the phone's look, and each error the page's code doesn't
+ * catch. A page that leaves the screen keeps what it recorded so far, as when it reloads for a new
+ * release or the phone drops it. The page starts it before drawing anything, so a load's first
+ * reading is what show-last-drawn.js put back.
  */
 export function startDiagnostics() {
   findElement("diagnosticsSwitch").addEventListener("click", toggleRecording);
