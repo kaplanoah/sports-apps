@@ -8,6 +8,7 @@ import {
   TURN_ON_BUTTON,
   writeNotificationsText,
 } from "../../shared/page/move-cards.js";
+import { listButtonsOffCenter } from "./button-centering.mjs";
 import { listLowContrastText } from "./contrast.mjs";
 import { ANDROID_PHONE, IPHONE, takeAwayPush } from "./devices.mjs";
 import { LOCKED_PAGE_PATH, matchPath } from "./harness.mjs";
@@ -235,6 +236,7 @@ export async function checkMoveCard(app) {
   await expect(updates.getByRole("button", { name: MOVE_BUTTON })).toBeVisible();
   await expect(updates.getByRole("button", { name: "Dismiss the new site" })).toBeVisible();
   await checkCardRoles(page);
+  expect(await listButtonsOffCenter(page)).toEqual([]);
   await checkCardInEachLook(page);
   await expect(page).toHaveURL(findOldAddress(app.oldHost));
 }

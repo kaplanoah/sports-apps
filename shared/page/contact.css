@@ -215,6 +215,11 @@
   font-weight: var(--type-setting-weight);
   cursor: pointer;
 }
+/* A Contact button's words center on their capitals, as every button's do, beside its icon or
+   spinner. */
+.contact-words {
+  text-box: trim-both cap alphabetic;
+}
 .contact-primary:disabled {
   opacity: 0.65;
   cursor: wait;

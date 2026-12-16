@@ -12,6 +12,7 @@ import {
   readLog,
   showDipAndOffViewport,
 } from "../../../../tests/browser/diagnostics-records.mjs";
+import { listButtonsOffCenter } from "../../../../tests/browser/button-centering.mjs";
 import { listLowContrastTextInEachTheme } from "../../../../tests/browser/contrast.mjs";
 import { RECORD_MS, reloadAndRecord, reloadToRecord } from "./diagnostics-records.mjs";
 
@@ -173,6 +174,15 @@ test("each record's flag stands out as AA asks, in Maple and Walnut", async ({ p
   await showDipAndOffViewport(page, "#bracketWrap");
 
   expect(await listLowContrastTextInEachTheme(page)).toEqual([]);
+});
+
+test("Share report's words center on their capitals", async ({ page }) => {
+  await openApp(page);
+  await turnOnDiagnostics(page);
+  await openSettings(page);
+  await expect(page.locator("#diagnosticsReport")).toBeVisible();
+
+  expect(await listButtonsOffCenter(page)).toEqual([]);
 });
 
 test("a return to the page is recorded with how long it was away", async ({ page }) => {

@@ -1,5 +1,6 @@
 import { openContact, serveContact } from "./contact-views.mjs";
 import { listTextOffRoles } from "./type-roles.mjs";
+import { listButtonsOffCenter } from "./button-centering.mjs";
 import { listLowContrastText } from "./contrast.mjs";
 import { showTheme } from "./theme-layout.mjs";
 import { listTapsOffButtons } from "./tap-states.mjs";
@@ -393,6 +394,7 @@ export function testContact(test, expect, { openApp, league }) {
         const checkView = async (name) => {
           await page.clock.runFor(1000);
           expect(await listTextOffRoles(page), name).toEqual([]);
+          expect(await listButtonsOffCenter(page), name).toEqual([]);
           expect(await listLowContrastText(page), name).toEqual([]);
           expect(await listTapsOffButtons(page), name).toEqual([]);
           expect(

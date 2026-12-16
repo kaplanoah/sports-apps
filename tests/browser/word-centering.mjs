@@ -4,7 +4,7 @@ import { countTextLines } from "./text-lines.mjs";
 const LIFT = "--word-lift";
 
 /** Every rule that lifts its part's words by the words' lift; a new one joins this list. */
-const CENTERED_PARTS = [
+export const CENTERED_PARTS = [
   ".search-example",
   ".search-words",
   ".search-detail",
