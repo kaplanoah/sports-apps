@@ -8,6 +8,7 @@ import {
 } from "../../../../shared/worker/feed-failures.js";
 import {
   listRecentEspnDays,
+  readEspnDayMonth,
   readEspnDays,
   readIdentityGames,
 } from "../../../../shared/worker/espn-adapter.js";
@@ -200,7 +201,7 @@ export function createSnapshotLoader({
       .map(Date.parse)
       .filter(Number.isFinite)
       .map(formatEspnMonth);
-    const recentMonths = listRecentEspnDays(now()).map((day) => day.slice(0, 6));
+    const recentMonths = listRecentEspnDays(now()).map(readEspnDayMonth);
     return [...new Set([...recentMonths, ...gameMonths])].sort();
   }
 

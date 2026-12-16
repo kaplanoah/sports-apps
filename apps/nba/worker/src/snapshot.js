@@ -11,6 +11,7 @@ import {
   ESPN_VENDOR,
   fetchEspnJson,
   listRecentEspnDays,
+  readEspnDayMonth,
   readEspnDays,
 } from "../../../../shared/worker/espn-adapter.js";
 import { createEspnMonthReader } from "../../../../shared/worker/espn-months.js";
@@ -92,7 +93,7 @@ export function createSnapshotLoader({
   /** @param {number} season @param {ReturnType<typeof createFeedReadStatus>} status */
   async function readDays(season, status) {
     const months = new Set(EspnSeason.listSeasonMonths(season));
-    const days = listRecentEspnDays(now()).filter((day) => months.has(day.slice(0, 6)));
+    const days = listRecentEspnDays(now()).filter((day) => months.has(readEspnDayMonth(day)));
     const { answers, missed } = await readEspnDays(days, async (day) =>
       validateScoreboard(await fetchEspn(EspnSeason.nameDayRequest(day))),
     );

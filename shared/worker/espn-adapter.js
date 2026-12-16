@@ -444,6 +444,8 @@ const trimEspnStatus = (status) =>
 export const nameEspnSite = (sport) => `${ESPN_SITE}/${sport}`;
 /** @param {number} ms */
 export const formatEspnDay = (ms) => readEasternDay(ms).date.replaceAll("-", "");
+/** @param {string} day An ESPN day, like 20260605 */
+export const readEspnDayMonth = (day) => day.slice(0, 6);
 // Yesterday's too, since a late game is still being played after midnight Eastern. Yesterday is the
 // calendar day before, since a day a clock change shortens or lengthens isn't 24 hours.
 /**
