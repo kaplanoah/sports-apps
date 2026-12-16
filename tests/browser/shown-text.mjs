@@ -1,12 +1,12 @@
 /**
  * The text of every shown block on the page, as one line each, but an outlet's own words, which a
- * page marks with data-quoted, and text hidden for screen readers.
+ * page marks with data-quoted, and text hidden for screen readers, once the page has parsed.
  * @param {import("@playwright/test").Page} page
  * @returns {Promise<string[]>}
  */
 export async function listShownTexts(page) {
-  // A page loading again has no body until its parser has read the head, and a page held on its
-  // code finishes parsing well before it fires DOMContentLoaded.
+  // A page still loading has no body until its parser reaches it, and a page held on its code
+  // finishes parsing well before it fires DOMContentLoaded.
   await page.waitForFunction(() => document.readyState !== "loading");
   return page.evaluate(() => {
     /** @param {Element} element */

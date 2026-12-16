@@ -99,9 +99,7 @@ test("the copy a reload draws of a whole season fits in Safari's storage", async
   expect(await measureStoredBytes(page)).toBeLessThan(SAVED_COPY_BYTES);
 });
 
-test("the check of a page's shown text, run as a reload reads its head, waits for its body", async ({
-  page,
-}) => {
+test("the shown-text check waits for a reloading page's body", async ({ page }) => {
   await openApp(page);
   await expect(page.locator("#bracketWrap .matchup-row")).toHaveCount(22);
   const release = await holdRequests(page, matchPath("/shared/release-guard.js"));
