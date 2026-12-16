@@ -36,6 +36,13 @@ export const isIdentityNativeCandidate = (type, entry, vendor) =>
   type !== "game" || !!entry.vendors[vendor];
 const nameFactsRevisionKey = (league) =>
   `${IDENTITY_PREFIX}facts-revision:${encodeURIComponent(league)}`;
+/**
+ * Where a store keeps the ID mode its documents name records by, for a league whose policy names
+ * none: "vendor" while they keep the league's IDs, and "internal" once they hold minted ones.
+ * @param {string} league
+ */
+export const nameIdentityModeKey = (league) =>
+  `${IDENTITY_PREFIX}id-mode:${encodeURIComponent(league)}`;
 export const nameIdentityEntityPrefix = (league, type) =>
   `${ENTITY_PREFIX}${encodeURIComponent(league)}:${type}:`;
 export const isIdentityEntityKey = (key, league = null, type = null) =>
@@ -369,9 +376,14 @@ async function readEligibleAssociation(transaction, league, type, vendor, vendor
  * The storage transaction owns lookup and creation, including collision checks and reconciliation.
  * @param {any} storage Durable Object storage
  * @param {string} league
- * @param {{ nativeVendor?: string | null }} [options]
+ * @param {{ readNativeVendor?: (reader: any) => Promise<string | null> }} [options] the vendor
+ *   whose IDs a record is minted beside, read in each transaction that registers one
  */
-export function createIdentityLookup(storage, league, { nativeVendor = null } = {}) {
+export function createIdentityLookup(
+  storage,
+  league,
+  { readNativeVendor = async () => null } = {},
+) {
   /** @param {any[]} observations @param {string | null} [factsRevision] @param {boolean} [includeEntries] */
   async function saveObservations(observations, factsRevision = undefined, includeEntries = false) {
     observations.forEach((observation) => validateSportsData(IdentityObservation, observation));
@@ -384,6 +396,7 @@ export function createIdentityLookup(storage, league, { nativeVendor = null } = 
       const beforeRevision = includeEntries
         ? ((await transaction.get(nameFactsRevisionKey(league))) ?? null)
         : null;
+      const nativeVendor = await readNativeVendor(transaction);
       const results = [];
       for (const observation of observations) {
         const key = nameVendorKey(
@@ -504,7 +517,12 @@ export function createIdentityLookup(storage, league, { nativeVendor = null } = 
         } while (await transaction.get(nameEntityKey(league, asked.type, internalId)));
         const observation = { ...asked, internalId, evidence: { method: "discovery" } };
         validateSportsData(IdentityObservation, observation);
-        await saveAssociation(transaction, league, observation, nativeVendor);
+        await saveAssociation(
+          transaction,
+          league,
+          observation,
+          await readNativeVendor(transaction),
+        );
         return internalId;
       });
     },

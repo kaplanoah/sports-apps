@@ -34,7 +34,9 @@ function createNbaStore(now) {
       now: () => clock.now,
       storage: ctx.storage,
       readDoc: (key) => ctx.storage.get(key),
-      identityLookup: createIdentityLookup(ctx.storage, "nba", { nativeVendor: ESPN_VENDOR }),
+      identityLookup: createIdentityLookup(ctx.storage, "nba", {
+        readNativeVendor: async () => ESPN_VENDOR,
+      }),
     }).loadSnapshot;
   const store = new SeasonStore(
     ctx,

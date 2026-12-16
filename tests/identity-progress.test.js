@@ -20,6 +20,7 @@ function createStatusReader(harness, now) {
     {
       lookup: null,
       policy: null,
+      isInternalMode: async () => assert.fail("Status must not read the ID mode"),
       describeSource: async () => assert.fail("Status must not describe sources"),
       saveErrors: async () => assert.fail("Status must not write errors"),
       hasFailedSources: async () => assert.fail("Status must not scan failures"),
