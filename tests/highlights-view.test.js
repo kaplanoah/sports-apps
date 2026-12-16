@@ -8,6 +8,7 @@ import {
 } from "../shared/page/highlights-view.js";
 import { renderReadButton } from "../shared/page/news-view.js";
 import { stripTags } from "./text.js";
+import { checkInTimeZone, EASTERN } from "./time-zone.js";
 
 const NOW = Date.parse("2026-10-08T12:00:00Z");
 
@@ -155,6 +156,71 @@ test("a game with no clips or story yet says so", () => {
   );
 
   assert.equal(readText(markup), "No highlights for this game yet");
+});
+
+const EXPIRED = "removed these on";
+
+test("a game whose clips have all come down says when ESPN removed the last, the latest of them", () =>
+  checkInTimeZone(EASTERN, () => {
+    const highlights = {
+      recap: { ...describeClip("Recap", { expiresAt: "2026-10-01T05:00:00Z" }), blurb: "" },
+      story: null,
+      plays: [
+        describeClip("Later", { expiresAt: "2026-10-05T05:00:00Z" }),
+        describeClip("Earlier", { expiresAt: "2026-10-03T05:00:00Z" }),
+      ],
+    };
+
+    assert.equal(
+      readText(renderHighlights(highlights, { describePlay, now: NOW })),
+      `Highlights are no longer available. ESPN keeps highlights up for a limited time, and ${EXPIRED} Oct 5.`,
+    );
+  }));
+
+test("a story whose clips have all come down shows, with a line saying they're gone", () =>
+  checkInTimeZone(EASTERN, () => {
+    const highlights = {
+      ...HIGHLIGHTS,
+      recap: { ...HIGHLIGHTS.recap, expiresAt: "2026-10-05T05:00:00Z" },
+      plays: [describeClip("Gone", { expiresAt: "2026-10-05T05:00:00Z" })],
+    };
+
+    assert.equal(
+      readText(renderHighlights(highlights, { describePlay, now: NOW })),
+      [
+        "Story Padres force Game 4 SAN DIEGO -- The Padres found a way. Read on MLB.com",
+        `Plays Video clips are no longer available. ESPN keeps highlights up for a limited time, and ${EXPIRED} Oct 5.`,
+      ].join(" "),
+    );
+  }));
+
+test("the day the clips came down names its year only when it isn't this year", () =>
+  checkInTimeZone(EASTERN, () => {
+    const highlights = {
+      recap: null,
+      story: null,
+      plays: [describeClip("Gone", { expiresAt: "2025-11-30T05:00:00Z" })],
+    };
+
+    assert.match(
+      readText(renderHighlights(highlights, { describePlay, now: NOW })),
+      new RegExp(`${EXPIRED} Nov 30, 2025\\.$`),
+    );
+  }));
+
+test("a game with a clip still up says nothing of the ones that came down", () => {
+  const highlights = {
+    recap: null,
+    story: null,
+    plays: [
+      describeClip("Gone", { expiresAt: "2026-10-05T05:00:00Z" }),
+      describeClip("Still up", { expiresAt: "2026-10-09T05:00:00Z" }),
+    ],
+  };
+
+  const text = readText(renderHighlights(highlights, { describePlay, now: NOW }));
+  assert.match(text, /Still up/);
+  assert.doesNotMatch(text, new RegExp(EXPIRED));
 });
 
 test("a still that didn't load is left out, and its clip still plays", () => {

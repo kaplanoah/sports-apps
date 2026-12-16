@@ -11,6 +11,7 @@ import {
   formatDateAndTime,
   formatMinutesIntoDay,
   formatShortDate,
+  formatShortDateWithOtherYear,
   formatShortWeekday,
   formatWeekday,
   formatWeekdayAndDate,
@@ -310,6 +311,22 @@ test("a moment's date and time name its year only when it isn't now's, by the vi
       "Dec 31, 2026, 9:00 PM",
     );
   }));
+
+test("a short date names its year only when it isn't now's, by the viewer's calendar", () => {
+  checkInTimeZone("America/Los_Angeles", () => {
+    const newYearsEve = new Date("2027-01-01T05:00:00Z");
+    assert.equal(formatShortDateWithOtherYear(newYearsEve, new Date(2026, 11, 31, 22)), "Dec 31");
+    assert.equal(formatShortDateWithOtherYear(newYearsEve, new Date(2027, 0, 2)), "Dec 31, 2026");
+  });
+  checkInTimeZone("Asia/Tokyo", () => {
+    const newYearsDay = new Date("2026-12-31T16:00:00Z");
+    assert.equal(formatShortDateWithOtherYear(newYearsDay, new Date(2027, 0, 2)), "Jan 1");
+    assert.equal(
+      formatShortDateWithOtherYear(newYearsDay, new Date(2026, 11, 31, 22)),
+      "Jan 1, 2027",
+    );
+  });
+});
 
 test("the saved device zone uses the browser's resolved IANA zone", () => {
   for (const zone of [EASTERN, "Pacific/Honolulu", "Asia/Tokyo"])
