@@ -4,8 +4,11 @@
  * @param {import("@playwright/test").Page} page
  * @returns {Promise<string[]>}
  */
-export const listShownTexts = (page) =>
-  page.evaluate(() => {
+export async function listShownTexts(page) {
+  // A page loading again has no body until its parser has read the head, and a page held on its
+  // code finishes parsing well before it fires DOMContentLoaded.
+  await page.waitForFunction(() => document.readyState !== "loading");
+  return page.evaluate(() => {
     /** @param {Element} element */
     const isScreenReaderOnly = (element) => {
       const box = element.getBoundingClientRect();
@@ -30,3 +33,4 @@ export const listShownTexts = (page) =>
     }
     return [...blocks].map((block) => block.textContent.replace(/\s+/g, " ").trim());
   });
+}
