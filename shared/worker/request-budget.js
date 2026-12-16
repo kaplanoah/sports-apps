@@ -9,7 +9,7 @@ export function createRequestBudget(fetchImpl, limit, isActive = () => true) {
   let remaining = limit;
   const spend = () => {
     if (!isActive() || remaining <= 0)
-      throw new RequestBudgetExhausted("No requests left for history");
+      throw new RequestBudgetExhausted("No requests left in this run's budget");
     remaining -= 1;
   };
   return {

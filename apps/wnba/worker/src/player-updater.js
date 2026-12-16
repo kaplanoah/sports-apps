@@ -355,9 +355,8 @@ function createStoreUpdate(historyOnly = false) {
         label: `${season}'s ${team} ESPN roster`,
         validate: (answer) => validateSportsData(EspnRoster, answer),
         load: async () => {
-          espnRosterBudget.spend();
           addOne(context.log.feeds, "espnRoster");
-          return fetchEspnRoster(context.fetchImpl, team, season);
+          return fetchEspnRoster(espnRosterBudget.fetchImpl, team, season);
         },
       },
     ).catch(() => null);
