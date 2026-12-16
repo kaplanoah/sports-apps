@@ -354,7 +354,10 @@ export function openGameSection(key, section) {
   if (game) openGameSheet(game, section);
 }
 
-/** @param {string} id */
+/**
+ * @param {string} id
+ * @returns {boolean} whether the season shown has the game to open
+ */
 export function openNotifiedGame(id) {
   const game = findGameToOpen(
     session.state?.slate,
@@ -362,6 +365,7 @@ export function openNotifiedGame(id) {
     (each) => each.id === id && each.state !== "off",
   );
   if (game) openGameSheet(game);
+  return Boolean(game);
 }
 
 const readShownGame = () =>

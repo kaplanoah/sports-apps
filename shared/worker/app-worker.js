@@ -22,6 +22,7 @@ import {
   serveMoveHandoff,
 } from "./access-gate.js";
 import { CONTACT_ROUTE } from "../page/contact-rules.js";
+import { RECORD_ID_PATH } from "../page/store-path.js";
 import { serveContact } from "./contact-request.js";
 import { COUNT_PATH, serveCount } from "./daily-count.js";
 import { createHealthServer } from "./health.js";
@@ -288,7 +289,10 @@ function redirectToPageHost(url, appPath, env) {
 }
 
 const isStorePath = (appPath) =>
-  appPath === WATCH_PATH || appPath.startsWith("/store/") || appPath.startsWith("/push/");
+  appPath === WATCH_PATH ||
+  appPath === `/${RECORD_ID_PATH}` ||
+  appPath.startsWith("/store/") ||
+  appPath.startsWith("/push/");
 
 const GATE_PATH = "/gate.html";
 

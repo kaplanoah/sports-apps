@@ -361,9 +361,10 @@ function retryDetails() {
 /**
  * @param {string} id
  * @param {string} [section] the section to open on, or its first
+ * @returns {boolean} whether the season shown has the game to open
  */
 function openGameSheet(id, section) {
-  if (!findGame(id)) return;
+  if (!findGame(id)) return false;
   openSheet(findSheet(), {
     key: id,
     show: () => {
@@ -373,6 +374,7 @@ function openGameSheet(id, section) {
       else sections?.showFirstSection();
     },
   });
+  return true;
 }
 
 /**
