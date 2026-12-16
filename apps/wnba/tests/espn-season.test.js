@@ -589,6 +589,13 @@ test("ESPN's standings stand in for the league's only once ESPN counts more game
   const standing = await readEspnSeason(behind, null);
   assert.deepEqual(standing.recordParts.standings, afternoon.standings);
   assert.deepEqual(standing.guards.standings, []);
+
+  const allStar = NEXT_DAY_SNAPSHOT.schedule.find((game) => game.allStar);
+  const withAllStar = await readEspnSeason(
+    { ...behind, schedule: { ...reads.schedule, games: [...reads.schedule.games, allStar] } },
+    null,
+  );
+  assert.deepEqual(withAllStar.recordParts.standings, afternoon.standings);
 });
 
 test("ESPN changes the record's games, and which are each team's nearest, only among the games the record holds", async () => {
