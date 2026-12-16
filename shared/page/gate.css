@@ -74,7 +74,7 @@ body.gate-page {
 .code-field.is-wrong {
   box-shadow: inset 0 0 0 1px var(--gate-problem);
 }
-/* Open is filled like the app's chosen buttons, its words centered on their capitals. */
+/* Open is filled like the app's chosen buttons. */
 .open-button {
   height: var(--control-height);
   padding: 0 var(--control-room);
@@ -85,7 +85,6 @@ body.gate-page {
   color: var(--accent-ink);
   font: inherit;
   align-content: center;
-  text-box: trim-both cap alphabetic;
   cursor: pointer;
 }
 /* Below the form and out of the layout, so a message never moves the rest off center. */

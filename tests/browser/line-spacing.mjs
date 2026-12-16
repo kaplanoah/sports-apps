@@ -1,6 +1,7 @@
 import { TABS_GROUP, checkEachView } from "./view-walk.mjs";
 import { THEMES, showTheme } from "./theme-layout.mjs";
 import { SCREENS } from "./themes.mjs";
+import { CLEAR_COLOR } from "./clear-color.mjs";
 
 /**
  * Every spot in the sheets and settings on screen where a line's spacing breaks sheet.css's
@@ -11,9 +12,10 @@ import { SCREENS } from "./themes.mjs";
  * answers to the card's edges, not the line.
  * @param {import("@playwright/test").Page} page
  */
-const listLineSpacingProblems = (page) => page.evaluate(findLineSpacingProblems);
+const listLineSpacingProblems = (page) => page.evaluate(findLineSpacingProblems, CLEAR_COLOR);
 
-function findLineSpacingProblems() {
+/** @param {string} clearColor */
+function findLineSpacingProblems(clearColor) {
   const TOLERANCE = 0.5;
   const rootStyle = getComputedStyle(document.documentElement);
   const headingBelowLine = parseFloat(rootStyle.getPropertyValue("--heading-below-line"));
@@ -30,7 +32,7 @@ function findLineSpacingProblems() {
     element.checkVisibility({ visibilityProperty: true }) &&
     element.getBoundingClientRect().width > 0;
   /** @param {string} color */
-  const isClear = (color) => color === "transparent" || /^rgba\(.*,\s*0\)$|\/\s*0\)$/.test(color);
+  const isClear = (color) => new RegExp(clearColor).test(color);
   /** @param {Element} element */
   const hasSideEdge = (element) => {
     const style = getComputedStyle(element);

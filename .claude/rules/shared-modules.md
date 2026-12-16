@@ -239,7 +239,7 @@ Pages link these before their own stylesheet, and theme them with the tokens the
 - `channel-tag.css`: the tag beside the app's name on beta
 - `tuning-panel.css`: the tuning panel and its Tune button
 - `gate.css`: the access code's gate
-- `controls.css`: how every control shows its focus and its press
+- `controls.css`: how every control shows its focus and its press, and how a button's words center on their capitals
 
 ## `shared/worker/`
 

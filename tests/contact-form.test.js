@@ -160,7 +160,7 @@ test("a failed send and both confirmations say what happened and escape what the
   const failed = String(renderContact({ screen: "form", category: "bug", draft }));
   assert.match(failed, /Couldn't confirm your message was sent/);
   assert.match(failed, /Your draft is saved\. Try again\./);
-  assert.match(failed, />Try again<\/button>/);
+  assert.match(failed, />Try again<\/span><\/button>/);
   const noEmail = String(renderContact({ screen: "received", receiptEmail: "" }));
   assert.match(noEmail, /<h3>Message sent<\/h3>/);
   assert.match(

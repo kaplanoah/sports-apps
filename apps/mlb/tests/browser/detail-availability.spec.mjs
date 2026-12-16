@@ -9,6 +9,7 @@ import {
   openSettings,
   matchPath,
 } from "./harness.mjs";
+import { measureButtonCentering } from "../../../../tests/browser/button-centering.mjs";
 
 test.use({ contextOptions: { reducedMotion: "reduce" } });
 
@@ -42,6 +43,9 @@ test("highlights request the shown season and retry an unfilled archive without 
   await sheet.getByRole("tab", { name: "Highlights" }).click();
   expect(new URL((await request).url()).searchParams.get("season")).toBe("2025");
   await expect(sheet.locator("#highlightsBody .retry-title")).toHaveText("Not available yet");
+  const buttons = await measureButtonCentering(page);
+  expect(buttons.measured).toContain("Try again");
+  expect(buttons.offCenter).toEqual([]);
   await page.unroute(matchPath("/highlights"), unavailable);
   const retryRequest = page.waitForRequest(/\/highlights\?/);
   await sheet.locator("#highlightsBody").getByRole("button", { name: "Try again" }).click();
