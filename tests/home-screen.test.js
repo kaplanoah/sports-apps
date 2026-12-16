@@ -1,6 +1,14 @@
 import test from "node:test";
 import assert from "node:assert/strict";
+import { createContext, runInContext } from "node:vm";
 import { readRepoFile } from "./repo-files.js";
+import {
+  ANDROID_AGENT,
+  EDGE_IPHONE,
+  IPAD_AGENT,
+  IPHONE,
+  OLDER_IPHONE,
+} from "./browser/devices.mjs";
 
 /** @param {string} path from the repo's root @param {RegExp} pattern */
 const readNamed = (path, pattern) => readRepoFile(path).match(pattern)?.[1];
@@ -33,4 +41,85 @@ test("the welcome tells a phone, its Home Screen, and an iPhone or iPad as devic
     assert.ok(device.includes(check), `device.js: ${check}`);
     assert.ok(drawing.includes(check), `the plain scripts: ${check}`);
   }
+});
+
+/**
+ * Runs the welcome's plain script in a browser's place, as a device with this agent.
+ * @param {string} userAgent
+ * @param {{ platform?: string, maxTouchPoints?: number }} [device]
+ */
+function readStepsFor(userAgent, { platform = "", maxTouchPoints = 5 } = {}) {
+  const context = createContext({ navigator: { userAgent, platform, maxTouchPoints } });
+  runInContext(readRepoFile("shared/page/draw-home-screen-asks.js"), context);
+  const device = runInContext("readTouchDevice()", context);
+  const steps = [...runInContext(`listBrowserSteps("${device}")`, context)].map(
+    (/** @type {string} */ step) => step.replace(/<svg[\s\S]*?<\/svg>\s*/, ""),
+  );
+  return { device, steps };
+}
+
+const SHARE_STEPS = ["Tap Share", "Tap Add to Home Screen"];
+const MENU_STEPS = ["Tap the button at the left of the address bar", ...SHARE_STEPS];
+
+const SAFARI_26 = IPHONE.userAgent;
+/** @param {string} token what the agent says in place of Safari 26.0's version */
+const writeSafariAgent = (token) => SAFARI_26.replace("Version/26.0", token);
+
+// Each device and browser, with the device the welcome reads and the steps it shows.
+const DEVICES = [
+  {
+    name: "Safari 26 on an iPhone",
+    agent: SAFARI_26,
+    device: "ios-share-in-menu",
+    steps: MENU_STEPS,
+  },
+  {
+    name: "Safari 26.1",
+    agent: writeSafariAgent("Version/26.1"),
+    device: "ios-share-in-menu",
+    steps: MENU_STEPS,
+  },
+  {
+    name: "Safari 27",
+    agent: writeSafariAgent("Version/27.0"),
+    device: "ios-share-in-menu",
+    steps: MENU_STEPS,
+  },
+  {
+    name: "Safari 18 on an iPhone",
+    agent: OLDER_IPHONE.userAgent,
+    device: "ios",
+    steps: SHARE_STEPS,
+  },
+  { name: "Edge on an iPhone", agent: EDGE_IPHONE.userAgent, device: "ios", steps: SHARE_STEPS },
+  {
+    name: "Chrome on an iPhone",
+    agent: writeSafariAgent("CriOS/141.0.7390.96"),
+    device: "ios",
+    steps: SHARE_STEPS,
+  },
+  {
+    name: "an iPhone without Safari's version",
+    agent: writeSafariAgent(""),
+    device: "ios",
+    steps: SHARE_STEPS,
+  },
+  {
+    name: "Safari 26 on an iPad",
+    agent: IPAD_AGENT,
+    platform: "MacIntel",
+    device: "ios",
+    steps: SHARE_STEPS,
+  },
+  {
+    name: "Chrome on Android",
+    agent: ANDROID_AGENT,
+    device: "android",
+    steps: ["Tap Menu", "Tap Add to Home screen"],
+  },
+];
+
+test("only Safari 26 or later on an iPhone starts at the menu by the address bar", () => {
+  for (const { name, agent, platform, device, steps } of DEVICES)
+    assert.deepEqual(readStepsFor(agent, { platform }), { device, steps }, name);
 });
