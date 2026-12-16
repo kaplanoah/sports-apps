@@ -25,7 +25,7 @@ const AFTERNOON = readFixture("2026-09-30-afternoon.json");
 // The league's schedule the next day, with the afternoon's games final.
 const NEXT_DAY = readFixture("2026-10-01-games.json");
 // ESPN's standings and the season's months, recorded once the season was over.
-const ESPN_SEASON = readFixture("2026-12-15-espn-season.json");
+const ESPN_SEASON = readFixture("2026-12-16-espn-season.json");
 const SEASON = AFTERNOON.season;
 const MORNING = Date.parse("2026-10-01T14:00:00Z");
 const TONIGHT_ID = "1042600132";

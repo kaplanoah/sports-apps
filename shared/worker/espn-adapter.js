@@ -175,8 +175,7 @@ function readEspnStatus(status) {
 
 /** @param {any} event */
 function readBackupGame(event, findTeam) {
-  const competition = event.competitions?.[0] ?? {};
-  const { start, home, away } = readEspnEvent(event, readSeriesSides(competition.series), findTeam);
+  const { competition, start, home, away } = readEspnEvent(event, readSeriesSides(event), findTeam);
   return validateSportsData(EspnGameState, {
     start,
     ...readEspnStatus(competition.status ?? event.status),
@@ -185,12 +184,22 @@ function readBackupGame(event, findTeam) {
   });
 }
 
-// ESPN's series on a game counts each team's wins by the team's ESPN id. Only a playoff game has
-// one, so a regular season game's sides have no series wins.
-/** @param {any} series */
-function readSeriesSides(series) {
+const ESPN_PLAYOFFS = 3;
+
+// ESPN hangs a season's playoff series between two teams on every game they play that season, so
+// only a game ESPN puts in its playoffs keeps its series wins.
+/** @param {any} event */
+const readPlayoffSeries = (event) =>
+  event.season?.type === ESPN_PLAYOFFS ? event.competitions?.[0]?.series : undefined;
+
+// ESPN's series on a game counts each team's wins by the team's ESPN id.
+/** @param {any} event */
+function readSeriesSides(event) {
   const wins = new Map(
-    (series?.competitors ?? []).map((/** @type {any} */ side) => [String(side.id), side.wins]),
+    (readPlayoffSeries(event)?.competitors ?? []).map((/** @type {any} */ side) => [
+      String(side.id),
+      side.wins,
+    ]),
   );
   return (/** @type {any} */ competitor) => {
     const seriesWins = wins.get(String(competitor.id));
@@ -210,8 +219,7 @@ function readEspnArena(venue) {
 
 /** @param {any} event @param {(id: string) => string | null} findTeam */
 function readEspnSeasonGame(event, findTeam) {
-  const competition = event.competitions?.[0] ?? {};
-  const { start, home, away } = readEspnEvent(event, readSeriesSides(competition.series), findTeam);
+  const { competition, start, home, away } = readEspnEvent(event, readSeriesSides(event), findTeam);
   return validateSportsData(EspnSeasonGame, {
     id: event.id == null ? "" : String(event.id),
     start: start ?? null,
@@ -224,14 +232,46 @@ function readEspnSeasonGame(event, findTeam) {
   });
 }
 
-// A season's games from ESPN's scoreboards, by ESPN's ids, counting each game it couldn't read.
-/** @param {any[]} answers @param {(id: string) => string | null} findTeam */
-export function readEspnSeasonGames(answers, findTeam) {
+/**
+ * @typedef {object} EspnCompetitionFacts
+ * @property {number | null} seasonType ESPN's number for the part of the season, like 3 for its
+ *   playoffs
+ * @property {string | null} competitionType ESPN's abbreviation for the kind of game, like a round
+ *   or a final
+ * @property {number | null} gameNumber a series game's number, which only its note's headline gives
+ */
+
+/**
+ * What ESPN says of a game's competition, which a league reads by its own numbers and names.
+ * @param {any} event
+ * @returns {EspnCompetitionFacts}
+ */
+function readEspnCompetitionFacts(event) {
+  const competition = event.competitions?.[0] ?? {};
+  const [, gameNumber] =
+    String(competition.notes?.[0]?.headline ?? "").match(/ - Game (\d+)$/) ?? [];
+  return {
+    seasonType: event.season?.type ?? null,
+    competitionType: competition.type?.abbreviation ?? null,
+    gameNumber: gameNumber === undefined ? null : Number(gameNumber),
+  };
+}
+
+/**
+ * A season's games from ESPN's scoreboards, by ESPN's ids, each as the league reads it with its
+ * competition's facts, counting each game it couldn't read.
+ * @param {any[]} answers
+ * @param {(id: string) => string | null} findTeam
+ * @param {(game: any, facts: EspnCompetitionFacts) => any} [readLeagueGame]
+ */
+export function readEspnSeasonGames(answers, findTeam, readLeagueGame = (game) => game) {
   const records = [];
   let rejected = 0;
   for (const event of answers.flatMap((answer) => answer?.events ?? [])) {
     try {
-      records.push(readEspnSeasonGame(event, findTeam));
+      records.push(
+        readLeagueGame(readEspnSeasonGame(event, findTeam), readEspnCompetitionFacts(event)),
+      );
     } catch {
       rejected += 1;
     }
@@ -309,16 +349,19 @@ export function readNetworkGame(event, findTeam) {
 export const readNetworkGames = (answers, findTeam) =>
   answers.flatMap((answer) => answer.events ?? []).map((event) => readNetworkGame(event, findTeam));
 
-// A stored month keeps what its games' listings, scores, series and arenas read, without team
-// profiles, leaders, links or media.
+// A stored month keeps what its games' listings, scores, series, arenas and competitions read,
+// without team profiles, leaders, links or media.
 /** @param {any} answer */
 export function trimNetworkAnswer(answer) {
   return {
     events: (answer.events ?? []).map((event) => ({
       id: event.id,
       date: event.date,
+      season: event.season && { type: event.season.type },
       competitions: (event.competitions ?? []).slice(0, 1).map((competition) => ({
         date: competition.date,
+        type: competition.type && { abbreviation: competition.type.abbreviation },
+        notes: competition.notes?.slice(0, 1).map(({ headline }) => ({ headline })),
         ...readGameNumberFacts(competition.gameNumber),
         timeValid: competition.timeValid,
         neutralSite: competition.neutralSite,
@@ -368,7 +411,7 @@ export const formatEspnDay = (ms) => readEasternDay(ms).date.replaceAll("-", "")
 export const nameEspnDayRequest = (sport, day) => `${nameEspnSite(sport)}/scoreboard?dates=${day}`;
 /** @param {string} sport @param {string} month */
 export const nameEspnNetworksRequest = (sport, month) =>
-  `${nameEspnSite(sport)}/scoreboard?dates=${month}&limit=200`;
+  `${nameEspnSite(sport)}/scoreboard?dates=${month}&limit=500`;
 /** @param {string} sport @param {string} eventId */
 export const nameEspnSummaryRequest = (sport, eventId) =>
   `${nameEspnSite(sport)}/summary?event=${eventId}`;
