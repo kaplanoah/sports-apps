@@ -8,7 +8,6 @@ import {
   BasketballBoxScore,
   EspnGameState,
   EspnSeasonGame,
-  EspnStandingsRow,
   GameListing,
   validateSportsData,
 } from "./sports-schema.js";
@@ -18,7 +17,6 @@ import { readStoryLead } from "./story-lead.js";
 
 export const ESPN_VENDOR = "espn";
 const ESPN_SITE = "https://site.api.espn.com/apis/site/v2/sports";
-const ESPN_STANDINGS = "https://site.api.espn.com/apis/v2/sports";
 // ESPN answers any caller, so it needs only to be asked for JSON.
 const JSON_HEADERS = { accept: "application/json" };
 // ESPN's word for a detail it doesn't know.
@@ -401,10 +399,6 @@ const trimEspnStatus = (status) =>
 
 /** @param {string} sport */
 export const nameEspnSite = (sport) => `${ESPN_SITE}/${sport}`;
-// The league-wide table seeds every team; the default one splits a league into its conferences.
-/** @param {string} sport @param {number} season @param {{ isLeagueWide?: boolean }} [options] */
-export const nameEspnStandingsRequest = (sport, season, { isLeagueWide = false } = {}) =>
-  `${ESPN_STANDINGS}/${sport}/standings?season=${season}${isLeagueWide ? "&level=1" : ""}`;
 /** @param {number} ms */
 export const formatEspnDay = (ms) => readEasternDay(ms).date.replaceAll("-", "");
 /** @param {string} sport @param {string} day */
@@ -741,112 +735,4 @@ export function describeEspnBoxScore(summary, id, index, findTeam) {
     away,
     home,
   });
-}
-
-// ESPN's standings give each number as text too, with "-" where a team has none.
-/** @param {unknown} text */
-function readStandingsNumber(text) {
-  if (typeof text !== "string" || text.trim() === "" || text === "-") return null;
-  const value = Number(text);
-  return Number.isFinite(value) ? value : null;
-}
-
-// ESPN writes a leader's games back as "-".
-/** @param {unknown} text */
-const readGamesBack = (text) => (text === "-" ? 0 : readStandingsNumber(text));
-
-// ESPN writes "-" where a team has nothing, like a clinch it hasn't made.
-/** @param {unknown} text */
-function readStandingsText(text) {
-  const value = typeof text === "string" ? text.trim() : "";
-  return value && value !== "-" ? value : null;
-}
-
-// ESPN writes a streak as "W5", and the league as "W 5".
-/** @param {unknown} text */
-const readStreak = (text) => readStandingsText(text)?.replace(/^([WL])(\d+)$/, "$1 $2") ?? null;
-
-/** @type {[field: string, stat: string, read: (text: unknown) => unknown][]} */
-const STANDINGS_FIELDS = [
-  ["seed", "playoffSeed", readStandingsNumber],
-  ["wins", "wins", readStandingsNumber],
-  ["losses", "losses", readStandingsNumber],
-  ["gamesBack", "gamesBehind", readGamesBack],
-  ["clincher", "clincher", readStandingsText],
-  ["streak", "streak", readStreak],
-  ["lastTen", "Last Ten Games", readStandingsText],
-  ["pointsFor", "avgPointsFor", readStandingsNumber],
-  ["pointsAgainst", "avgPointsAgainst", readStandingsNumber],
-  ["pointDifferential", "pointDifferential", readStandingsNumber],
-  ["home", "Home", readStandingsText],
-  ["road", "Road", readStandingsText],
-];
-
-const STANDINGS_STATS = new Set(STANDINGS_FIELDS.map(([, stat]) => stat));
-
-/** @param {any} entry @param {string | null} group @param {(id: string) => string | null} findTeam */
-function readStandingsEntry(entry, group, findTeam) {
-  const stats = new Map(
-    (entry.stats ?? []).map((/** @type {any} */ stat) => [stat.name, stat.displayValue]),
-  );
-  return validateSportsData(EspnStandingsRow, {
-    team: findTeam(String(entry.team?.id)),
-    group,
-    ...Object.fromEntries(
-      STANDINGS_FIELDS.map(([field, stat, read]) => [field, read(stats.get(stat))]),
-    ),
-  });
-}
-
-/** @param {any} entry */
-const trimStandingsEntry = (entry) => ({
-  team: { id: entry.team?.id },
-  stats: (entry.stats ?? [])
-    .filter((/** @type {any} */ stat) => STANDINGS_STATS.has(stat.name))
-    .map(({ name, displayValue }) => ({ name, displayValue })),
-});
-
-/**
- * ESPN's standings with only what `readEspnStandings` reads, for keeping.
- * @param {any} answer
- */
-export function trimEspnStandings(answer) {
-  if (answer?.standings)
-    return { standings: { entries: (answer.standings.entries ?? []).map(trimStandingsEntry) } };
-  return {
-    children: (answer?.children ?? []).map((/** @type {any} */ child) => ({
-      name: child.name,
-      standings: { entries: (child.standings?.entries ?? []).map(trimStandingsEntry) },
-    })),
-  };
-}
-
-/** @param {any} answer */
-const listStandingsGroups = (answer) =>
-  answer?.standings
-    ? [{ name: null, entries: answer.standings.entries ?? [] }]
-    : (answer?.children ?? []).map((/** @type {any} */ child) => ({
-        name: child.name ?? null,
-        entries: child.standings?.entries ?? [],
-      }));
-
-/**
- * ESPN's standings as one row for each team, each under the group ESPN lists it in, or none in a
- * league-wide table, counting each row it couldn't read.
- * @param {any} answer
- * @param {(id: string) => string | null} findTeam
- */
-export function readEspnStandings(answer, findTeam) {
-  const rows = [];
-  let rejected = 0;
-  for (const group of listStandingsGroups(answer)) {
-    for (const entry of group.entries) {
-      try {
-        rows.push(readStandingsEntry(entry, group.name, findTeam));
-      } catch {
-        rejected += 1;
-      }
-    }
-  }
-  return { rows, rejected };
 }

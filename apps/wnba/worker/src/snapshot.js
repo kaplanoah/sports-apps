@@ -5,11 +5,8 @@ import { mapById } from "../../page/js/nearest-games.js";
 import * as WNBASnapshot from "./adapters/wnba.js";
 import { createFeedKeeper, createMemoryStorage } from "../../../../shared/worker/feed-keeper.js";
 import { createFeedReadStatus } from "../../../../shared/worker/feed-failures.js";
-import {
-  readIdentityGames,
-  trimEspnStandings,
-  trimNetworkAnswer,
-} from "../../../../shared/worker/espn-adapter.js";
+import { readIdentityGames, trimNetworkAnswer } from "../../../../shared/worker/espn-adapter.js";
+import { trimEspnStandings } from "../../../../shared/worker/espn-standings.js";
 import { describeError } from "../../../../shared/worker/responses.js";
 import { createReusedLoader } from "../../../../shared/worker/upstream.js";
 import { createBackupReader } from "./backup-probe.js";
@@ -298,7 +295,7 @@ export function createSnapshotLoader({
    * @param {number} season
    * @param {{ onFailure: (reason: string) => void, onNextRead: (at: number) => void }} options
    */
-  async function readEspnStandingsTables(season, options) {
+  async function fetchEspnStandingsTables(season, options) {
     /** @param {boolean} isLeagueWide */
     const readTable = (isLeagueWide) => {
       const url = WNBASnapshot.ESPN_STANDINGS_REQUEST(season, { isLeagueWide });
@@ -393,7 +390,7 @@ export function createSnapshotLoader({
   async function readEspnSeasonReads(season, responses, saved, snapshot, status) {
     const standings =
       "standings" in status.failures && hasSeasonBegun(snapshot, saved.schedule)
-        ? await readEspnStandingsTables(season, {
+        ? await fetchEspnStandingsTables(season, {
             onFailure: status.noteFailure("espnStandings"),
             onNextRead: status.noteNextRead,
           }).catch(noteFailedRead(status, "espnStandings"))

@@ -1,13 +1,13 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
-import { readEspnStandings } from "../../../shared/worker/espn-adapter.js";
-import { findTeamCodeByEspnId } from "../page/js/teams.js";
 import {
   nameMonthRequest,
   nameStandingsRequest,
   readNbaGames,
+  readStandings,
 } from "../worker/src/adapters/espn-season.js";
+import { findTeamCodeByEspnId } from "../page/js/teams.js";
 
 /** @param {string} name */
 const readFixture = (name) =>
@@ -93,14 +93,83 @@ test("a month's request asks for more games than any month of the season holds",
   assert.ok(MONTHS.every((month) => month.events.length < limit));
 });
 
-test("ESPN's standings read every team once, fifteen to each conference", () => {
-  const { rows, rejected } = readEspnStandings(SEASON.standings, findTeamCodeByEspnId);
+test("ESPN's NBA standings place each team in its conference, East then West, by its place", () => {
+  const { standings, rejected } = readStandings(SEASON.standings, undefined);
   assert.equal(rejected, 0);
-  const teams = rows.map((row) => row.team);
-  assert.ok(teams.every(Boolean));
-  assert.equal(new Set(teams).size, 30);
-  for (const conference of ["Eastern Conference", "Western Conference"])
-    assert.equal(rows.filter((row) => row.group === conference).length, 15);
+  assert.equal(standings?.length, 30);
+  assert.deepEqual(
+    standings.map((row) => [row.conference, row.conferencePlace]),
+    ["East", "West"].flatMap((conference) =>
+      Array.from({ length: 15 }, (_, index) => [conference, index + 1]),
+    ),
+  );
+  assert.equal(new Set(standings.map((row) => row.team)).size, 30);
+  assert.ok(standings.every((row) => !("place" in row) && !("gamesBack" in row)));
+  assert.deepEqual(standings[0], {
+    team: "DET",
+    conference: "East",
+    wins: 60,
+    losses: 22,
+    conferencePlace: 1,
+    conferenceGamesBack: 0,
+    clinch: "z",
+    streak: "W 3",
+    lastTen: "8-2",
+    pointsFor: 117.8,
+    pointsAgainst: 109.6,
+    margin: 8.2,
+    home: "31-9",
+    road: "28-13",
+  });
+});
+
+test("ESPN's NBA standings keep ESPN's letter for how each team clinched", () => {
+  const { standings } = readStandings(SEASON.standings, undefined);
+  assert.deepEqual(
+    new Set(standings?.map((row) => row.clinch)),
+    new Set(["*", "z", "y", "x", "xp", "pb", "e"]),
+  );
+});
+
+test("ESPN's NBA standings stand in only once they count more games played than saved", () => {
+  const { standings } = readStandings(SEASON.standings, undefined);
+  assert.ok(standings);
+  assert.equal(readStandings(SEASON.standings, standings).standings, null);
+  const [leader, ...rest] = standings;
+  const behind = [{ ...leader, wins: leader.wins - 1 }, ...rest];
+  assert.deepEqual(readStandings(SEASON.standings, behind).standings, standings);
+});
+
+test("ESPN's NBA standings stand in only while they list every team once, each with its place", () => {
+  const [leader, ...rest] = /** @type {any[]} */ (
+    readStandings(SEASON.standings, undefined).standings
+  );
+  const behind = [{ ...leader, wins: leader.wins - 1 }, ...rest];
+  const [east, west] = SEASON.standings.conferences.children;
+  const changeEast = (/** @type {(entries: any[]) => any[]} */ change) => ({
+    conferences: {
+      children: [
+        { ...east, standings: { entries: change(structuredClone(east.standings.entries)) } },
+        west,
+      ],
+    },
+  });
+  const listedTwice = changeEast((entries) => [...entries, west.standings.entries[0]]);
+  const unplaced = changeEast(([entry, ...entries]) => {
+    entry.stats.find((/** @type {any} */ stat) => stat.name === "playoffSeed").displayValue = "-";
+    return [entry, ...entries];
+  });
+  for (const answers of [listedTwice, unplaced])
+    assert.equal(readStandings(answers, behind).standings, null);
+  const missing = changeEast((entries) => entries.slice(0, -1));
+  const missingTeam = findTeamCodeByEspnId(String(east.standings.entries.at(-1).team.id));
+  for (const saved of [undefined, behind.filter((row) => row.team !== missingTeam)])
+    assert.equal(readStandings(missing, saved).standings, null);
+  assert.equal(
+    readStandings(SEASON.standings, [...behind, { ...leader, team: "SEA" }]).standings,
+    null,
+  );
+  assert.equal(readStandings(null, behind).standings, null);
 });
 
 test("an NBA season is asked of ESPN by the year it ends", () => {

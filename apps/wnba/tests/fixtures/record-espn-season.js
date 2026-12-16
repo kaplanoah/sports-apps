@@ -1,4 +1,4 @@
-import { trimEspnStandings } from "../../../../shared/worker/espn-adapter.js";
+import { trimEspnStandings } from "../../../../shared/worker/espn-standings.js";
 import { ESPN_STANDINGS_REQUEST, NETWORKS_REQUEST } from "../../worker/src/adapters/wnba.js";
 import { ESPN_HEADERS } from "../../worker/src/wnba.js";
 import { recordEspnSeason } from "../../../../tests/espn-recording.js";

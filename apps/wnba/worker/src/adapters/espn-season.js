@@ -10,9 +10,9 @@ import {
 import {
   ESPN_VENDOR,
   readEspnSeasonGames,
-  readEspnStandings,
   readNetworkGames,
 } from "../../../../../shared/worker/espn-adapter.js";
+import { readEspnStandingsTables } from "../../../../../shared/worker/espn-standings.js";
 import { listSeasonGames } from "../../../page/js/snapshot.js";
 import { findTeamCodeByEspnId } from "../../../page/js/teams.js";
 import { mapById } from "../../../page/js/nearest-games.js";
@@ -145,98 +145,10 @@ async function listGuardedGames(savedGames, espnGames, ends, lookup) {
   return guarded;
 }
 
-const CONFERENCES = { "Eastern Conference": "East", "Western Conference": "West" };
-
 // ESPN marks a team out of the playoffs "e", where the league writes "o", and a team in by a
 // letter of its own for how, which the league's "x" stands for.
 /** @param {string | null} clincher */
 const readClinch = (clincher) => (!clincher ? null : clincher === "e" ? "o" : "x");
-
-// The league's margin is a team's points over its opponents' across its games, a game at a time,
-// to a tenth, half away from zero; ESPN's rounded averages can miss it by a tenth.
-/** @param {any} row */
-function readMargin(row) {
-  const games = row.wins + row.losses;
-  if (row.pointDifferential === null || games === 0) return null;
-  const tenths = Math.round(Math.abs(row.pointDifferential / games) * 10);
-  return (Math.sign(row.pointDifferential) * tenths) / 10;
-}
-
-/**
- * @param {any} row the league-wide row
- * @param {any} conferenceRow
- */
-const readStandingsRow = (row, conferenceRow) => ({
-  team: row.team,
-  conference: CONFERENCES[conferenceRow.group],
-  wins: row.wins,
-  losses: row.losses,
-  place: row.seed,
-  conferencePlace: conferenceRow.seed,
-  gamesBack: row.gamesBack,
-  conferenceGamesBack: conferenceRow.gamesBack,
-  clinch: readClinch(row.clincher),
-  streak: row.streak,
-  lastTen: row.lastTen,
-  pointsFor: row.pointsFor,
-  pointsAgainst: row.pointsAgainst,
-  margin: readMargin(row),
-  home: row.home,
-  road: row.road,
-});
-
-/**
- * How many games the standings' teams have played between them, which only grows through a season.
- * @param {any[] | null | undefined} standings
- */
-export const countGamesPlayed = (standings) =>
-  (standings ?? []).reduce((total, row) => total + row.wins + row.losses, 0);
-
-// A table missing a team would drop that team's row from the standings the store saves, so ESPN's
-// counts only when its league and conference tables each list every team once, the saved ones too,
-// each with its place.
-/**
- * @param {any[]} leagueRows
- * @param {any[]} conferenceRows
- * @param {any[] | undefined} savedStandings
- */
-function isWholeTable(leagueRows, conferenceRows, savedStandings) {
-  const teams = new Set(leagueRows.map((row) => row.team));
-  const conferenceTeams = new Set(
-    conferenceRows
-      .filter((row) => CONFERENCES[row.group] && row.seed !== null)
-      .map((row) => row.team),
-  );
-  return (
-    leagueRows.length > 0 &&
-    teams.size === leagueRows.length &&
-    conferenceRows.length === leagueRows.length &&
-    conferenceTeams.size === teams.size &&
-    leagueRows.every((row) => conferenceTeams.has(row.team) && row.seed !== null) &&
-    (savedStandings ?? []).every((row) => teams.has(row.team))
-  );
-}
-
-/**
- * The standings as the league's read them, from ESPN's league-wide and conference tables, when
- * they count more games played than the saved ones, and otherwise null.
- * @param {{ league: any, conferences: any } | null} answers
- * @param {any[] | undefined} savedStandings
- */
-function readStandings(answers, savedStandings) {
-  if (!answers) return { standings: null, rejected: 0 };
-  const league = readEspnStandings(answers.league, findTeamCodeByEspnId);
-  const conferences = readEspnStandings(answers.conferences, findTeamCodeByEspnId);
-  const rejected = league.rejected + conferences.rejected;
-  if (!isWholeTable(league.rows, conferences.rows, savedStandings))
-    return { standings: null, rejected };
-  const byTeam = new Map(conferences.rows.map((row) => [row.team, row]));
-  const standings = league.rows
-    .map((row) => readStandingsRow(row, byTeam.get(row.team)))
-    .sort((first, second) => first.place - second.place);
-  const isNewer = countGamesPlayed(standings) > countGamesPlayed(savedStandings);
-  return { standings: isNewer ? standings : null, rejected };
-}
 
 // A team's nearest game the record doesn't hold yet comes from the league's answer, which ESPN's
 // can't vouch for, so ESPN changes the record's games, and which are nearest, only among those
@@ -254,6 +166,18 @@ const listGuardedParts = (games, guarded) =>
     games.filter((game) => guarded.has(game.id)).map((game) => [nameGamePart(game.id), game]),
   );
 
+// The league adds teams from season to season, so each of ESPN's standings tables lists the teams
+// the season's games name.
+/** @param {any[]} games */
+const listSeasonTeams = (games) => [
+  ...new Set(
+    games
+      .filter((game) => !game.allStar)
+      .flatMap((game) => [game.away.team, game.home.team])
+      .filter(Boolean),
+  ),
+];
+
 /**
  * ESPN's answer for the season's record and schedule: each game it moved along, the series and
  * each team's nearest games those games give, and its standings, guarded as the store merges them.
@@ -266,7 +190,11 @@ export async function readEspnSeason(reads, lookup, ends = new Map()) {
   const espn = listEspnGames(reads.months, reads.days);
   const savedGames = listSavedGames(reads.record, reads.schedule);
   const guarded = await listGuardedGames(savedGames, espn.games, ends, lookup);
-  const standings = readStandings(reads.standings, reads.record?.standings);
+  const standings = readEspnStandingsTables(reads.standings, reads.record?.standings, {
+    findTeam: findTeamCodeByEspnId,
+    teams: listSeasonTeams(savedGames),
+    readClinch,
+  });
   /** @type {Record<string, any>} */
   const recordParts = {};
   /** @type {Record<string, any>} */

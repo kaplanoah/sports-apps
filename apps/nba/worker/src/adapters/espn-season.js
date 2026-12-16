@@ -5,10 +5,13 @@ import {
 } from "../../../../../shared/worker/sports-schema.js";
 import {
   nameEspnNetworksRequest,
-  nameEspnStandingsRequest,
   readEspnSeasonGames,
 } from "../../../../../shared/worker/espn-adapter.js";
-import { findTeamCodeByEspnId } from "../../../page/js/teams.js";
+import {
+  nameEspnStandingsRequest,
+  readEspnStandingsTables,
+} from "../../../../../shared/worker/espn-standings.js";
+import { findTeamCodeByEspnId, TEAMS } from "../../../page/js/teams.js";
 
 /** @typedef {import("../../../../../shared/worker/espn-adapter.js").EspnCompetitionFacts} EspnCompetitionFacts */
 
@@ -19,6 +22,18 @@ export const nameMonthRequest = (month) => nameEspnNetworksRequest(ESPN_SPORT, m
 // The app names a season by the year it starts, as the league does, and ESPN by the year it ends.
 /** @param {number} season */
 export const nameStandingsRequest = (season) => nameEspnStandingsRequest(ESPN_SPORT, season + 1);
+
+// The NBA seeds its playoffs by conference, so only the conference table places a team. ESPN's
+// clinch letters stand, as the NBA's own change from season to season.
+/**
+ * @param {{ conferences: any } | null} answers ESPN's conference standings, or null when not read
+ * @param {any[] | undefined} savedStandings
+ */
+export const readStandings = (answers, savedStandings) =>
+  readEspnStandingsTables(answers, savedStandings, {
+    findTeam: findTeamCodeByEspnId,
+    teams: Object.keys(TEAMS),
+  });
 
 const PHASES = { 1: "preseason", 2: "regular", 3: "playoffs", 5: "play-in" };
 const ROUNDS = { RD16: 1, QTR: 2, SEMI: 3, FINAL: 4 };

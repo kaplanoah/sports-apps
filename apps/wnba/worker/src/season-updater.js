@@ -9,12 +9,8 @@ import {
 } from "../../../../shared/worker/notifications.js";
 import { ESPN_VENDOR } from "../../../../shared/worker/espn-adapter.js";
 import { listSourceOrder } from "../../../../shared/worker/source-merge.js";
-import {
-  countGamesPlayed,
-  nameGamePart,
-  readGamePart,
-  STATE_ORDER,
-} from "./adapters/espn-season.js";
+import { countGamesPlayed } from "../../../../shared/worker/espn-standings.js";
+import { nameGamePart, readGamePart, STATE_ORDER } from "./adapters/espn-season.js";
 import { compareStarts } from "./adapters/wnba.js";
 import { mapById } from "../../page/js/nearest-games.js";
 import { nameMeetingsKey } from "./adapters/preview.js";
