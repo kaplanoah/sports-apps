@@ -11,4 +11,4 @@ export const ROUNDS = {
   3: { name: "Conference Finals", shortName: "Conf Finals", bestOf: 7 },
   4: { name: "NBA Finals", shortName: "Finals", bestOf: 7 },
 };
-export const { countWinsNeeded } = readPlayoffRules(ROUNDS);
+export const { countWinsNeeded, readSeriesFacts } = readPlayoffRules(ROUNDS);

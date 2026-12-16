@@ -93,3 +93,15 @@ test("a reload that draws what the page last showed says nothing of a slow store
   await expect(page.locator("#loadNote")).toHaveCount(0);
   release();
 });
+
+test("the shown-text check waits for a reloading page's body", async ({ page }) => {
+  await openApp(page);
+  await expect(page.locator('[data-series="1-0"] .team-line.won')).toContainText("Liberty");
+  const release = await holdRequests(page, matchPath("/shared/release-guard.js"));
+  await page.reload({ waitUntil: "commit" });
+
+  const strayPeriods = listStrayPeriods(page);
+  release();
+
+  expect(await strayPeriods).toEqual([]);
+});

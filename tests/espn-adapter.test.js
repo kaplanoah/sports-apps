@@ -13,6 +13,7 @@ import {
   nameInjuryReportRequest,
   readBackupGames,
   listEspnSeasonGames,
+  listRecentEspnDays,
   readEspnSeasonGames,
   trimNetworkAnswer,
 } from "../shared/worker/espn-adapter.js";
@@ -377,4 +378,9 @@ test("only a game ESPN puts in its playoffs keeps the series wins ESPN hangs on 
     (record) => record.id === PLAYOFF_ID,
   );
   assert.deepEqual([game.home.seriesWins, game.away.seriesWins], [null, null]);
+});
+
+test("yesterday is the Eastern day before, across a clock change", () => {
+  assert.deepEqual(listRecentEspnDays(Date.parse("2027-03-15T04:30Z")), ["20270314", "20270315"]);
+  assert.deepEqual(listRecentEspnDays(Date.parse("2026-11-02T04:30Z")), ["20261031", "20261101"]);
 });

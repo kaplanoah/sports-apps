@@ -1,4 +1,4 @@
-import { formatEspnDay, trimNetworkAnswer } from "./espn-adapter.js";
+import { formatEspnDay, readEspnDayMonth, trimNetworkAnswer } from "./espn-adapter.js";
 import { describeError } from "./responses.js";
 
 // A league's ESPN scoreboard for each month of its season. A month's games and channels rarely
@@ -17,7 +17,7 @@ const EDITION = 3;
 export const nameEspnMonthKey = (month) => `networks:${month}`;
 
 /** @param {number} ms */
-export const formatEspnMonth = (ms) => formatEspnDay(ms).slice(0, 6);
+export const formatEspnMonth = (ms) => readEspnDayMonth(formatEspnDay(ms));
 
 /**
  * What a month keeps of its last read.

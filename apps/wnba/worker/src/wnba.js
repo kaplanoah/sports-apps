@@ -1,7 +1,7 @@
 import { fetchEspnJson as fetchSharedEspnJson } from "../../../../shared/worker/espn-adapter.js";
 import { readEasternDay } from "#shared/days.js";
 import { createSeasonParam } from "../../../../shared/worker/seasons.js";
-import { fetchFeedJson } from "../../../../shared/worker/upstream.js";
+import { fetchFeedJson, LIVE_CACHE_SECONDS } from "../../../../shared/worker/upstream.js";
 import { ESPN_DAY_REQUEST } from "./adapters/wnba.js";
 
 // Reading the league's own feeds, which every route the Worker serves shares.
@@ -59,10 +59,6 @@ export const fetchWnbaJson = (fetchImpl, url, cacheSeconds, hasData) =>
  */
 export const fetchEspnJson = (fetchImpl, url, cacheSeconds) =>
   fetchSharedEspnJson(fetchImpl, url, cacheSeconds, ESPN_HEADERS);
-
-// How long the edge keeps an answer with live scores, the league's scoreboard and box score or
-// ESPN's backup for them, so each update of the snapshot and of a watched game reads fresh ones.
-export const LIVE_CACHE_SECONDS = 5;
 
 /**
  * ESPN's scoreboard of one day.

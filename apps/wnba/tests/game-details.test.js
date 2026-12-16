@@ -15,7 +15,7 @@ import {
 } from "../worker/src/adapters/preview.js";
 import { assertErrorAnswer } from "../../../tests/error-answer.js";
 import { readPlayerIndex } from "./player-fixtures.js";
-import { nameScheduleKey } from "../page/js/snapshot.js";
+import { nameSchedulePath } from "../../../shared/page/store-path.js";
 
 const GAMES = JSON.parse(
   readFileSync(`${import.meta.dirname}/fixtures/2026-10-01-games.json`, "utf8"),
@@ -106,7 +106,7 @@ const listStoredGames = (season, { isCupFinal = false } = {}) =>
 const keepSchedule =
   (season, readOther = async () => null, facts = {}) =>
   async (/** @type {string} */ key) =>
-    key === nameScheduleKey(season)
+    key === nameSchedulePath(season)
       ? { year: season, games: listStoredGames(season, facts) }
       : readOther(key);
 

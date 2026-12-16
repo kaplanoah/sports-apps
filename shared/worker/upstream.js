@@ -4,6 +4,9 @@ import { abortAfter } from "./timeout.js";
 // load.
 
 export const UPSTREAM_TIMEOUT_MS = 8000;
+// How long the edge keeps an answer with live scores, so each update of a season and of a watched
+// game reads fresh ones.
+export const LIVE_CACHE_SECONDS = 5;
 
 /**
  * Keep sibling reads within the job's lifetime even when one fails.

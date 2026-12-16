@@ -15,7 +15,6 @@ import {
   runWithStatus,
 } from "../../../../shared/worker/job-status.js";
 import { nameCountKey, LEAGUE_READS_COUNT } from "../../../../shared/worker/season-store.js";
-import { nameScheduleKey } from "../../page/js/snapshot.js";
 import { isStillPlaying } from "../../page/js/series.js";
 import { TEAMS } from "../../page/js/teams.js";
 import {
@@ -38,7 +37,7 @@ import { nameOvertimesKey } from "../../page/js/search-pages.js";
 import { describeOvertimes } from "./overtimes.js";
 import { describeAveragesDoc, listLeaders, nameAveragesKey } from "./season-averages.js";
 import { indexRosters } from "./player-index.js";
-import { nameSeasonPath } from "../../../../shared/page/store-path.js";
+import { nameSchedulePath, nameSeasonPath } from "../../../../shared/page/store-path.js";
 import { readCurrentSeason } from "../../../../shared/worker/store-reads.js";
 import {
   describeRoster,
@@ -522,7 +521,7 @@ function createStoreUpdate(historyOnly = false) {
       return;
     }
     const savedSeason = await context.docs.read(nameSeasonPath(current));
-    await keeper.noteFinalCount(countFinals(await context.docs.read(nameScheduleKey(current))));
+    await keeper.noteFinalCount(countFinals(await context.docs.read(nameSchedulePath(current))));
     await catchFailure(context.failures, `Keeping ${current}'s players`, () =>
       updateSeason(context, current, savedSeason?.series ?? []),
     );

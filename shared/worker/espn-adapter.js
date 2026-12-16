@@ -12,7 +12,7 @@ import {
   validateSportsData,
 } from "./sports-schema.js";
 import { fetchFeedJson } from "./upstream.js";
-import { readEasternDay } from "#shared/days.js";
+import { addDays, readEasternDay } from "#shared/days.js";
 import { hasBothTeams, mapById } from "#shared/nearest-games.js";
 import { readStoryLead } from "./story-lead.js";
 import { readClockSeconds } from "./basketball-season.js";
@@ -444,6 +444,34 @@ const trimEspnStatus = (status) =>
 export const nameEspnSite = (sport) => `${ESPN_SITE}/${sport}`;
 /** @param {number} ms */
 export const formatEspnDay = (ms) => readEasternDay(ms).date.replaceAll("-", "");
+/** @param {string} day An ESPN day, like 20260605 */
+export const readEspnDayMonth = (day) => day.slice(0, 6);
+// Yesterday's too, since a late game is still being played after midnight Eastern. Yesterday is the
+// calendar day before, since a day a clock change shortens or lengthens isn't 24 hours.
+/**
+ * Yesterday's and today's Eastern days, as ESPN names them.
+ * @param {number} now
+ */
+export function listRecentEspnDays(now) {
+  const { date } = readEasternDay(now);
+  return [addDays(date, -1), date].map((day) => day.replaceAll("-", ""));
+}
+
+// A day ESPN didn't answer for is left out, so it doesn't keep the other day's games from counting.
+/**
+ * Each day's scoreboard that answered, and each day that didn't, with why.
+ * @param {string[]} days
+ * @param {(day: string) => Promise<any>} fetchDay
+ */
+export async function readEspnDays(days, fetchDay) {
+  const reads = await Promise.allSettled(days.map(fetchDay));
+  return {
+    answers: reads.flatMap((read) => (read.status === "fulfilled" ? [read.value] : [])),
+    missed: reads.flatMap((read, index) =>
+      read.status === "rejected" ? [{ day: days[index], error: read.reason }] : [],
+    ),
+  };
+}
 /** @param {string} sport @param {string} day */
 export const nameEspnDayRequest = (sport, day) => `${nameEspnSite(sport)}/scoreboard?dates=${day}`;
 /** @param {string} sport @param {string} month */

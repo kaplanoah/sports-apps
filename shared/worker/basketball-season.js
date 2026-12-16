@@ -184,6 +184,9 @@ const POLL_LIVE_MS = 15 * 1000;
 // The last minutes of the 4th quarter and all of overtime are followed as fast as the Worker's
 // copy of the scoreboard turns over.
 const POLL_CLOSING_MS = 5 * 1000;
+// No longer than the wait between updates in a game's closing stretch, so each one reads the
+// league's feeds afresh.
+export const SNAPSHOT_REUSE_MS = POLL_CLOSING_MS;
 const CLOSING_SECONDS = 5 * 60;
 
 /**

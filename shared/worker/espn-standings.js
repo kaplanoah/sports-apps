@@ -73,17 +73,24 @@ const trimStandingsEntry = (entry) => ({
     .map(({ name, displayValue }) => ({ name, displayValue })),
 });
 
+// ESPN can answer for a season not yet begun with the last one's table, which names its own season.
+/** @param {any} table */
+const trimStandingsTable = (table) => ({
+  ...(table?.season !== undefined && { season: table.season }),
+  entries: (table?.entries ?? []).map(trimStandingsEntry),
+});
+
 /**
- * ESPN's standings with only what `readEspnStandings` reads, for keeping.
+ * ESPN's standings with only what `readEspnStandings` reads and the season each table is of, for
+ * keeping.
  * @param {any} answer
  */
 export function trimEspnStandings(answer) {
-  if (answer?.standings)
-    return { standings: { entries: (answer.standings.entries ?? []).map(trimStandingsEntry) } };
+  if (answer?.standings) return { standings: trimStandingsTable(answer.standings) };
   return {
     children: (answer?.children ?? []).map((/** @type {any} */ child) => ({
       name: child.name,
-      standings: { entries: (child.standings?.entries ?? []).map(trimStandingsEntry) },
+      standings: trimStandingsTable(child.standings),
     })),
   };
 }

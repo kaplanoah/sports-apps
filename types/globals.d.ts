@@ -56,6 +56,7 @@ declare function findPlaceToShow(
     holderTop?: unknown;
     pageTop?: unknown;
     classes?: unknown;
+    markupClasses?: unknown;
     savedAt?: unknown;
   },
   where: { isInSheet: boolean; isStartHidden: boolean },
@@ -70,6 +71,7 @@ declare function findPlaceToShow(
 };
 declare function readStored(key: string): string | null;
 declare function readSavedParts(): Record<string, any>;
+declare function readMarkupClasses(id: string): string | undefined;
 declare const LAST_DRAWN_KEY: string;
 declare const OPEN_SHEETS_KEY: string;
 declare const LAST_SWITCHED_KEY: string;
