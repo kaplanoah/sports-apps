@@ -18,7 +18,8 @@ import {
 } from "../worker/src/adapters/lead.js";
 import { describePreview } from "../worker/src/adapters/preview.js";
 import { describeSnapshotStatus, listFeedFailures } from "../worker/src/season-updater.js";
-import { NETWORKS_MS, createSnapshotLoader, describeFailures } from "../worker/src/snapshot.js";
+import { createSnapshotLoader, describeFailures } from "../worker/src/snapshot.js";
+import { ESPN_MONTH_READ_MS } from "../../../shared/worker/espn-months.js";
 import { trimNetworkAnswer } from "../../../shared/worker/espn-adapter.js";
 import { ESPN, readAfternoonEspn, SEP_30 } from "./espn-fixtures.js";
 import { moveScheduleToNextSeason } from "./next-season-fixtures.js";
@@ -104,7 +105,7 @@ for (const isWarm of [false, true]) {
     let now = NOW;
     const loader = createSnapshotLoader({ fetchImpl: league.fetchImpl, now: () => now });
     const first = isWarm ? await loader.loadSnapshot(2026) : null;
-    if (isWarm) now += NETWORKS_MS + 1;
+    if (isWarm) now += ESPN_MONTH_READ_MS + 1;
     for (const answer of Object.values(espn))
       for (const event of answer.events) {
         event.competitions[0].date = "unreadable-date";
@@ -886,7 +887,7 @@ test("network listing budgets, failures and finalized answers survive loader res
   await restart().loadSnapshot(2026);
   assert.equal(league.countReads("networks"), 2);
   refuse.networks = "error";
-  now += NETWORKS_MS;
+  now += ESPN_MONTH_READ_MS;
   const failed = await restart().loadSnapshot(2026);
   assert.equal(league.countReads("networks"), 3);
   assert.ok(failed.failures.networks);
@@ -899,7 +900,7 @@ test("network listing budgets, failures and finalized answers survive loader res
   assert.equal(league.countReads("networks"), 3);
   assert.equal(kept.failures.networks, failed.failures.networks);
   delete refuse.networks;
-  now += NETWORKS_MS;
+  now += ESPN_MONTH_READ_MS;
   const recovered = await restart().loadSnapshot(2026);
   assert.equal(league.countReads("networks"), 4);
   assert.equal(recovered.failures.networks, undefined);
@@ -943,7 +944,7 @@ for (const oldMonth of OLD_MONTHS)
           updated.games.map((game) => game.networks),
           first.games.map((game) => game.networks),
         );
-        now += NETWORKS_MS - 1;
+        now += ESPN_MONTH_READ_MS - 1;
         await restart().loadSnapshot(2026);
         assert.equal(countMonthReads(), before + 1);
         delete refuse.networks;
