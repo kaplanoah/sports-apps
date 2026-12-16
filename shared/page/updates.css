@@ -64,6 +64,10 @@
 .updates-list .what {
   color: var(--ink);
   min-width: 0;
+}
+/* The box's words, an update's or a card's in its place, set their lines alike. */
+.updates-list .what,
+.move-card-text {
   line-height: calc(1.45 * var(--leading));
 }
 .updates-list .series-score {
@@ -154,7 +158,6 @@
 .move-card-text {
   font-size: var(--type-notice-text-size);
   font-weight: var(--type-notice-text-weight);
-  line-height: calc(1.45 * var(--leading));
   color: var(--ink-dim);
 }
 .move-card-actions {
