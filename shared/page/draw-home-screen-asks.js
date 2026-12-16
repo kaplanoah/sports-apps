@@ -21,7 +21,8 @@
 const TIP_TITLE = "Use this site like an app";
 const BENEFIT = "It'll open full screen, without the browser's bars";
 
-// The browser's own Share, Page menu, and menu buttons, copied so people find them.
+// The browser's own Share, Page menu, Add to Home Screen, and menu buttons, copied so people find
+// them.
 const SHARE_GLYPH = `<svg
   class="share-glyph"
   viewBox="0 0 24 24"
@@ -37,9 +38,21 @@ const SHARE_GLYPH = `<svg
 </svg>`;
 const PAGE_MENU_GLYPH = `<svg class="page-menu-glyph" viewBox="0 0 24 24" fill="currentColor" aria-hidden="true">
   <path
-    d="M5.25 2H11a1.5 1.5 0 0 1 1.5 1.5v1.95a1.3 1.3 0 0 1 0 2.6V10a1.5 1.5 0 0 1-1.5 1.5H5.25A1.5 1.5 0 0 1 3.75 10V8.05a1.3 1.3 0 0 0 0-2.6V3.5A1.5 1.5 0 0 1 5.25 2Z"
+    d="M5.25 2H11a1.5 1.5 0 0 1 1.5 1.5v1.93a1.6 1.6 0 1 1 0 2.64V10a1.5 1.5 0 0 1-1.5 1.5H5.25A1.5 1.5 0 0 1 3.75 10V7.75a1.6 1.6 0 1 0 0-2V3.5A1.5 1.5 0 0 1 5.25 2Z"
   />
   <path d="M4.85 14.5h14.3a1.1 1.1 0 0 1 0 2.2H4.85a1.1 1.1 0 0 1 0-2.2ZM4.85 19.65h9.2a1.1 1.1 0 0 1 0 2.2h-9.2a1.1 1.1 0 0 1 0-2.2Z" />
+</svg>`;
+const ADD_GLYPH = `<svg
+  class="add-glyph"
+  viewBox="0 0 24 24"
+  fill="none"
+  stroke="currentColor"
+  stroke-width="1.5"
+  stroke-linecap="round"
+  aria-hidden="true"
+>
+  <path d="M7 3.75h10A3.25 3.25 0 0 1 20.25 7v10A3.25 3.25 0 0 1 17 20.25H7A3.25 3.25 0 0 1 3.75 17V7A3.25 3.25 0 0 1 7 3.75Z" />
+  <path d="M12 7.5v9M7.5 12h9" />
 </svg>`;
 const MENU_GLYPH = `<svg class="menu-glyph" viewBox="0 0 24 24" fill="currentColor" aria-hidden="true">
   <circle cx="12" cy="5" r="2" />
@@ -107,7 +120,10 @@ const PAGE_MENU_PLACE = "At the left of the address bar";
 function listBrowserSteps(device) {
   if (device === "android")
     return [{ step: `Tap ${MENU_GLYPH} Menu` }, { step: "Tap Add to Home screen" }];
-  const steps = [{ step: `Tap ${SHARE_GLYPH} Share` }, { step: "Tap Add to Home Screen" }];
+  const steps = [
+    { step: `Tap ${SHARE_GLYPH} Share` },
+    { step: `Tap ${ADD_GLYPH} Add to Home Screen` },
+  ];
   if (device === "ios") return steps;
   return [{ step: `Tap ${PAGE_MENU_GLYPH} Page menu`, note: PAGE_MENU_PLACE }, ...steps];
 }
@@ -117,8 +133,8 @@ function writeTipSteps(device) {
   if (device === "android")
     return `Tap ${MENU_GLYPH} <b>Menu</b> then <b>Add to Home screen</b>. ${BENEFIT}.`;
   if (device === "ios")
-    return `Tap ${SHARE_GLYPH} <b>Share</b> then <b>Add to Home Screen</b>. ${BENEFIT}.`;
-  return `Tap ${PAGE_MENU_GLYPH} <b>Page menu</b> ${PAGE_MENU_PLACE.toLowerCase()}, then ${SHARE_GLYPH} <b>Share</b> and <b>Add to Home Screen</b>. ${BENEFIT}.`;
+    return `Tap ${SHARE_GLYPH} <b>Share</b> then ${ADD_GLYPH} <b>Add to Home Screen</b>. ${BENEFIT}.`;
+  return `Tap ${PAGE_MENU_GLYPH} <b>Page menu</b> ${PAGE_MENU_PLACE.toLowerCase()}, then ${SHARE_GLYPH} <b>Share</b> and ${ADD_GLYPH} <b>Add to Home Screen</b>. ${BENEFIT}.`;
 }
 
 /** @param {BrowserStep} step */

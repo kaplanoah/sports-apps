@@ -4,7 +4,7 @@
 
 export const SHARE_STEPS = [
   { icon: "share-glyph", step: "Tap Share" },
-  { step: "Tap Add to Home Screen" },
+  { icon: "add-glyph", step: "Tap Add to Home Screen" },
 ];
 // Safari 26 on an iPhone keeps Share in the menu at the left of its address bar.
 export const MENU_STEPS = [

@@ -166,12 +166,13 @@ test.describe("on an iPhone, in the browser", () => {
     expect(nightGame.receding).toBe(nightGame.dim);
   });
 
-  test("the Share icon sits as set by eye for Libre Franklin, 1.5px up in the welcome and 1px up in the settings' box", async ({
+  test("Safari's icons sit as set by eye for Libre Franklin, 1.5px up in the welcome and Share 1px up in the settings' box", async ({
     page,
   }) => {
     await openApp(page, { isShowingWelcome: true });
     const welcome = page.locator(WELCOME);
-    await expect(welcome.locator(".welcome-step .share-glyph")).toHaveCSS("top", "-1.5px");
+    for (const icon of ["page-menu-glyph", "share-glyph", "add-glyph"])
+      await expect(welcome.locator(`.welcome-step .${icon}`)).toHaveCSS("top", "-1.5px");
     await welcome.getByRole("button", { name: "Continue in browser" }).click();
     await openSettings(page);
     await expect(page.locator("#homeScreenTip .home-screen-steps .share-glyph")).toHaveCSS(

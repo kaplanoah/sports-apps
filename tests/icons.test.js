@@ -51,7 +51,7 @@ function describeIconProblem(svg) {
 const HAND_DRAWN_ICONS = {
   "apps/mlb/page/js/games-view.js": 1,
   "shared/page/catch-up-note.js": 1,
-  "shared/page/draw-home-screen-asks.js": 3,
+  "shared/page/draw-home-screen-asks.js": 4,
 };
 
 /** @param {string} source */

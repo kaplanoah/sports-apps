@@ -1435,8 +1435,10 @@ body.kbd .rank-item .grip:focus {
 .home-screen-steps {
   color: var(--receding-ink);
 }
-/* The Home Screen steps' Share icon, raised to sit with Libre Franklin's words, as set by eye. */
-.welcome-step .share-glyph {
+/* The Home Screen steps' Safari icons, raised to sit with Libre Franklin's words, as set by eye. */
+.welcome-step .page-menu-glyph,
+.welcome-step .share-glyph,
+.welcome-step .add-glyph {
   position: relative;
   top: -1.5px;
 }
