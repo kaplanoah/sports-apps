@@ -48,12 +48,18 @@ const MENU_GLYPH = `<svg class="menu-glyph" viewBox="0 0 24 24" fill="currentCol
 const isIosDevice = () =>
   /iPhone|iPad|iPod/.test(navigator.userAgent) ||
   (navigator.platform === "MacIntel" && navigator.maxTouchPoints > 1);
+// Another browser on an iPhone names itself beside Safari's words, and some, like Edge, keep
+// Safari's version too, though their own menus differ.
+const OTHER_IPHONE_BROWSERS = /CriOS|FxiOS|EdgiOS|OPiOS|OPT\/|DuckDuckGo|GSA\//;
+/** @param {string} agent */
+const isIphoneSafari = (agent) => /iPhone|iPod/.test(agent) && !OTHER_IPHONE_BROWSERS.test(agent);
+// Safari's own version is the one to read, since its agent names every later iOS as 18.
+/** @param {string} agent */
+const readSafariVersion = (agent) => Number(/Version\/(\d+)/.exec(agent)?.[1]);
 // Safari 26 moved an iPhone's Share into the menu at the left of the address bar, unless the
-// viewer picks a layout whose toolbar shows it, where the drawn Share still leads them. Safari's
-// own version is the one to read, since its agent names every later iOS as 18.
+// viewer picks a layout whose toolbar shows it, where the drawn Share still leads them.
 const isShareInMenu = () =>
-  /iPhone|iPod/.test(navigator.userAgent) &&
-  Number(/Version\/(\d+)/.exec(navigator.userAgent)?.[1]) >= 26;
+  isIphoneSafari(navigator.userAgent) && readSafariVersion(navigator.userAgent) >= 26;
 /** @returns {TouchDevice} */
 function readTouchDevice() {
   if (!isIosDevice()) return "android";

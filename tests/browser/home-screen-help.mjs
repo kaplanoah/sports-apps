@@ -440,8 +440,8 @@ export async function checkNoHelpWithoutTouch({ page, openApp, openSettings }) {
 }
 
 /**
- * Where Safari's toolbar shows Share, as an iPad's and Safari 18's do, the welcome and the
- * settings' box start at Share.
+ * Where Share isn't in Safari 26's menu by an iPhone's address bar, as on an iPad, in Safari 18,
+ * or in another browser, the welcome and the settings' box start at Share.
  * @param {App} app
  */
 export async function checkShareFirst({ page, openApp, openSettings }) {

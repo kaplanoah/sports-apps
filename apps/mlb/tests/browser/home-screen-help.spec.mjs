@@ -1,5 +1,6 @@
 import {
   ANDROID_PHONE,
+  EDGE_IPHONE,
   IPAD_AGENT,
   IPHONE,
   OLDER_IPHONE,
@@ -128,6 +129,16 @@ test.describe("on an iPhone on Safari 18, in the browser", () => {
   test.use(OLDER_IPHONE);
 
   test("the steps start at Share, which Safari's toolbar shows", async ({ page }) => {
+    await checkShareFirst({ page, openApp, openSettings });
+  });
+});
+
+test.describe("on an iPhone in Edge, in the browser", () => {
+  test.use(EDGE_IPHONE);
+
+  test("the steps start at Share, since only Safari keeps it in the menu by the address bar", async ({
+    page,
+  }) => {
     await checkShareFirst({ page, openApp, openSettings });
   });
 });

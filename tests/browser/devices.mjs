@@ -3,6 +3,8 @@ export const IPHONE_AGENT =
   "Mozilla/5.0 (iPhone; CPU iPhone OS 18_6 like Mac OS X) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/26.0 Mobile/15E148 Safari/604.1";
 const OLDER_IPHONE_AGENT =
   "Mozilla/5.0 (iPhone; CPU iPhone OS 18_0 like Mac OS X) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/18.0 Mobile/15E148 Safari/604.1";
+const EDGE_IPHONE_AGENT =
+  "Mozilla/5.0 (iPhone; CPU iPhone OS 26_0 like Mac OS X) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/26.0 EdgiOS/141.0.3537.71 Mobile/15E148 Safari/605.1.15";
 // Safari on an iPad names itself a Mac, as it has since iPadOS 13.
 export const IPAD_AGENT =
   "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/26.0 Safari/605.1.15";
@@ -25,6 +27,8 @@ export const WIDE_IPHONE = { ...IPHONE, viewport: { width: 440, height: 956 } };
 export const ANDROID_PHONE = { ...IPHONE, userAgent: ANDROID_AGENT };
 // An iPhone on Safari 18, whose toolbar still shows Share.
 export const OLDER_IPHONE = { ...IPHONE, userAgent: OLDER_IPHONE_AGENT };
+// Edge on an iPhone keeps Safari's version beside its own name.
+export const EDGE_IPHONE = { ...IPHONE, userAgent: EDGE_IPHONE_AGENT };
 /**
  * Makes each test in the describe that calls it a real iPad: Safari's Mac agent, and what tells it
  * from a Mac, which its agent alone can't, a Mac's platform with a touch screen. A trackpad leaves
