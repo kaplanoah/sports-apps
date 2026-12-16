@@ -36,12 +36,12 @@ export async function openNotificationGame({ showYear, openGame }) {
  * @param {(id: string) => boolean} openGame
  */
 async function openGameByAnyId(id, openGame) {
-  if (openGame(id)) return;
+  if (!isStillOnGames() || openGame(id)) return;
   const kept = await fetchKeptGameId(id);
   if (kept !== id && isStillOnGames()) openGame(kept);
 }
 
-// A fan who moves on while the store answers keeps what they moved to.
+// A fan who moves on while the page reads the game's season or its ID keeps what they moved to.
 const isStillOnGames = () => readShownTab() === "games" && !listOpenDialogs().length;
 
 /** @param {string} id */
