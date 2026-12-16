@@ -3,6 +3,7 @@ import { mergeReadDetails } from "./detail-merge.js";
 import { DETAIL_ANSWER_PREFIX } from "./detail-reads.js";
 import { nameStoredFeedKey } from "./feed-keeper.js";
 import { createIdentityDocuments } from "./identity-documents.js";
+import { LEAGUE_RECORD_IDS } from "./identity.js";
 import {
   createRequestBudget,
   RequestBudgetExhausted,
@@ -48,6 +49,7 @@ import { describeError, respondError, respondJson, respondMethodNotAllowed } fro
  * @typedef {object} JobContext
  * @property {SeasonDocuments} docs
  * @property {ReturnType<typeof import("./identity.js").createIdentityLookup> | null} [identityLookup]
+ * @property {import("./identity.js").RecordIds} recordIds how the league's reads name a record
  * @property {(fetchImpl: typeof fetch) => SnapshotLoader<SeasonSnapshot>} createLoadSnapshot
  *   the store's reading of the league, made on the fetch it's handed, so a run that counts its
  *   requests counts these too
@@ -124,7 +126,7 @@ import { describeError, respondError, respondJson, respondMethodNotAllowed } fro
  * @property {string} [detailsCollection] where the details of the games pages have open are kept
  * @property {string[]} [detailFields] the fields of those details that a read settles on its own;
  *   without them a game's details are one whole
- * @property {(options: { fetchImpl: typeof fetch }) => (id: string, snapshot: Snapshot, stored: any, readDoc: SeasonDocuments["read"]) => Promise<object | null>} [createLoadDetails]
+ * @property {(options: { fetchImpl: typeof fetch, recordIds: import("./identity.js").RecordIds }) => (id: string, snapshot: Snapshot, stored: any, readDoc: SeasonDocuments["read"]) => Promise<object | null>} [createLoadDetails]
  *   reads a game's details, or answers null while it needs none
  * @property {(context: DetailContext) => (url: URL) => Promise<Response | null>} [createReadDetail]
  * @property {Record<string, BackgroundJob>} [backgroundJobs]
@@ -307,6 +309,7 @@ export function createSeasonStore(league) {
       this.identities = league.identity
         ? createIdentityDocuments(ctx.storage, league.identity, now)
         : null;
+      this.recordIds = this.identities?.recordIds ?? LEAGUE_RECORD_IDS;
       this.env = env;
       this.requestCount = 0;
       this.fetchImpl = (input, init) => {
@@ -326,7 +329,8 @@ export function createSeasonStore(league) {
       this.loadSnapshot = createLoadSnapshot(this.fetchImpl);
       this.loadDetails =
         loadDetails === undefined
-          ? (league.createLoadDetails?.({ fetchImpl: this.fetchImpl }) ?? null)
+          ? (league.createLoadDetails?.({ fetchImpl: this.fetchImpl, recordIds: this.recordIds }) ??
+            null)
           : loadDetails;
       this.now = now;
       this.hasAlarm = false;
@@ -364,6 +368,7 @@ export function createSeasonStore(league) {
         },
         createLoadSnapshot: this.createLoadSnapshot,
         identityLookup: this.identities?.lookup ?? null,
+        recordIds: this.recordIds,
         env,
         claude: this.claude,
         fetchImpl: this.fetchImpl,
@@ -785,6 +790,7 @@ export function createSeasonStore(league) {
                 storage: this.createJobStorage(name),
                 createLoadSnapshot: this.createLoadSnapshot,
                 identityLookup: this.identities?.lookup ?? null,
+                recordIds: this.recordIds,
                 env: this.env,
                 claude: countClaudeCalls(this.claude, budget.spend),
                 fetchImpl: budget.fetchImpl,
@@ -846,6 +852,7 @@ export function createSeasonStore(league) {
           storage: this.createJobStorage(name),
           createLoadSnapshot: this.createLoadSnapshot,
           identityLookup: this.identities?.lookup ?? null,
+          recordIds: this.recordIds,
           env: this.env,
           claude: this.claude,
           fetchImpl: this.fetchImpl,

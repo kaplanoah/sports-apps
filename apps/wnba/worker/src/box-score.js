@@ -20,11 +20,15 @@ async function findStoredGame(readDoc, named, id) {
   return (await listStoredGames(readDoc, season)).find((game) => game.id === id) ?? null;
 }
 
+/**
+ * @param {{ recordIds: import("../../../../shared/worker/identity.js").RecordIds, fetchImpl?: (input: string, init: object) => Promise<Response>, espnGames?: import("./adapters/lead.js").EspnGameReader }} options
+ */
 export function createBoxScoreServer({
+  recordIds,
   fetchImpl = (input, init) => fetch(input, init),
   espnGames = createEspnGameReader({ fetchImpl }),
-} = {}) {
-  const readBoxScore = createBoxScoreReader({ fetchImpl, espnGames });
+}) {
+  const readBoxScore = createBoxScoreReader({ recordIds, fetchImpl, espnGames });
 
   /**
    * @param {Game} game

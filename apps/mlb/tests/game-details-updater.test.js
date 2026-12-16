@@ -1,3 +1,4 @@
+import { LEAGUE_RECORD_IDS } from "../../../shared/worker/identity.js";
 import test from "node:test";
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
@@ -95,6 +96,7 @@ function createRun({ slate = SLATE, minutesAfter = 0, stored = {}, kept = {} } =
       storage,
       createLoadSnapshot: () => async () => null,
       env: {},
+      recordIds: LEAGUE_RECORD_IDS,
       fetchImpl: mlb.fetchImpl,
       now: () => clock.now,
     });

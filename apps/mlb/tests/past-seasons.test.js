@@ -1,3 +1,4 @@
+import { LEAGUE_RECORD_IDS } from "../../../shared/worker/identity.js";
 import { SCHEDULE_EDITION } from "../page/js/snapshot.js";
 import test from "node:test";
 import assert from "node:assert/strict";
@@ -74,6 +75,7 @@ async function runJob(stored, snapshot = SNAPSHOT_2025) {
     createLoadSnapshot,
     storage: createJobStorage(),
     env: {},
+    recordIds: LEAGUE_RECORD_IDS,
     fetchImpl: async () => Response.json({}),
     now: () => Date.parse("2026-10-05T12:00:00Z"),
   });

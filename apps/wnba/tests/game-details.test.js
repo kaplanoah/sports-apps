@@ -1,3 +1,4 @@
+import { LEAGUE_RECORD_IDS } from "../../../shared/worker/identity.js";
 import test from "node:test";
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
@@ -16,6 +17,9 @@ import {
 import { assertErrorAnswer } from "../../../tests/error-answer.js";
 import { readPlayerIndex } from "./player-fixtures.js";
 import { nameSchedulePath } from "../../../shared/page/store-path.js";
+import { createIdentityDocuments } from "../../../shared/worker/identity-documents.js";
+import { identityPolicy } from "../worker/src/identity-policy.js";
+import { createDurableObjectContext } from "../../../tests/durable-object-context.js";
 
 const GAMES = JSON.parse(
   readFileSync(`${import.meta.dirname}/fixtures/2026-10-01-games.json`, "utf8"),
@@ -152,7 +156,10 @@ test("a box score keeps a fifth period for overtime", () => {
 
 test("the box score route reads the league's CDN as its own site would, briefly cached", async () => {
   const league = createLeague();
-  const server = createBoxScoreServer({ fetchImpl: league.fetchImpl });
+  const server = createBoxScoreServer({
+    recordIds: LEAGUE_RECORD_IDS,
+    fetchImpl: league.fetchImpl,
+  });
 
   const response = await askBoxScore(server, nameGameQuery(ACES_AT_FEVER));
 
@@ -174,7 +181,10 @@ const keepDetails = (id, details) =>
 
 test("a finished game's box score comes from the store, and from the league while the store keeps none or the game isn't over", async () => {
   const league = createLeague();
-  const server = createBoxScoreServer({ fetchImpl: league.fetchImpl });
+  const server = createBoxScoreServer({
+    recordIds: LEAGUE_RECORD_IDS,
+    fetchImpl: league.fetchImpl,
+  });
   const fromLeague = await (await askBoxScore(server, nameGameQuery(ACES_AT_FEVER))).json();
   const askWithKept = async (/** @type {any} */ boxScore) =>
     (
@@ -198,6 +208,7 @@ test("a live game's box score is read from the league every time", async () => {
   live.game.gameStatus = 2;
   let liveReads = 0;
   const liveServer = createBoxScoreServer({
+    recordIds: LEAGUE_RECORD_IDS,
     fetchImpl: async () => {
       liveReads += 1;
       return new Response(JSON.stringify(live));
@@ -210,7 +221,10 @@ test("a live game's box score is read from the league every time", async () => {
 
 test("a store that can't be read stops before reading the league", async () => {
   const league = createLeague();
-  const server = createBoxScoreServer({ fetchImpl: league.fetchImpl });
+  const server = createBoxScoreServer({
+    recordIds: LEAGUE_RECORD_IDS,
+    fetchImpl: league.fetchImpl,
+  });
   const response = await server.serveBoxScore(
     new URL(`https://app.example/k3y/box-score?${nameGameQuery(ACES_AT_FEVER)}`),
     async () => {
@@ -264,7 +278,10 @@ async function listStandInIds(kept, named) {
     refuse: { [nameBoxScoreRequest(VALKYRIES_AT_WINGS)]: 403 },
     espn: listEspnAnswers(),
   });
-  const server = createBoxScoreServer({ fetchImpl: league.fetchImpl });
+  const server = createBoxScoreServer({
+    recordIds: LEAGUE_RECORD_IDS,
+    fetchImpl: league.fetchImpl,
+  });
   const response = await server.serveBoxScore(
     new URL(`https://app.example/k3y/box-score?${nameStandInQuery(named)}`),
     keepPlayerIndexOf(kept, named),
@@ -294,6 +311,7 @@ async function listStoredStandInIds(kept, named) {
       fetchImpl: league.fetchImpl,
       now: () => NOW,
       storage: new Map(),
+      recordIds: LEAGUE_RECORD_IDS,
       countLeagueRead: async () => {},
     }),
   );
@@ -314,7 +332,10 @@ test("while the league refuses a game's box score, it comes from ESPN's, with th
     "empty",
   ])) {
     const league = createLeague({ refuse: { [url]: refusal }, espn: listEspnAnswers() });
-    const server = createBoxScoreServer({ fetchImpl: league.fetchImpl });
+    const server = createBoxScoreServer({
+      recordIds: LEAGUE_RECORD_IDS,
+      fetchImpl: league.fetchImpl,
+    });
 
     const response = await server.serveBoxScore(
       new URL(`https://app.example/k3y/box-score?${nameGameQuery(VALKYRIES_AT_WINGS)}`),
@@ -350,7 +371,10 @@ test("a box score read that names no season finds the game in the store's curren
     refuse: { [nameBoxScoreRequest(VALKYRIES_AT_WINGS)]: 403 },
     espn: listEspnAnswers(),
   });
-  const server = createBoxScoreServer({ fetchImpl: league.fetchImpl });
+  const server = createBoxScoreServer({
+    recordIds: LEAGUE_RECORD_IDS,
+    fetchImpl: league.fetchImpl,
+  });
   const readKept = keepPlayerIndexOf(2025, 2025);
   /** @param {number | null} current */
   const keepCurrent = (current) => async (/** @type {string} */ key) =>
@@ -369,7 +393,10 @@ test("ESPN's stand-in takes the game's Cup Final from the store, not from its id
     refuse: { [nameBoxScoreRequest(VALKYRIES_AT_WINGS)]: 403 },
     espn: listEspnAnswers(),
   });
-  const server = createBoxScoreServer({ fetchImpl: league.fetchImpl });
+  const server = createBoxScoreServer({
+    recordIds: LEAGUE_RECORD_IDS,
+    fetchImpl: league.fetchImpl,
+  });
   for (const isCupFinal of [true, false]) {
     const readDoc = keepSchedule(2026, keepPlayerIndex, { isCupFinal });
     const box = await (
@@ -381,7 +408,10 @@ test("ESPN's stand-in takes the game's Cup Final from the store, not from its id
 
 test("the box score route finds the game in its season's schedule or record, and refuses one the store doesn't keep in that season before reading the league", async () => {
   const league = createLeague();
-  const server = createBoxScoreServer({ fetchImpl: league.fetchImpl });
+  const server = createBoxScoreServer({
+    recordIds: LEAGUE_RECORD_IDS,
+    fetchImpl: league.fetchImpl,
+  });
   const aces = listStoredGames(2026).find((game) => game.id === ACES_AT_FEVER);
   /** @param {Record<string, any>} docs */
   const keepDocs = (docs) => async (/** @type {string} */ key) => docs[key] ?? null;
@@ -412,7 +442,7 @@ test("while the league refuses a game's box score, one ESPN hasn't started is a 
     }),
   });
   const response = await askBoxScore(
-    createBoxScoreServer({ fetchImpl: league.fetchImpl }),
+    createBoxScoreServer({ recordIds: LEAGUE_RECORD_IDS, fetchImpl: league.fetchImpl }),
     nameGameQuery(ACES_AT_FEVER),
   );
   await assertErrorAnswer(response, 404, "not_found");
@@ -420,7 +450,7 @@ test("while the league refuses a game's box score, one ESPN hasn't started is a 
 
 test("a game without a box score yet is a 404, and a league that fails without ESPN's is a 502", async () => {
   const notStarted = await askBoxScore(
-    createBoxScoreServer({ fetchImpl: createLeague().fetchImpl }),
+    createBoxScoreServer({ recordIds: LEAGUE_RECORD_IDS, fetchImpl: createLeague().fetchImpl }),
     nameGameQuery(NEXT_ACES_AT_FEVER),
   );
   assert.match(
@@ -432,7 +462,7 @@ test("a game without a box score yet is a 404, and a league that fails without E
   for (const refusal of /** @type {(number | "page" | "empty")[]} */ ([503, "page", "empty"])) {
     const league = createLeague({ refuse: { [url]: refusal } });
     const response = await askBoxScore(
-      createBoxScoreServer({ fetchImpl: league.fetchImpl }),
+      createBoxScoreServer({ recordIds: LEAGUE_RECORD_IDS, fetchImpl: league.fetchImpl }),
       nameGameQuery(ACES_AT_FEVER),
     );
     assert.match(
@@ -444,11 +474,14 @@ test("a game without a box score yet is a 404, and a league that fails without E
 
 test("a box score read that doesn't name a game by its id, teams, and start, or names no real season, is refused before reading the league", async () => {
   const league = createLeague();
-  const server = createBoxScoreServer({ fetchImpl: league.fetchImpl });
+  const server = createBoxScoreServer({
+    recordIds: LEAGUE_RECORD_IDS,
+    fetchImpl: league.fetchImpl,
+  });
   const game = Object.fromEntries(nameGameQuery(ACES_AT_FEVER));
   const queries = [
     {},
-    ...["12", "../../x", "1042600122x"].map((id) => ({ ...game, id })),
+    ...["", "../../x", "10426 00122", "1".repeat(65)].map((id) => ({ ...game, id })),
     ...["away", "home", "start"].map((field) => ({ ...game, [field]: "" })),
     { ...game, away: "XYZ" },
     { ...game, home: game.away },
@@ -644,4 +677,186 @@ test("a missing preview is read through the adapter, and failed storage stops th
     /Storage unavailable/,
   );
   assert.equal(league.reads.length, 1);
+});
+
+// The ID the ledger mints for Aces at Fever once the store names its games by minted IDs.
+const MINTED_ACES_AT_FEVER = "g_5f2a9c41d07e";
+
+/**
+ * The ids the store reads by once its ledger names each game by a minted ID, the league's ID kept
+ * as one vendor's, and its storage.
+ * @param {{ game: string, vendor: string, vendorId: string, internalId: string }[]} names each
+ *   fixture game, by the league's ID, and how a vendor names it
+ */
+async function mintGameIds(names) {
+  const { ctx } = createDurableObjectContext();
+  const identities = createIdentityDocuments(ctx.storage, identityPolicy);
+  await identities.lookup.save(
+    names.map(({ game, vendor, vendorId, internalId }) => {
+      const { away, home, start } = TEAMS[game];
+      return {
+        type: "game",
+        vendor,
+        vendorId,
+        internalId,
+        facts: { id: internalId, away, home, start, season: 2026, isCupFinal: false },
+        evidence: { method: "existing-id" },
+      };
+    }),
+  );
+  return { recordIds: identities.recordIds, storage: ctx.storage };
+}
+
+/**
+ * A store that keeps the season's schedule with one game under its minted ID, and every other
+ * document as `readOther` reads it.
+ * @param {string} vendorId
+ * @param {string} internalId
+ * @param {(key: string) => Promise<any>} [readOther]
+ */
+const keepMintedSchedule =
+  (vendorId, internalId, readOther = async () => null) =>
+  async (/** @type {string} */ key) =>
+    key === nameSchedulePath(2026)
+      ? {
+          year: 2026,
+          games: listStoredGames(2026).map((game) =>
+            game.id === vendorId ? { ...game, id: internalId } : game,
+          ),
+        }
+      : readOther(key);
+
+/**
+ * A game sheet's query for a game the store keeps under its minted ID.
+ * @param {string} vendorId
+ * @param {string} internalId
+ */
+const nameMintedQuery = (vendorId, internalId) => {
+  const query = nameGameQuery(vendorId);
+  query.set("id", internalId);
+  return query;
+};
+
+test("an old link's league ID opens the game the store keeps under its minted ID, without reading the league", async () => {
+  const { recordIds, storage } = await mintGameIds([
+    {
+      game: ACES_AT_FEVER,
+      vendor: "wnba",
+      vendorId: ACES_AT_FEVER,
+      internalId: MINTED_ACES_AT_FEVER,
+    },
+  ]);
+  const kept = { ...describeBoxScore(GAMES.boxScores[ACES_AT_FEVER]), id: MINTED_ACES_AT_FEVER };
+  const saved = new Map([[`games/${MINTED_ACES_AT_FEVER}`, { boxScore: kept, lead: null }]]);
+  const readOther = async (/** @type {string} */ key) => saved.get(key) ?? null;
+  const docs = {
+    read: keepMintedSchedule(ACES_AT_FEVER, MINTED_ACES_AT_FEVER, readOther),
+    update: async (key, change) => saved.set(key, change(saved.get(key) ?? null)),
+  };
+  const league = createLeague();
+  const readDetail = createReadDetail(
+    /** @type {any} */ ({
+      docs,
+      fetchImpl: league.fetchImpl,
+      now: () => NOW,
+      storage,
+      recordIds,
+      countLeagueRead: async () => {},
+    }),
+  );
+
+  const response = await readDetail(
+    new URL(`https://app.example/box-score?${nameGameQuery(ACES_AT_FEVER)}`),
+  );
+
+  assert.equal(response.status, 200);
+  assert.deepEqual(await response.json(), kept);
+  assert.equal(league.reads.length, 0);
+});
+
+test("a game asked by its minted ID reads the league by the league's own ID", async () => {
+  const { recordIds } = await mintGameIds([
+    {
+      game: ACES_AT_FEVER,
+      vendor: "wnba",
+      vendorId: ACES_AT_FEVER,
+      internalId: MINTED_ACES_AT_FEVER,
+    },
+  ]);
+  const league = createLeague();
+  const server = createBoxScoreServer({ recordIds, fetchImpl: league.fetchImpl });
+
+  const response = await server.serveBoxScore(
+    new URL(
+      `https://app.example/k3y/box-score?${nameMintedQuery(ACES_AT_FEVER, MINTED_ACES_AT_FEVER)}`,
+    ),
+    keepMintedSchedule(ACES_AT_FEVER, MINTED_ACES_AT_FEVER),
+  );
+
+  assert.equal(response.status, 200);
+  const box = await response.json();
+  const fromLeague = describeBoxScore(GAMES.boxScores[ACES_AT_FEVER]);
+  assert.equal(box.id, MINTED_ACES_AT_FEVER);
+  assert.deepEqual([box.away, box.home], [fromLeague.away, fromLeague.home]);
+  assert.deepEqual(
+    league.reads.map((read) => read.url),
+    [nameBoxScoreRequest(ACES_AT_FEVER)],
+  );
+});
+
+test("a game the league doesn't name never asks the league, and comes from ESPN", async () => {
+  const minted = "g_93b0e6a1c2f4";
+  const { recordIds } = await mintGameIds([
+    {
+      game: VALKYRIES_AT_WINGS,
+      vendor: "espn",
+      vendorId: ESPN.games[VALKYRIES_AT_WINGS].eventId,
+      internalId: minted,
+    },
+  ]);
+  const league = createLeague({ espn: listEspnAnswers() });
+  const server = createBoxScoreServer({ recordIds, fetchImpl: league.fetchImpl });
+
+  const response = await server.serveBoxScore(
+    new URL(`https://app.example/k3y/box-score?${nameMintedQuery(VALKYRIES_AT_WINGS, minted)}`),
+    keepMintedSchedule(VALKYRIES_AT_WINGS, minted, async (key) =>
+      key === namePlayerIndexKey(2026) ? readPlayerIndex() : null,
+    ),
+  );
+
+  assert.equal(response.status, 200);
+  const box = await response.json();
+  const fromLeague = describeBoxScore(GAMES.boxScores[VALKYRIES_AT_WINGS]);
+  assert.deepEqual(
+    [box.away.score, box.home.score, box.away.periods],
+    [fromLeague.away.score, fromLeague.home.score, fromLeague.away.periods],
+  );
+  const leagueHost = new URL(nameBoxScoreRequest(VALKYRIES_AT_WINGS)).origin;
+  assert.ok(league.reads.every(({ url }) => !url.startsWith(leagueHost)));
+});
+
+test("a game the league doesn't name has no box score until ESPN starts it", async () => {
+  const minted = "g_93b0e6a1c2f4";
+  const { recordIds } = await mintGameIds([
+    {
+      game: VALKYRIES_AT_WINGS,
+      vendor: "espn",
+      vendorId: ESPN.games[VALKYRIES_AT_WINGS].eventId,
+      internalId: minted,
+    },
+  ]);
+  const league = createLeague({
+    espn: listEspnAnswers((summary) => {
+      summary.header.competitions[0].status.type = { state: "pre", completed: false };
+      return summary;
+    }),
+  });
+  const response = await createBoxScoreServer({
+    recordIds,
+    fetchImpl: league.fetchImpl,
+  }).serveBoxScore(
+    new URL(`https://app.example/k3y/box-score?${nameMintedQuery(VALKYRIES_AT_WINGS, minted)}`),
+    keepMintedSchedule(VALKYRIES_AT_WINGS, minted),
+  );
+  await assertErrorAnswer(response, 404, "not_found");
 });

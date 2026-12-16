@@ -11,7 +11,13 @@ import { SEASON_PARAM } from "./wnba.js";
 import { nameRosterKey, readTeam } from "./adapters/roster.js";
 /** @typedef {import("../../../../shared/worker/store-reads.js").ReadDoc} ReadDoc */
 
+/**
+ * @param {Parameters<typeof createPlayerReader>[0] & {
+ *   recordIds: import("../../../../shared/worker/identity.js").RecordIds,
+ * }} options how the league names each player, beside the reader's
+ */
 export function createPlayerServer({
+  recordIds,
   loadRoster,
   fetchImpl = (input, init) => fetch(input, init),
   now = () => Date.now(),
@@ -39,7 +45,8 @@ export function createPlayerServer({
 
   /**
    * Her sheet from the store, or from the league for a season the store hasn't saved, counted when
-   * the season is the store's current one, which the store keeps as it goes.
+   * the season is the store's current one, which the store keeps as it goes. A player the league
+   * doesn't name has no sheet.
    * @param {{ id: string, team: string, season: number }} asked
    * @param {ReadDoc} readDoc
    * @param {() => Promise<void>} [countLeagueRead]
@@ -48,8 +55,10 @@ export function createPlayerServer({
     const saved = await readPlayerFromStore(asked, readDoc);
     if (saved.player !== undefined) return saved.player;
     if (saved.unavailable) return saved.unavailable;
+    const leagueId = await recordIds.nameLeagueId("player", asked.id);
+    if (leagueId === null) return null;
     const [player] = await Promise.all([
-      readPlayerFromLeague(asked),
+      readPlayerFromLeague({ ...asked, leagueId }),
       saved.isCurrentSeason && countLeagueRead && noteLeagueRead("a player", countLeagueRead),
     ]);
     return player;
@@ -63,12 +72,7 @@ export function createPlayerServer({
    */
   async function servePlayer(url, readDoc, countLeagueRead) {
     const id = readId(url.searchParams);
-    if (!id)
-      return respondError(
-        400,
-        "invalid_argument",
-        "id must be a player's number in the WNBA's stats",
-      );
+    if (!id) return respondError(400, "invalid_argument", "id must name a player");
     const team = readTeam(url.searchParams);
     if (!team) return respondError(400, "invalid_argument", "team must name a WNBA team");
     const season = SEASON_PARAM.readSeason(url.searchParams, now());

@@ -21,6 +21,28 @@ const NAME_PATTERN = /^[A-Za-z0-9_-]{1,64}$/;
 /** @param {unknown} name */
 export const isStoreName = (name) => typeof name === "string" && NAME_PATTERN.test(name);
 
+// A record's ID is a vendor's number for it or the one the identity ledger mints, so no record can
+// share a name with the store's own documents beside it, like `games/status`.
+const VENDOR_ID = /^\d{1,12}$/;
+const MINTED_DIGITS = 12;
+const MINTED_PREFIXES = { game: "g", player: "p" };
+
+/**
+ * A new minted ID, from random hexadecimal digits.
+ * @param {"game" | "player"} type @param {string} digits
+ */
+export const nameMintedId = (type, digits) =>
+  `${MINTED_PREFIXES[type]}_${digits.slice(0, MINTED_DIGITS)}`;
+
+/** @param {"game" | "player"} type @param {unknown} id */
+export const isMintedId = (type, id) =>
+  typeof id === "string" &&
+  new RegExp(`^${MINTED_PREFIXES[type]}_[0-9a-f]{${MINTED_DIGITS}}$`).test(id);
+
+/** @param {"game" | "player"} type @param {unknown} id */
+export const isRecordId = (type, id) =>
+  (typeof id === "string" && VENDOR_ID.test(id)) || isMintedId(type, id);
+
 /** @param {unknown} path */
 export function isStoreDocumentPath(path) {
   if (typeof path !== "string") return false;

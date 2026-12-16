@@ -1,3 +1,4 @@
+import { LEAGUE_RECORD_IDS } from "../../../shared/worker/identity.js";
 import test from "node:test";
 import { createHash } from "node:crypto";
 import assert from "node:assert/strict";
@@ -122,6 +123,7 @@ function createRun({ env = ENV, claude, now = NOW } = {}) {
       storage,
       createLoadSnapshot,
       env: {},
+      recordIds: LEAGUE_RECORD_IDS,
       claude: claude ?? createClaudeService(env, fetchImpl),
       fetchImpl,
       now: () => now,
@@ -608,6 +610,7 @@ test("without an API key, no photo is asked about, and one no card shows is forg
       storage,
       createLoadSnapshot: () => async () => ({ season: 2026 }),
       env: {},
+      recordIds: LEAGUE_RECORD_IDS,
       claude: createClaudeService(env, fetchImpl),
       fetchImpl,
       now: () => NOW,

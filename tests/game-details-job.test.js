@@ -1,3 +1,4 @@
+import { LEAGUE_RECORD_IDS } from "../shared/worker/identity.js";
 import test from "node:test";
 import assert from "node:assert/strict";
 import { createGameDetailsJob } from "../shared/worker/game-details-job.js";
@@ -30,6 +31,7 @@ test("a slow read of a final never overwrites a field saved while it ran", async
     storage: createJobStorage(),
     createLoadSnapshot: () => async () => null,
     env: {},
+    recordIds: LEAGUE_RECORD_IDS,
     fetchImpl: async () => new Response("{}"),
     now: () => NOW,
   });
@@ -69,6 +71,7 @@ test("a read that lost its box score to a newer write leaves the final unkept an
       storage,
       createLoadSnapshot: () => async () => null,
       env: {},
+      recordIds: LEAGUE_RECORD_IDS,
       fetchImpl: async () => new Response("{}"),
       now: () => now,
     });

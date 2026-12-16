@@ -8,6 +8,7 @@ import {
   validateSportsData,
 } from "../../../../../shared/worker/sports-schema.js";
 import { createReusedLoader } from "../../../../../shared/worker/upstream.js";
+import { isRecordId } from "../../../../../shared/page/store-path.js";
 
 import { averageTotals, readPerGame, readShare, splitName } from "../season-averages.js";
 import { fetchWnbaJson, hasTable, isCurrentSeason, readRequiredTable, readTable } from "../wnba.js";
@@ -536,8 +537,8 @@ export function composePlayer({ id, team, season, numbers, roster, ranks }) {
 
 /** @param {URLSearchParams} searchParams */
 export function readId(searchParams) {
-  const id = searchParams.get("id") ?? "";
-  return PlayerId.safeParse(id).success ? id : null;
+  const id = searchParams.get("id");
+  return isRecordId("player", id) ? id : null;
 }
 
 /**
@@ -597,21 +598,21 @@ export function createPlayerReader({
     );
 
   /**
-   * Her sheet read from the league, for a season the store doesn't keep.
-   * @param {{ id: string, team: string, season: number }} asked
+   * Her sheet read from the league, for a season the store doesn't keep, under the store's ID.
+   * @param {{ id: string, leagueId: string, team: string, season: number }} asked
    */
-  async function readPlayerFromLeague({ id, team, season }) {
+  async function readPlayerFromLeague({ id, leagueId, team, season }) {
     const [roster, regularGames, playoffGames, totals, teamRegularGames] = await Promise.all([
       loadRoster(`${team}:${season}`),
-      readGameLog(id, season, REGULAR_SEASON),
-      readGameLog(id, season, PLAYOFFS),
+      readGameLog(leagueId, season, REGULAR_SEASON),
+      readGameLog(leagueId, season, PLAYOFFS),
       loadTotals(season),
       loadTeamGames(`${season}:${REGULAR_SEASON}`),
     ]);
     const isPlayoffs = playoffGames.length > 0;
     const teamGames = isPlayoffs ? await loadTeamGames(`${season}:${PLAYOFFS}`) : teamRegularGames;
     const her = readTable(totals, "LeagueDashPlayerStats").find(
-      (row) => String(row.PLAYER_ID) === id,
+      (row) => String(row.PLAYER_ID) === leagueId,
     );
     const numbers = describePlayerNumbers({ totals: her ?? null, regularGames, playoffGames }, () =>
       readTable(teamGames, "LeagueGameLog"),

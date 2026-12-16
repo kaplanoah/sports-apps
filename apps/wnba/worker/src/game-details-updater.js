@@ -64,9 +64,9 @@ const isStandIn = (details) => isFromEspn(details.boxScore);
  * @param {any} stored
  */
 async function readDetails(context, game, stored) {
-  const { fetchImpl } = context;
+  const { fetchImpl, recordIds } = context;
   const espnGames = createEspnGameReader({ fetchImpl });
-  const readBoxScore = createBoxScoreReader({ fetchImpl, espnGames });
+  const readBoxScore = createBoxScoreReader({ recordIds, fetchImpl, espnGames });
   const teams = { away: game.away.team, home: game.home.team, start: game.start };
   const summary = espnGames.fetchSummary({ id: game.id, ...teams }, context.docs.read);
   const [boxScore, lead] = await Promise.allSettled([

@@ -8,6 +8,7 @@ import {
   MAX_DETAIL_ANSWERS,
 } from "../shared/worker/detail-reads.js";
 import { createDocs, createJobStorage } from "./job-context.js";
+import { LEAGUE_RECORD_IDS } from "../shared/worker/identity.js";
 
 function createReads() {
   const storage = createJobStorage();
@@ -27,7 +28,13 @@ function createReads() {
     },
   };
   const create = () =>
-    createDetailReads(definitions, { docs, storage, now: () => now, services: {} });
+    createDetailReads(definitions, {
+      docs,
+      storage,
+      now: () => now,
+      services: {},
+      recordIds: LEAGUE_RECORD_IDS,
+    });
   let read = create();
   return {
     storage,
@@ -92,7 +99,7 @@ for (const field of [null, "boxScore"]) {
           },
         },
       },
-      { docs, storage, now: () => 0, services: {} },
+      { docs, storage, now: () => 0, services: {}, recordIds: LEAGUE_RECORD_IDS },
     );
     const pending = read(new URL("https://store/detail?id=1"));
     await started;
@@ -104,3 +111,34 @@ for (const field of [null, "boxScore"]) {
     assert.deepEqual(await docs.read("games/1"), stored);
   });
 }
+
+test("a read resolves only a parameter that names a record, and passes any other as asked", async () => {
+  const resolved = [];
+  const read = createDetailReads(
+    {
+      "/detail": {
+        parameters: ["id", "team"],
+        ids: { id: "game" },
+        read: async (_services, url) => Response.json(Object.fromEntries(url.searchParams)),
+      },
+    },
+    {
+      docs: createDocs(),
+      storage: createJobStorage(),
+      now: () => 0,
+      services: {},
+      recordIds: {
+        ...LEAGUE_RECORD_IDS,
+        resolve: async (type, id) => {
+          resolved.push(id);
+          return `g_${"0".repeat(12)}`;
+        },
+      },
+    },
+  );
+  const ask = async (query) => (await read(new URL(`https://store/detail?${query}`))).json();
+
+  assert.deepEqual(await ask("id=1234567890&team=NYL"), { id: "g_000000000000", team: "NYL" });
+  assert.deepEqual(await ask("id=status&team=NYL"), { id: "status", team: "NYL" });
+  assert.deepEqual(resolved, ["1234567890"]);
+});

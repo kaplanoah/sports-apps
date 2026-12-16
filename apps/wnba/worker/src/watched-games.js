@@ -5,10 +5,15 @@ import { createEspnGameReader, describeGameLead } from "./adapters/lead.js";
 // the pages watching: its box score and its lead. A game that hasn't started has none, and one
 // whose final box score is saved needs no more. A read that fails keeps what was saved.
 
-/** @param {{ fetchImpl?: (input: string, init: object) => Promise<Response> }} [options] */
-export function createWatchedGameLoader({ fetchImpl = (input, init) => fetch(input, init) } = {}) {
+/**
+ * @param {{ recordIds: import("../../../../shared/worker/identity.js").RecordIds, fetchImpl?: (input: string, init: object) => Promise<Response> }} options
+ */
+export function createWatchedGameLoader({
+  recordIds,
+  fetchImpl = (input, init) => fetch(input, init),
+}) {
   const espnGames = createEspnGameReader({ fetchImpl });
-  const readBoxScore = createBoxScoreReader({ fetchImpl, espnGames });
+  const readBoxScore = createBoxScoreReader({ recordIds, fetchImpl, espnGames });
 
   /**
    * @param {string} id
