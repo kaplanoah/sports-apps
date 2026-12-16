@@ -3,10 +3,10 @@ import { createSeasonPicks, createSeasonReader, isReadableSeason } from "#shared
 import { namePlayerIndexKey, readPlayerIndex } from "#shared/page-search.js";
 import { createSeasonDocFollower } from "#shared/season-doc-follower.js";
 import { createScheduleDue } from "#shared/schedule-due.js";
-import { SEASONS_COLLECTION } from "#shared/store-path.js";
+import { SEASONS_COLLECTION, nameSchedulePath } from "#shared/store-path.js";
 import { nameOvertimesKey } from "./search-pages.js";
 import { session } from "./session.js";
-import { SNAPSHOT_VERSION, nameScheduleKey } from "./snapshot.js";
+import { SNAPSHOT_VERSION } from "./snapshot.js";
 
 // The Worker keeps each season in the store as it plays out, says which season is current, and
 // pushes every change to the page, which the shared season reader follows.
@@ -34,7 +34,7 @@ function followSchedule(year, showChange) {
   scheduleYear = year;
   scheduleDue.expectAnswer(showChange);
   unwatchSchedule();
-  unwatchSchedule = session.db.doc(nameScheduleKey(year)).onSnapshot(
+  unwatchSchedule = session.db.doc(nameSchedulePath(year)).onSnapshot(
     (/** @type {any} */ snapshot) => {
       if (year !== scheduleYear) return;
       const schedule = snapshot.exists ? snapshot.data() : null;

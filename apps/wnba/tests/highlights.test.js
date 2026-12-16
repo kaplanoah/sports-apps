@@ -1,7 +1,7 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
-import { nameScheduleKey } from "../page/js/snapshot.js";
+import { nameSchedulePath } from "../../../shared/page/store-path.js";
 import { createHighlightsServer } from "../worker/src/highlights.js";
 import { describeHighlights, nameHighlightsKey } from "../worker/src/adapters/highlights.js";
 import { createHighlightsUpdater } from "../worker/src/highlights-updater.js";
@@ -133,7 +133,7 @@ test("the store's job reads each of the season's finals in ESPN's scoreboard and
       },
     ],
   };
-  const docs = createDocs({ "live/current": { season: 2026 }, [nameScheduleKey(2026)]: schedule });
+  const docs = createDocs({ "live/current": { season: 2026 }, [nameSchedulePath(2026)]: schedule });
   const espn = createEspnFetch();
 
   await createHighlightsUpdater().updateStore(

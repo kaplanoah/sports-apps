@@ -254,16 +254,17 @@ Pages link these before their own stylesheet, and theme them with the tokens the
 - `season-store.js`: the store's Durable Object, which each app's store hands its league
 - `background-job.js`: per-store jobs, saved documents, and past-season retry attempts
 - `job-status.js`: run status and named feed-failure reporting
-- `upstream.js`: reading a league's feeds and reusing a recent load
+- `upstream.js`: reading a league's feeds, how long the edge keeps live scores, and reusing a recent load
 - `feed-keeper.js`: slower feed retention, validation, and retry timing
 - `feed-failures.js`: each update's failures and read deadlines, and which feeds have been failing, since when, and why
 - `timeout.js`: giving up on a call that doesn't answer in time
 - `highlights-job.js`: keeping each final's highlights
 - `game-details-job.js`: keeping each finished game's details
-- `espn-adapter.js`: shared ESPN requests, parsing, and a season's games, with league-supplied mappings and basketball rules
+- `espn-adapter.js`: shared ESPN requests, yesterday's and today's scoreboards, parsing, and a season's games, with league-supplied mappings and basketball rules
 - `espn-months.js`: a league's ESPN scoreboard for each month, kept, read every few hours, and final a day after it ends
 - `espn-standings.js`: ESPN's standings tables read into a league's, placed by conference and, where the league seeds league-wide, in the league
-- `basketball-season.js`: a basketball season's parts, series counted from its games, if-needed games, and how soon to read again
+- `basketball-season.js`: a basketball season's parts, series from its games, if-needed games, when to read again, and reuse of reads
+- `basketball-documents.js`: a basketball season's record and schedule saved part by part from each source, and which feeds answered fresh
 - `player-name.js`: normalized player-name letters shared by matching and injury reports
 - `identity.js`: atomic scoped vendor mappings, candidate-group indexes, matching evidence, discovery, reconciliation, persistent quarantine and eligibility guards
 - `identity-matching.js`: confident game and player matches with explicit doubleheader evidence

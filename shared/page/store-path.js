@@ -11,6 +11,11 @@ export const SEASONS_COLLECTION = "seasons";
 /** @param {number} year */
 export const nameSeasonPath = (year) => `${SEASONS_COLLECTION}/${year}`;
 
+// A basketball season's games are kept in one document apart from its record, so the record that
+// pages follow through every live game doesn't carry them.
+/** @param {number} year */
+export const nameSchedulePath = (year) => `schedules/${year}`;
+
 const NAME_PATTERN = /^[A-Za-z0-9_-]{1,64}$/;
 
 /** @param {unknown} name */

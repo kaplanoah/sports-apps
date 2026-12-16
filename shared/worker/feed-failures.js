@@ -1,3 +1,5 @@
+import { describeError } from "./responses.js";
+
 // Each update's feed failures and earliest retry or settling deadline, handed to the store.
 // Which feeds have been failing, and why, are kept from each update, so the
 // Worker's health can say so before a fan notices. A feed counts as failing from the first of its
@@ -21,9 +23,28 @@ export function createFeedReadStatus() {
     noteFailure: (name) => (/** @type {string} */ reason) => {
       failures[name] = reason;
     },
+    // Leaves a read that threw with no answer.
+    /** @param {string} name */
+    noteFailedRead: (name) => (/** @type {unknown} */ error) => {
+      failures[name] = describeError(error);
+      return null;
+    },
     readStatus: () => ({ failures, ...(Number.isFinite(nextReadAt) && { nextReadAt }) }),
   };
 }
+
+// In the feeds' own order rather than the order they failed in, so the store's status doesn't
+// change while the same feeds fail for the same reasons.
+/**
+ * Why each feed that didn't answer failed.
+ * @param {Record<string, string>} failures
+ * @param {string[]} order the league's feeds, in the order it names them
+ */
+export const describeFeedFailures = (failures, order) =>
+  order
+    .filter((name) => name in failures)
+    .map((name) => `${name}: ${failures[name]}`)
+    .join("; ");
 
 /**
  * Since when a feed has failed, as an ISO time, and why it failed last.

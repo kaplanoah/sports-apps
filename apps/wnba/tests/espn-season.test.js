@@ -9,7 +9,8 @@ import {
   REQUESTS,
 } from "../worker/src/adapters/wnba.js";
 import { mapById } from "#shared/nearest-games.js";
-import { nameGamePart, readEspnSeason } from "../worker/src/adapters/espn-season.js";
+import { readEspnSeason } from "../worker/src/adapters/espn-season.js";
+import { nameGamePart } from "../../../shared/worker/basketball-documents.js";
 import { nameSummaryRequest } from "../worker/src/adapters/lead.js";
 import { findTeamCodeByEspnId } from "../page/js/teams.js";
 import { createSnapshotLoader } from "../worker/src/snapshot.js";

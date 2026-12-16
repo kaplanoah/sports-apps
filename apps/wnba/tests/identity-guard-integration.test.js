@@ -9,8 +9,7 @@ import { buildSnapshot, listReminderGames } from "../worker/src/adapters/wnba.js
 import { nameEspnMatchKey } from "../worker/src/adapters/lead.js";
 import { readEspnSeason } from "../worker/src/adapters/espn-season.js";
 import { SeasonStore } from "../worker/src/store.js";
-import { nameScheduleKey } from "../page/js/snapshot.js";
-import { nameSeasonPath } from "../../../shared/page/store-path.js";
+import { nameSchedulePath, nameSeasonPath } from "../../../shared/page/store-path.js";
 import { findTeamCodeByEspnId } from "../page/js/teams.js";
 import { ESPN } from "./espn-fixtures.js";
 
@@ -19,7 +18,7 @@ const FIXTURE = JSON.parse(
 );
 const GAME_ID = "1042600132";
 const SEASON_KEY = nameSeasonPath(2026);
-const SCHEDULE_KEY = nameScheduleKey(2026);
+const SCHEDULE_KEY = nameSchedulePath(2026);
 const PUSH_ENDPOINT = "https://web.push.apple.com/wnba-fixture";
 
 async function createWnbaFixtureStore() {
