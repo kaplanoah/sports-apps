@@ -1,4 +1,5 @@
 import { test } from "node:test";
+import { fileURLToPath } from "node:url";
 import assert from "node:assert/strict";
 import {
   chooseMoveCard,
@@ -16,6 +17,7 @@ import {
 } from "../shared/page/move-cards.js";
 import { convertToText, Markup } from "../shared/page/html.js";
 import { normalizeSpaces } from "./text.js";
+import { listAppStylesheets, readDeclarations } from "./css-rules.js";
 
 const AT_OLD_ADDRESS = {
   isMoving: true,
@@ -26,6 +28,21 @@ const AT_OLD_ADDRESS = {
   isBlurredUnderStatusBar: false,
   isReAddDismissed: false,
 };
+
+const UPDATES_STYLESHEET = fileURLToPath(new URL("../shared/page/updates.css", import.meta.url));
+
+/**
+ * The line height an app's page gives `selector` by a rule of its own, the shared Updates rules
+ * first and the app's own after them.
+ * @param {string} appStylesheet
+ * @param {string} selector
+ */
+const readLineHeight = (appStylesheet, selector) =>
+  [UPDATES_STYLESHEET, appStylesheet]
+    .flatMap(readDeclarations)
+    .filter(({ selectors }) => selectors.length === 1)
+    .filter(({ selectors: [rule] }) => rule.split(",").some((part) => part.trim() === selector))
+    .findLast(({ property }) => property === "line-height")?.value;
 
 const AT_NEW_APP = { ...AT_OLD_ADDRESS, isOldAddress: false, isAskKept: true, canAsk: true };
 
@@ -88,13 +105,23 @@ test("the re-add card says why the top blurs and asks the fan to reinstall the a
   assert.equal(RE_ADD_TITLE, "Fix the blur along the top of the page");
   assert.equal(
     RE_ADD_TEXT,
-    "An iOS update changed how Home Screen apps draw the top of the screen. Unfortunately the only way to apply the fix is to reinstall the app. You'll keep all your settings.",
+    "A recent iOS update changed how Home Screen apps draw the top of the screen. Unfortunately, the only way to apply a fix is to reinstall the app. Please reinstall. You'll keep all your settings.",
   );
   assert.equal(RE_ADD_BUTTON, "Reinstall");
   const markup = renderMoveCard("reAdd", true).text;
   assert.match(markup, /class="appearance-icon[^"]*move-card-icon"/);
   assert.match(markup, /id="reAddSite"/);
   assert.match(markup, /id="dismissReAddCard"/);
+});
+
+test("a card's text in the Updates box sets its lines as the box's updates do, in each app", () => {
+  for (const stylesheet of listAppStylesheets()) {
+    assert.equal(
+      readLineHeight(stylesheet, ".move-card-text"),
+      readLineHeight(stylesheet, ".updates-list .what"),
+      stylesheet,
+    );
+  }
 });
 
 test("the notifications ask offers to leave them off or turn them on, with no icon", () => {

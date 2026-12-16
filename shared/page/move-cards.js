@@ -23,7 +23,7 @@ export const MOVE_TEXT =
 export const MOVE_BUTTON = "Use new site";
 export const RE_ADD_TITLE = "Fix the blur along the top of the page";
 export const RE_ADD_TEXT =
-  "An iOS update changed how Home Screen apps draw the top of the screen. Unfortunately the only way to apply the fix is to reinstall the app. You'll keep all your settings.";
+  "A recent iOS update changed how Home Screen apps draw the top of the screen. Unfortunately, the only way to apply a fix is to reinstall the app. Please reinstall. You'll keep all your settings.";
 export const RE_ADD_BUTTON = "Reinstall";
 export const NOTIFICATIONS_TITLE = "Keep notifications on?";
 /** @param {boolean} isOnIos */
