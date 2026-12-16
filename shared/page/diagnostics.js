@@ -835,11 +835,12 @@ function noteReturn(awayMs) {
 /**
  * Wires the settings switch (#diagnosticsSwitch) and the records under it (#diagnostics), and,
  * while the switch is on, records this load, each return to the page, each change to the
- * viewport, each step of a dialog's row of sheets, what became of each touch on the standings
- * and bracket and on settings and Contact, and each change of the phone's look. A page that
- * leaves the screen keeps what it recorded so far, as when it reloads for a new release or the
- * phone drops it. The page starts it before drawing anything, so a load's first reading is what
- * show-last-drawn.js put back.
+ * viewport, each step of a dialog's row of sheets, what a season's list of days does, what became
+ * of each touch on the standings and bracket and on settings and Contact, how long each clip took
+ * to open and play, each change of the phone's look, and each error the page's code doesn't
+ * catch. A page that leaves the screen keeps what it recorded so far, as when it reloads for a new
+ * release or the phone drops it. The page starts it before drawing anything, so a load's first
+ * reading is what show-last-drawn.js put back.
  */
 export function startDiagnostics() {
   findElement("diagnosticsSwitch").addEventListener("click", toggleRecording);

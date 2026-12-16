@@ -91,7 +91,7 @@ The Worker serves every file here, its `networks/` logos too, under `shared/`, b
 - `settings-touch-log.js`: each touch and click on settings and Contact, and the screenshot field
 - `touch-words.js`: how a touch moved and who took it, in the touch logs' words
 - `one-finger-touch.js`: following each one-finger touch from landing to lift, for the touch logs
-- `clip-log.js`: how long each clip takes from its press to playing
+- `clip-log.js`: how long each clip takes from its tap to playing
 - `phone-look-log.js`: each change of the phone's light or dark look, and of the page's focus
 - `error-log.js`: each error the page's code doesn't catch
 

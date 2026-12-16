@@ -4,7 +4,7 @@
 // Once the player closes, the video stops and lets go of what it loaded. Diagnostics times each
 // open (clip-log.js).
 
-import { noteClipPress, timeClipOpen } from "./clip-log.js";
+import { timeClipOpen, watchClipPresses } from "./clip-log.js";
 
 /** @type {HTMLVideoElement | null} */
 let player = null;
@@ -71,10 +71,7 @@ function playClip(button, url) {
  * @param {HTMLElement} holder
  */
 export function watchClipTaps(holder) {
-  holder.addEventListener("pointerdown", (event) => {
-    const button = /** @type {Element} */ (event.target).closest(".clip-open");
-    if (button) noteClipPress(button);
-  });
+  watchClipPresses(holder);
   holder.addEventListener("click", (event) => {
     const button = /** @type {Element} */ (event.target).closest(".clip-open");
     const url = button instanceof HTMLElement ? button.dataset.video : null;
