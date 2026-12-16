@@ -160,6 +160,29 @@ test("during a series, its next game is its first not finished, and only the gam
   assert.ok(nearest.has(nameGameId(FINALS[0])) && nearest.has(nameGameId(FINALS[1])));
 });
 
+test("a game its month's copy has under way stays its series' next game, and is read again soon, until a day's scoreboard says where it stands", () => {
+  const start = Date.parse("2026-06-06T00:30Z");
+  const now = start + 30 * 60 * 1000;
+  const months = rewindMonths(start - 1);
+  const event = months.flatMap((month) => month.events).find((each) => each.id === FINALS[1]);
+  event.competitions[0].status = { period: 2, type: { state: "in", completed: false } };
+  const snapshot = buildSeason({ months }, { now });
+  const finals = snapshot.series.find((series) => series.id === "4-1");
+  assert.equal(finals?.nextGame?.id, nameGameId(FINALS[1]));
+  const game = snapshot.games.find((each) => each.id === nameGameId(FINALS[1]));
+  assert.equal(game?.state, "pre");
+  const read = buildSeason({ months, days: [{ events: [event] }] }, { now });
+  assert.equal(read.games.find((each) => each.id === game?.id)?.state, "live");
+  assert.equal(choosePollDelay(snapshot, now), choosePollDelay(read, now));
+});
+
+test("every game the season lists carries the season", () => {
+  const snapshot = buildSeason();
+  const listed = [...snapshot.schedule, ...snapshot.games, ...snapshot.nearestGames];
+  assert.ok(listed.length);
+  assert.ok(listed.every((game) => game.season === 2025));
+});
+
 /** @param {number} period @param {string} clock */
 function pollDuringFinalsGame(period, clock) {
   const snapshot = buildSeason(

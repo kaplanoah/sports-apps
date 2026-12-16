@@ -76,9 +76,10 @@ function nameGameSeries(game, places) {
  * A game of ESPN's as the app records it, by the store's id for it.
  * @param {any} game ESPN's game
  * @param {string} id
+ * @param {number} season
  * @param {Map<string, PlayoffPlace>} places
  */
-function readNbaGame(game, id, places) {
+function readNbaGame(game, id, season, places) {
   const isPlayoff = BasketballSeason.isPlayoffGame(game);
   /** @param {any} side */
   const readSide = (side) => ({
@@ -89,6 +90,7 @@ function readNbaGame(game, id, places) {
   });
   return {
     id,
+    season,
     isCupFinal: game.isCupFinal,
     round: game.round,
     series: nameGameSeries(game, places),
@@ -137,7 +139,9 @@ export function buildSnapshot(responses, { season, gameIds, savedStandings, now 
   const listedGames = BasketballSeason.sortByStart(
     espnGames
       .filter((game) => gameIds.has(game.id))
-      .map((game) => readNbaGame(game, /** @type {string} */ (gameIds.get(game.id)), places)),
+      .map((game) =>
+        readNbaGame(game, /** @type {string} */ (gameIds.get(game.id)), season, places),
+      ),
   );
   const parts = BasketballSeason.describeSeasonParts(
     listedGames,

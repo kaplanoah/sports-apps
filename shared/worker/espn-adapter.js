@@ -279,6 +279,26 @@ export function readEspnSeasonGames(answers, findTeam, readLeagueGame = (game) =
 }
 
 // A month's copy can be hours old, so only a day read now says where a game under way stands.
+/** @param {any} side */
+const clearScore = (side) => ({ ...side, score: null });
+
+/**
+ * A month's copy of a game as it stood before it began, once it's under way.
+ * @param {any} game
+ */
+const readMonthGame = (game) =>
+  game.state === "live"
+    ? {
+        ...game,
+        state: "pre",
+        status: "",
+        period: null,
+        clock: null,
+        home: clearScore(game.home),
+        away: clearScore(game.away),
+      }
+    : game;
+
 /**
  * A season's games between two known teams from ESPN's month scoreboards, each as a day scoreboard
  * read now has it where one lists it, counting each game it couldn't read.
@@ -290,7 +310,7 @@ export function readEspnSeasonGames(answers, findTeam, readLeagueGame = (game) =
 export function listEspnSeasonGames(months, days, findTeam, readLeagueGame) {
   const monthly = readEspnSeasonGames(months, findTeam, readLeagueGame);
   const daily = readEspnSeasonGames(days, findTeam, readLeagueGame);
-  const byId = mapById(monthly.records.filter((game) => game.state !== "live"));
+  const byId = mapById(monthly.records.map(readMonthGame));
   for (const game of daily.records) byId.set(game.id, game);
   return {
     games: [...byId.values()].filter(hasBothTeams),

@@ -108,11 +108,16 @@ test("a day's scoreboard read now gives a game where it stands, over its month's
   assert.deepEqual([game?.state, game?.clock], ["live", "2:00"]);
 });
 
-test("a month's copy of a game under way is left out until a day's scoreboard lists it", () => {
+test("a month's copy of a game under way stands as it was before it began until a day's scoreboard lists it", () => {
   const month = structuredClone(SEASON.months["202606"]);
   setState(findEvent(month, FINALS_OPENER), "in", false);
-  assert.equal(readGamesById([month]).has(FINALS_OPENER), false);
-  assert.equal(readGamesById([month]).size, month.events.length - 1);
+  const game = readGamesById([month]).get(FINALS_OPENER);
+  assert.deepEqual(
+    [game?.state, game?.status, game?.period, game?.clock, game?.away.score, game?.home.score],
+    ["pre", "", null, null, null, null],
+  );
+  assert.deepEqual([game?.away.team, game?.home.team], ["NYK", "SAS"]);
+  assert.equal(readGamesById([month]).size, month.events.length);
 });
 
 test("a game in a part of the season the app doesn't know is counted and left out", () => {
