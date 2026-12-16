@@ -77,6 +77,7 @@ function measureRow(part, isPadded) {
  * @param {{ selector: string, isPadded: boolean }[]} rules
  */
 async function measureCapitals(page, rules) {
+  await page.evaluate(() => document.fonts.ready);
   const measured = await Promise.all(
     rules.map(async ({ selector, isPadded }) => {
       const parts = await page.locator(selector).filter({ visible: true }).all();
