@@ -117,31 +117,24 @@ function writeTitle(appName) {
   return isFinishingMove() ? `Finish moving ${appName}` : `Add ${appName} to your home screen`;
 }
 
-// A move's old app has its own name, so it goes once the new one is added. A re-add's would have
-// the new one's name, and its icon too where the fan keeps their look, so it goes first, before
-// the two could be mixed up.
 /**
  * @param {boolean} isOnIos
  * @param {string} appName
  */
 function writeMoveSteps(isOnIos, appName) {
   const [shareStep, addStep] = listBrowserSteps(isOnIos);
-  const addSteps = `<li><span class="welcome-step">${shareStep}</span></li>
-    <li><span class="welcome-step">${addStep}</span></li>`;
-  /** @param {string} oldApp */
-  const writeDeleteStep = (oldApp) => `<li>
-      <span class="welcome-step">Delete the ${oldApp}</span>
-      <span class="welcome-note">${writeDeleteNote(isOnIos)}</span>
-    </li>`;
-  const laterSteps = isReAdding()
-    ? [writeDeleteStep(`old ${appName} app`), addSteps]
-    : [addSteps, writeDeleteStep(`old ${appName} Site`)];
+  const oldApp = isReAdding() ? `old ${appName} app` : `old ${appName} Site`;
   return `<li>
       <span class="welcome-step" id="welcomePickTitle">Pick your icon</span>
       <span class="welcome-note">You can change your theme later in Settings</span>
       <span class="welcome-step-body"></span>
     </li>
-    ${laterSteps.join("")}`;
+    <li><span class="welcome-step">${shareStep}</span></li>
+    <li><span class="welcome-step">${addStep}</span></li>
+    <li>
+      <span class="welcome-step">Delete the ${oldApp}</span>
+      <span class="welcome-note">${writeDeleteNote(isOnIos)}</span>
+    </li>`;
 }
 
 /**

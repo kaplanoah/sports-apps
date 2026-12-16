@@ -665,12 +665,11 @@ export async function checkReAddWelcome(app) {
   const welcome = safariPage.locator(WELCOME);
   await expect(welcome).toBeVisible();
   await expect(welcome.getByRole("heading")).toHaveText(`Reinstall ${appName}`);
-  // The old app goes before the new one is added, since both would have the same name.
   await expect(welcome.locator(".welcome-steps > li > .welcome-step")).toHaveText([
     "Pick your icon",
-    `Delete the old ${appName} app`,
     "Tap Share",
     "Tap Add to Home Screen",
+    `Delete the old ${appName} app`,
   ]);
   await expect(welcome.getByRole("radio", { name: looks.dark, exact: true })).toBeChecked();
   await expect(safariPage.getByRole("textbox", { name: "Access code" })).toHaveCount(0);
