@@ -12,11 +12,13 @@ import {
   WIDE_IPHONE,
 } from "./browser/devices.mjs";
 import {
+  ANDROID_DELETE_NOTE,
   ANDROID_STEPS,
   ANDROID_TIP,
   HOME_SCREEN_BENEFIT,
   MENU_STEPS,
   MENU_TIP,
+  SAFARI_DELETE_NOTE,
   SHARE_STEPS,
   SHARE_TIP,
 } from "./browser/home-screen-steps.mjs";
@@ -214,8 +216,8 @@ test("the step to delete the old app says to tap and hold it, then what each pho
   const readDeleteNote = (/** @type {string} */ device) =>
     runInContext(`writeDeleteNote("${device}")`, context);
   for (const device of ["ios", "ios-share-in-menu"])
-    assert.equal(readDeleteNote(device), "Tap and hold the old app, then choose Delete Bookmark");
-  assert.equal(readDeleteNote("android"), "Tap and hold the old app, then remove it");
+    assert.equal(readDeleteNote(device), SAFARI_DELETE_NOTE);
+  assert.equal(readDeleteNote("android"), ANDROID_DELETE_NOTE);
 });
 
 // Safari's plus.square leaves room around its plus, which spans less than half its square.

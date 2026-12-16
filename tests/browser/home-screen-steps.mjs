@@ -20,4 +20,6 @@ export const SHARE_TIP = "Tap Share then Add to Home Screen";
 export const MENU_TIP =
   "Tap the Page menu at the left of the address bar, then Share and Add to Home Screen";
 export const ANDROID_TIP = "Tap Menu then Add to Home screen";
+export const SAFARI_DELETE_NOTE = "Tap and hold the old app, then choose Delete Bookmark";
+export const ANDROID_DELETE_NOTE = "Tap and hold the old app, then remove it";
 export const HOME_SCREEN_BENEFIT = "It'll open full screen, without the browser's bars";

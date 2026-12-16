@@ -17,6 +17,7 @@ import { ANDROID_PHONE, IPHONE, takeAwayPush } from "./devices.mjs";
 import { LOCKED_PAGE_PATH, matchPath } from "./harness.mjs";
 import { holdRequests } from "./hold-requests.mjs";
 import { IPHONE_BROWSER_STEPS, WELCOME, watchStoredAsWelcomeCloses } from "./home-screen-help.mjs";
+import { ANDROID_DELETE_NOTE, SAFARI_DELETE_NOTE } from "./home-screen-steps.mjs";
 import { PUSH_STUB, stubPushManager, stubPushRegistration } from "./push-stub.mjs";
 import { waitForLoadToSettle } from "./at-rest.mjs";
 import { findCenter } from "./season-scroll.mjs";
@@ -405,9 +406,7 @@ export async function checkMovingWelcome(app) {
   await expect(welcome.locator(".welcome-steps > li")).toHaveCount(5);
   const deleteStep = welcome.locator(".welcome-steps > li").last();
   await expect(deleteStep.locator(".welcome-step")).toHaveText(`Delete the old ${appName} Site`);
-  await expect(deleteStep.locator(".welcome-note")).toHaveText(
-    "Tap and hold the old app, then choose Delete Bookmark",
-  );
+  await expect(deleteStep.locator(".welcome-note")).toHaveText(SAFARI_DELETE_NOTE);
   await expect(welcome.getByRole("radio")).toHaveCount(2);
   await expect(welcome.getByRole("radio", { name: looks.dark, exact: true })).toBeChecked();
   await expect(welcome.getByRole("button", { name: "Continue in browser" })).toBeVisible();
@@ -435,9 +434,7 @@ export async function checkMovingWelcomeOnAndroid(app) {
     ANDROID_PHONE,
   );
   const deleteStep = browserPage.locator(WELCOME).locator(".welcome-steps > li").last();
-  await expect(deleteStep.locator(".welcome-note")).toHaveText(
-    "Tap and hold the old app, then remove it",
-  );
+  await expect(deleteStep.locator(".welcome-note")).toHaveText(ANDROID_DELETE_NOTE);
   await browserPage
     .locator(WELCOME)
     .getByRole("radio", { name: app.looks.light, exact: true })
@@ -670,10 +667,10 @@ export async function checkReAddWelcome(app) {
   await expect(welcome.locator(".welcome-steps > li")).toHaveText([
     /^\s*Pick your icon\s/,
     ...IPHONE_BROWSER_STEPS,
-    new RegExp(`^\\s*Delete the old ${appName} app\\s+Tap and hold`),
+    new RegExp(`^\\s*Delete the old ${appName} app\\s`),
   ]);
   await expect(welcome.locator(".welcome-steps > li").last().locator(".welcome-note")).toHaveText(
-    "Tap and hold the old app, then choose Delete Bookmark",
+    SAFARI_DELETE_NOTE,
   );
   await expect(welcome.getByRole("radio", { name: looks.dark, exact: true })).toBeChecked();
   await expect(safariPage.getByRole("textbox", { name: "Access code" })).toHaveCount(0);
