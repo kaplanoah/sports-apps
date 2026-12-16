@@ -98,3 +98,15 @@ test("the copy a reload draws of a whole season fits in Safari's storage", async
   await expect(page.locator("#seasonGames .listed-day").first()).toBeAttached();
   expect(await measureStoredBytes(page)).toBeLessThan(SAVED_COPY_BYTES);
 });
+
+test("the shown-text check waits for a reloading page's body", async ({ page }) => {
+  await openApp(page);
+  await expect(page.locator("#bracketWrap .matchup-row")).toHaveCount(22);
+  const release = await holdRequests(page, matchPath("/shared/release-guard.js"));
+  await page.reload({ waitUntil: "commit" });
+
+  const strayPeriods = listStrayPeriods(page);
+  release();
+
+  expect(await strayPeriods).toEqual([]);
+});
