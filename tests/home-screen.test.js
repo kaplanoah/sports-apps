@@ -2,13 +2,7 @@ import test from "node:test";
 import assert from "node:assert/strict";
 import { createContext, runInContext } from "node:vm";
 import { readRepoFile } from "./repo-files.js";
-import {
-  ANDROID_AGENT,
-  EDGE_IPHONE,
-  IPAD_AGENT,
-  IPHONE,
-  OLDER_IPHONE,
-} from "./browser/devices.mjs";
+import { ANDROID_AGENT, IPAD_AGENT, IPHONE, OLDER_IPHONE } from "./browser/devices.mjs";
 
 /** @param {string} path from the repo's root @param {RegExp} pattern */
 const readNamed = (path, pattern) => readRepoFile(path).match(pattern)?.[1];
@@ -65,8 +59,27 @@ const SAFARI_26 = IPHONE.userAgent;
 /** @param {string} token what the agent says in place of Safari 26.0's version */
 const writeSafariAgent = (token) => SAFARI_26.replace("Version/26.0", token);
 
+// Other browsers on an iPhone name themselves beside Safari's words. Some keep Safari's version too,
+// as each does here, so only its own name can tell the welcome it isn't Safari.
+const OTHER_IPHONE_BROWSERS = {
+  Chrome: "CriOS/141.0.7390.96",
+  Firefox: "FxiOS/145.0",
+  Edge: "EdgiOS/141.0.3537.71",
+  Opera: "OPT/5.3.1",
+  "Opera Mini": "OPiOS/16.0.15",
+  DuckDuckGo: "DuckDuckGo/7",
+  "the Google app": "GSA/388.0.773459078",
+};
+
 // Each device and browser, with the device the welcome reads and the steps it shows.
+/** @type {{ name: string, agent: string, platform?: string, device: string, steps: string[] }[]} */
 const DEVICES = [
+  ...Object.entries(OTHER_IPHONE_BROWSERS).map(([browser, token]) => ({
+    name: `${browser} on an iPhone`,
+    agent: SAFARI_26.replace(" Mobile/", ` ${token} Mobile/`),
+    device: "ios",
+    steps: SHARE_STEPS,
+  })),
   {
     name: "Safari 26 on an iPhone",
     agent: SAFARI_26,
@@ -88,13 +101,6 @@ const DEVICES = [
   {
     name: "Safari 18 on an iPhone",
     agent: OLDER_IPHONE.userAgent,
-    device: "ios",
-    steps: SHARE_STEPS,
-  },
-  { name: "Edge on an iPhone", agent: EDGE_IPHONE.userAgent, device: "ios", steps: SHARE_STEPS },
-  {
-    name: "Chrome on an iPhone",
-    agent: writeSafariAgent("CriOS/141.0.7390.96"),
     device: "ios",
     steps: SHARE_STEPS,
   },
