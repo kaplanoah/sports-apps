@@ -1,3 +1,4 @@
+import { LEAGUE_RECORD_IDS } from "../../../shared/worker/identity.js";
 import test from "node:test";
 import { setTimeout as delay } from "node:timers/promises";
 import { createDeferred } from "../../../tests/deferred.js";
@@ -81,6 +82,7 @@ test("historical players and rosters fill incrementally across restarts within t
       docs,
       storage,
       env: {},
+      recordIds: LEAGUE_RECORD_IDS,
       now: () => NOW + attempt * expiryStepMs,
       fetchImpl: budget.fetchImpl,
       remainingRequests: budget.remaining,
@@ -202,6 +204,7 @@ function createRun({
       storage,
       createLoadSnapshot: () => async () => null,
       env: {},
+      recordIds: LEAGUE_RECORD_IDS,
       fetchImpl: league.fetchImpl,
       now: () => clock.now,
       identityLookup,
@@ -244,6 +247,7 @@ async function askForPlayer(query, { docs, answers = listAnswers() } = {}) {
   const { requests, fetchImpl } = createLeagueFetch(answers);
   const rosters = createRosterServer({ fetchImpl, now: () => NOW });
   const response = await createPlayerServer({
+    recordIds: LEAGUE_RECORD_IDS,
     loadRoster: rosters.loadRoster,
     fetchImpl,
     now: () => NOW,
@@ -630,6 +634,7 @@ test("a past season filled before the store kept its list of players gets one fr
     storage,
     createLoadSnapshot: () => async () => null,
     env: {},
+    recordIds: LEAGUE_RECORD_IDS,
     fetchImpl: league.fetchImpl,
     now: () => NOW + 5 * MINUTE_MS,
   });
@@ -769,6 +774,7 @@ test("a sheet read from the league is counted only when the store could have had
   };
   const askWithCount = (/** @type {string} */ query) =>
     createPlayerServer({
+      recordIds: LEAGUE_RECORD_IDS,
       loadRoster: createRosterServer({ fetchImpl: createLeagueFetch(listAnswers()).fetchImpl })
         .loadRoster,
       fetchImpl: createLeagueFetch(listAnswers()).fetchImpl,
@@ -795,6 +801,7 @@ test("a count the store can't take still answers the sheet", async (t) => {
   t.mock.method(console, "error", () => {});
   const { docs } = createRun();
   const response = await createPlayerServer({
+    recordIds: LEAGUE_RECORD_IDS,
     loadRoster: createRosterServer({ fetchImpl: createLeagueFetch(listAnswers()).fetchImpl })
       .loadRoster,
     fetchImpl: createLeagueFetch(listAnswers()).fetchImpl,
@@ -883,6 +890,7 @@ test("actual live player writes and historical refills reject malformed feeds an
         docs,
         storage,
         env: {},
+        recordIds: LEAGUE_RECORD_IDS,
         fetchImpl: league.fetchImpl,
         now: () => time,
         createLoadSnapshot: () => async () => null,
@@ -995,6 +1003,7 @@ test("historical malformed roster facts and opponent scores recover with the sam
         docs,
         storage,
         env: {},
+        recordIds: LEAGUE_RECORD_IDS,
         fetchImpl: league.fetchImpl,
         now: () => time,
         createLoadSnapshot: () => async () => null,
@@ -1136,6 +1145,7 @@ test("a malformed newest WNBA season backs off across restarts while older histo
       docs: run.docs,
       storage: run.storage,
       env: {},
+      recordIds: LEAGUE_RECORD_IDS,
       now: () => time,
       fetchImpl: run.league.fetchImpl,
       createLoadSnapshot: () => async () => null,
@@ -1245,6 +1255,7 @@ test("cold roster and player-list requests stay concurrent", async () => {
     docs: run.docs,
     storage: run.storage,
     env: {},
+    recordIds: LEAGUE_RECORD_IDS,
     fetchImpl,
     now: () => NOW,
     createLoadSnapshot: () => async () => null,
@@ -1286,6 +1297,7 @@ test("stale roster and player-list refreshes retain upstream concurrency", async
     docs: run.docs,
     storage: run.storage,
     env: {},
+    recordIds: LEAGUE_RECORD_IDS,
     fetchImpl,
     now: () => NOW + 25 * 60 * MINUTE_MS,
     createLoadSnapshot: () => async () => null,
@@ -1371,6 +1383,7 @@ test("a joined roster failure preserves the kept roster, retries only after its 
       docs: run.docs,
       storage: run.storage,
       env: {},
+      recordIds: LEAGUE_RECORD_IDS,
       now: () => time,
       fetchImpl: run.league.fetchImpl,
       createLoadSnapshot: () => async () => null,
@@ -1414,6 +1427,7 @@ test("budget-limited history resumes the newest season each run before reading o
       docs: run.docs,
       storage: run.storage,
       env: {},
+      recordIds: LEAGUE_RECORD_IDS,
       now: () => NOW + attempt * 5 * MINUTE_MS,
       fetchImpl: budget.fetchImpl,
       remainingRequests: budget.remaining,
@@ -1434,6 +1448,7 @@ test("budget-limited history resumes the newest season each run before reading o
     docs: run.docs,
     storage: run.storage,
     env: {},
+    recordIds: LEAGUE_RECORD_IDS,
     now: () => NOW + 60 * MINUTE_MS,
     fetchImpl: budget.fetchImpl,
     remainingRequests: budget.remaining,
@@ -1475,6 +1490,7 @@ test("a historical malformed roster name rejects its cached feed despite a match
       docs: run.docs,
       storage: run.storage,
       env: {},
+      recordIds: LEAGUE_RECORD_IDS,
       now: () => time,
       fetchImpl: run.league.fetchImpl,
       createLoadSnapshot: () => async () => null,
@@ -1591,6 +1607,7 @@ test("a malformed historical feed that spends the last request backs off so olde
       docs: run.docs,
       storage: run.storage,
       env: {},
+      recordIds: LEAGUE_RECORD_IDS,
       now: () => time,
       fetchImpl: budget.fetchImpl,
       remainingRequests: budget.remaining,

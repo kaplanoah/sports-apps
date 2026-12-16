@@ -1,3 +1,4 @@
+import { LEAGUE_RECORD_IDS } from "../shared/worker/identity.js";
 import { readIdentityGames } from "../shared/worker/espn-adapter.js";
 import { findTeamCodeByEspnId } from "../apps/wnba/page/js/teams.js";
 import test from "node:test";
@@ -232,6 +233,7 @@ test("malformed WNBA native details use a valid ESPN stand-in, preserve a league
       docs: store.docs,
       storage: store.createJobStorage("games"),
       env: {},
+      recordIds: LEAGUE_RECORD_IDS,
       now: () => NOW,
       fetchImpl: store.fetchImpl,
       createLoadSnapshot: () => async () => null,
@@ -535,6 +537,7 @@ for (const league of LEAGUES) {
         docs: store.docs,
         storage: store.createJobStorage("games"),
         env: {},
+        recordIds: LEAGUE_RECORD_IDS,
         fetchImpl: store.fetchImpl,
         now: () => NOW,
         createLoadSnapshot: () => async () => null,
@@ -592,6 +595,7 @@ for (const league of LEAGUES) {
         docs: store.docs,
         storage: store.createJobStorage("games"),
         env: {},
+        recordIds: LEAGUE_RECORD_IDS,
         fetchImpl: store.fetchImpl,
         now: () => NOW,
         createLoadSnapshot: () => async () => null,

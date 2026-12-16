@@ -99,12 +99,25 @@ async function fetchBoxScore(fetchImpl, id) {
  * Reads a game's box score afresh: the league's, or, while the league doesn't answer, ESPN's once
  * ESPN has one, with the league's ids for the players the store's list of the season's names.
  * Without either, it fails as the league did.
- * @param {{ fetchImpl?: (input: string, init: object) => Promise<Response>, espnGames?: import("./lead.js").EspnGameReader }} [options]
+ * @param {{ recordIds: import("../../../../../shared/worker/identity.js").RecordIds, fetchImpl?: (input: string, init: object) => Promise<Response>, espnGames?: import("./lead.js").EspnGameReader }} options
  */
 export function createBoxScoreReader({
+  recordIds,
   fetchImpl = (input, init) => fetch(input, init),
   espnGames = createEspnGameReader({ fetchImpl }),
-} = {}) {
+}) {
+  /**
+   * The league's box score under the store's ID for the game, failing as the league does for a
+   * game it has none of when the league doesn't name the game.
+   * @param {string} id
+   */
+  async function fetchLeagueBoxScore(id) {
+    const leagueId = await recordIds.nameLeagueId("game", id);
+    if (leagueId === null)
+      throw Object.assign(new Error("The WNBA doesn't name this game"), { status: 404 });
+    return { ...(await fetchBoxScore(fetchImpl, leagueId)), id };
+  }
+
   /**
    * @param {Game} game
    * @param {ReadDoc} readDoc
@@ -129,7 +142,7 @@ export function createBoxScoreReader({
     readSummary = () => espnGames.fetchSummary(game, readDoc),
   ) {
     try {
-      return await fetchBoxScore(fetchImpl, game.id);
+      return await fetchLeagueBoxScore(game.id);
     } catch (error) {
       const backup = await readEspnBoxScore(game, readDoc, readSummary).catch(() => null);
       if (backup) return backup;

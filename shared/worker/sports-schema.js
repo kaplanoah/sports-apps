@@ -1,5 +1,6 @@
 // Shared sports contracts and detail records, validated only in Workers before persistence.
 import { z } from "zod";
+import { VENDOR_ID } from "../page/store-path.js";
 
 z.config({ jitless: true });
 
@@ -304,7 +305,7 @@ export const BaseballHighlights = z.object({
 
 const Day = z.iso.date();
 export const PositiveId = Count.positive();
-export const PlayerId = z.string().regex(/^\d{1,12}$/);
+export const PlayerId = z.string().regex(VENDOR_ID);
 export const EspnRoster = z.object({
   coach: z.string().min(1).nullable(),
   players: z.array(

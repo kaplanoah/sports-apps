@@ -1,4 +1,5 @@
 import { createReusedLoader } from "../../../../../shared/worker/upstream.js";
+import { isRecordId } from "../../../../../shared/page/store-path.js";
 import {
   findEventId as findEspnEventId,
   describeBasketballLead,
@@ -14,7 +15,6 @@ import { fetchEspnDay, fetchEspnJson } from "../wnba.js";
 
 // A live game's plays change with every basket.
 const SUMMARY_CACHE_SECONDS = 15;
-const GAME_ID = /^\d{10}$/;
 export const GAME_PARAMETERS = ["id", "away", "home", "start"];
 
 /** @param {string} start */
@@ -42,7 +42,7 @@ export const describeLead = (summary) =>
 export function readGame(searchParams) {
   const [id, away, home, start] = GAME_PARAMETERS.map((name) => searchParams.get(name) ?? "");
   const isValid =
-    GAME_ID.test(id) &&
+    isRecordId("game", id) &&
     Object.hasOwn(TEAMS, away) &&
     Object.hasOwn(TEAMS, home) &&
     away !== home &&

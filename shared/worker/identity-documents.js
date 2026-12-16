@@ -3,6 +3,7 @@ import { isStoreDocumentPath } from "../page/store-path.js";
 import { isSameJson } from "../page/compare.js";
 import {
   createIdentityLookup,
+  createRecordIds,
   IdentityFactsChanged,
   nameIdentityEntityPrefix,
   nameIdentityCandidateGroup,
@@ -667,6 +668,7 @@ export function createIdentityDocuments(storage, policy, now = Date.now) {
     backfill: backfill.backfill,
     backfillWhenDue: backfill.backfillWhenDue,
     lookup,
+    recordIds: createRecordIds(lookup, policy.vendor),
     readStatus,
   };
 }

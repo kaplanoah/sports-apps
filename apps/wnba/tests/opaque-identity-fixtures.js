@@ -1,6 +1,6 @@
 export const OPAQUE_GAMES = [
   {
-    id: "g_Qm8sL2pR7vX4",
+    id: "g_7c3e9b2a4f18",
     leagueId: "league-game-six",
     espnId: "espn-game-six",
     facts: {
@@ -15,7 +15,7 @@ export const OPAQUE_GAMES = [
     },
   },
   {
-    id: "g_Rn9tM3qS8wY5",
+    id: "g_2b8d6e0f9a31",
     leagueId: "league-game-seven",
     espnId: "espn-game-seven",
     facts: {
@@ -32,7 +32,7 @@ export const OPAQUE_GAMES = [
 ];
 
 export const OPAQUE_PLAYER = {
-  id: "p_Sp0uN4rT9xZ6",
+  id: "p_9e4a1c7b3d50",
   leagueId: "league-player-one",
   espnId: "espn-player-one",
   facts: { season: 2026, team: "ATL", firstName: "Fixture", lastName: "Player" },

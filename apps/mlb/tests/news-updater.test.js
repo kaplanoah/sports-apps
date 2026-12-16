@@ -1,3 +1,4 @@
+import { LEAGUE_RECORD_IDS } from "../../../shared/worker/identity.js";
 import test from "node:test";
 import { createHash } from "node:crypto";
 import assert from "node:assert/strict";
@@ -61,6 +62,7 @@ async function runOnce() {
     storage: createJobStorage(),
     createLoadSnapshot: () => async () => ({ season: 2026 }),
     env: {},
+    recordIds: LEAGUE_RECORD_IDS,
     claude: createClaudeService({ ANTHROPIC_API_KEY: "test-key" }, fetchImpl),
     fetchImpl,
     now: () => NOW,

@@ -1,3 +1,5 @@
+import { LEAGUE_RECORD_IDS } from "../../../shared/worker/identity.js";
+import { CURRENT_SEASON_PATH } from "../../../shared/page/store-path.js";
 import test from "node:test";
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
@@ -15,6 +17,10 @@ import { nameLeagueRosterRequest, namePlayerListRequest } from "../worker/src/ad
 import { readTable } from "../worker/src/wnba.js";
 import { addTurnovers } from "./player-fixtures.js";
 import { assertErrorAnswer } from "../../../tests/error-answer.js";
+import { createIdentityDocuments } from "../../../shared/worker/identity-documents.js";
+import { identityPolicy } from "../worker/src/identity-policy.js";
+import { createReadDetail } from "../worker/src/detail-reads.js";
+import { createDurableObjectContext } from "../../../tests/durable-object-context.js";
 
 // Every player's totals, every team's games, and the game logs of a few players, as the league
 // answered the morning after the Liberty's last game, beside the rosters recorded that morning.
@@ -71,23 +77,48 @@ function listAnswers() {
 }
 
 /**
+ * Answers the league's feeds from `answers`, recording each URL read.
  * @param {Record<string, any>} answers
- * @param {string} query
  */
-async function askForPlayer(answers, query) {
+function createLeague(answers) {
+  /** @type {string[]} */
+  const reads = [];
   /** @param {string} url */
-  const fetchImpl = async (url) =>
-    url in answers
+  const fetchImpl = async (url) => {
+    reads.push(url);
+    return url in answers
       ? new Response(JSON.stringify(answers[url]))
       : new Response("Not found", { status: 404 });
+  };
+  return { reads, fetchImpl };
+}
+
+/**
+ * Asks a store that keeps no player documents, and counts the sheets it reads from the league.
+ * @param {Record<string, any>} answers
+ * @param {string} query
+ * @param {{ recordIds?: import("../../../shared/worker/identity.js").RecordIds, currentSeason?: number }} [store]
+ *   how the store names players, and the season it has as current
+ */
+async function askForPlayer(answers, query, { recordIds = LEAGUE_RECORD_IDS, currentSeason } = {}) {
+  const { reads, fetchImpl } = createLeague(answers);
   const now = () => NOW;
   const rosters = createRosterServer({ fetchImpl, now });
+  let leagueReads = 0;
   const response = await createPlayerServer({
+    recordIds,
     loadRoster: rosters.loadRoster,
     fetchImpl,
     now,
-  }).servePlayer(new URL(`https://wnba.test/player?${query}`), async () => null);
-  return { status: response.status, body: await response.json() };
+  }).servePlayer(
+    new URL(`https://wnba.test/player?${query}`),
+    async (key) =>
+      key === CURRENT_SEASON_PATH && currentSeason ? { season: currentSeason } : null,
+    async () => {
+      leagueReads += 1;
+    },
+  );
+  return { status: response.status, body: await response.json(), reads, leagueReads };
 }
 
 /**
@@ -264,16 +295,24 @@ test("a past season's sheet has that season's roster, games, and ranks", async (
 
 test("a player asked for with no id, team, or real season, or one the league doesn't know or answer, says why", async () => {
   const answers = listAnswers();
-  assert.deepEqual(await askForPlayer(answers, "id=abc&team=NYL"), {
-    status: 400,
-    body: {
-      error: {
-        code: "invalid_argument",
-        message: "id must be a player's number in the WNBA's stats",
+  const { status, body } = await askForPlayer(answers, "id=..%2Fx&team=NYL");
+  assert.deepEqual(
+    { status, body },
+    {
+      status: 400,
+      body: {
+        error: {
+          code: "invalid_argument",
+          message: "id must name a player",
+        },
       },
     },
-  });
-  for (const query of [`id=${STEWART}&team=XYZ`, `id=${STEWART}&team=NYL&season=1990`])
+  );
+  for (const query of [
+    `id=${STEWART}&team=XYZ`,
+    `id=${STEWART}&team=NYL&season=1990`,
+    "id=status&team=NYL",
+  ])
     await assertErrorAnswer(await askForPlayer(answers, query), 400, "invalid_argument");
   const unknown = { ...answers };
   for (const seasonType of ["Regular Season", "Playoffs"])
@@ -300,4 +339,86 @@ test("a live player reader validates the saved latest game while leaving unused 
   const playoffs = answers[nameGameLogRequest(2026, "Playoffs", STEWART)].resultSets[0];
   for (const row of playoffs.rowSet) row[playoffs.headers.indexOf("REB")] = -1;
   assert.equal((await askForPlayer(answers, query)).status, 502);
+});
+
+// The ID the ledger mints for Stewart once the store names its players by minted IDs.
+const MINTED_STEWART = "p_3c81d9e04a7b";
+
+/**
+ * The ids the store reads by once its ledger names Stewart by her minted ID, the league's ID kept
+ * as one vendor's, and its storage.
+ * @param {string} vendor the vendor whose ID for her the ledger keeps
+ */
+async function mintStewart(vendor = "wnba") {
+  const { ctx } = createDurableObjectContext();
+  const identities = createIdentityDocuments(ctx.storage, identityPolicy);
+  await identities.lookup.save([
+    {
+      type: "player",
+      vendor,
+      vendorId: STEWART,
+      internalId: MINTED_STEWART,
+      facts: { id: MINTED_STEWART, firstName: "Breanna", lastName: "Stewart", team: "NYL" },
+      evidence: { method: "existing-id" },
+    },
+  ]);
+  return { recordIds: identities.recordIds, storage: ctx.storage };
+}
+
+/**
+ * Everything a player's sheet shows but the ID it names her by.
+ * @param {any} body
+ */
+const omitId = ({ id, ...shown }) => shown;
+
+test("a player asked by her minted ID reads the league by its own ID, with the same sheet", async () => {
+  const { recordIds } = await mintStewart();
+  const byLeague = await askForPlayer(listAnswers(), `id=${STEWART}&team=NYL&season=2026`);
+  const byMinted = await askForPlayer(listAnswers(), `id=${MINTED_STEWART}&team=NYL&season=2026`, {
+    recordIds,
+  });
+
+  assert.equal(byMinted.status, 200);
+  assert.equal(byMinted.body.id, MINTED_STEWART);
+  assert.ok(byLeague.body.facts);
+  assert.deepEqual(omitId(byMinted.body), omitId(byLeague.body));
+  assert.ok(byMinted.reads.includes(nameGameLogRequest(2026, "Regular Season", STEWART)));
+});
+
+test("a player the league doesn't name never asks the league, nor counts as a read of it", async () => {
+  const { recordIds } = await mintStewart("espn");
+  for (const store of [{ recordIds }, {}]) {
+    const { status, reads, leagueReads } = await askForPlayer(
+      listAnswers(),
+      `id=${MINTED_STEWART}&team=NYL&season=2026`,
+      { ...store, currentSeason: 2026 },
+    );
+    assert.deepEqual({ status, reads, leagueReads }, { status: 404, reads: [], leagueReads: 0 });
+  }
+});
+
+test("an old link's league ID opens the player under her minted ID", async () => {
+  const { recordIds, storage } = await mintStewart();
+  const { reads, fetchImpl } = createLeague(listAnswers());
+  const readDetail = createReadDetail(
+    /** @type {any} */ ({
+      docs: { read: async () => null, update: async () => {} },
+      fetchImpl,
+      now: () => NOW,
+      storage,
+      recordIds,
+      countLeagueRead: async () => {},
+    }),
+  );
+
+  const response = await readDetail(
+    new URL(`https://app.example/player?id=${STEWART}&team=NYL&season=2026`),
+  );
+  const byLeague = await askForPlayer(listAnswers(), `id=${STEWART}&team=NYL&season=2026`);
+
+  assert.equal(response.status, 200);
+  const body = await response.json();
+  assert.equal(body.id, MINTED_STEWART);
+  assert.deepEqual(omitId(body), omitId(byLeague.body));
+  assert.ok(reads.includes(nameGameLogRequest(2026, "Regular Season", STEWART)));
 });

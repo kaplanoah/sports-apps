@@ -117,6 +117,7 @@ test("the Worker answers a game's lead, says when ESPN has no such game, and tur
     { ...TEAMS, id: GAME.id },
     { ...TEAMS, start: LEAD.game.start },
     { ...GAME, id: "../x" },
+    { ...GAME, id: "status" },
     { ...GAME, home: "GSV" },
   ]) {
     await assertErrorAnswer(

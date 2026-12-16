@@ -1,3 +1,4 @@
+import { LEAGUE_RECORD_IDS } from "../../../../shared/worker/identity.js";
 import { createPlayerJob } from "../../worker/src/player-updater.js";
 import { readFileSync } from "node:fs";
 import { buildSnapshot, REQUESTS } from "../../worker/src/adapters/wnba.js";
@@ -305,12 +306,13 @@ export async function openApp(
   const fetchImpl = isLeagueDownForPage
     ? async () => new Response("", { status: 503 })
     : createLeagueFetch(league);
-  const boxScores = createBoxScoreServer({ fetchImpl });
+  const boxScores = createBoxScoreServer({ recordIds: LEAGUE_RECORD_IDS, fetchImpl });
   const previews = createPreviewServer({ fetchImpl, now: () => Date.parse(NOW) });
   const leads = createLeadServer({ fetchImpl });
   const highlights = createHighlightsServer({ fetchImpl });
   const rosters = createRosterServer({ fetchImpl, now: () => Date.parse(NOW) });
   const players = createPlayerServer({
+    recordIds: LEAGUE_RECORD_IDS,
     loadRoster: rosters.loadRoster,
     fetchImpl,
     now: () => Date.parse(NOW),
@@ -323,6 +325,7 @@ export async function openApp(
       storage: store.createJobStorage("players"),
       createLoadSnapshot: store.createLoadSnapshot,
       env: {},
+      recordIds: LEAGUE_RECORD_IDS,
       fetchImpl,
       now: () => Date.parse(NOW),
     });

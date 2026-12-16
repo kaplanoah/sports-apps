@@ -1,3 +1,4 @@
+import { LEAGUE_RECORD_IDS } from "../../../shared/worker/identity.js";
 import test from "node:test";
 import { createDeferred } from "../../../tests/deferred.js";
 import assert from "node:assert/strict";
@@ -118,6 +119,7 @@ function createRun({ answers = listAnswers(), job = createPitcherJob() } = {}) {
       storage,
       createLoadSnapshot: () => async () => null,
       env: {},
+      recordIds: LEAGUE_RECORD_IDS,
       fetchImpl: mlb.fetchImpl,
       now: () => clock.now,
     });
@@ -651,6 +653,7 @@ test("actual pitcher, starter and rotation writers retain usable records and rec
         docs,
         storage,
         env: {},
+        recordIds: LEAGUE_RECORD_IDS,
         fetchImpl,
         now: () => time,
         createLoadSnapshot: () => async () => null,
@@ -724,6 +727,7 @@ test("a malformed pitcher leaves valid batch-mates saved and read while only he 
         docs: run.docs,
         storage: run.storage,
         env: {},
+        recordIds: LEAGUE_RECORD_IDS,
         fetchImpl,
         now: () => NOW + (bad ? 0 : 6 * MINUTE_MS),
         createLoadSnapshot: () => async () => null,
@@ -756,6 +760,7 @@ test("a bad newest historical season backs off across restarts while an older se
       docs: run.docs,
       storage: run.storage,
       env: {},
+      recordIds: LEAGUE_RECORD_IDS,
       fetchImpl: run.mlb.fetchImpl,
       now: () => NOW + 6 * MINUTE_MS,
       createLoadSnapshot: () => async () => null,
@@ -805,6 +810,7 @@ test("a malformed game-log identity retains saved starts and retries without blo
         docs: run.docs,
         storage: run.storage,
         env: {},
+        recordIds: LEAGUE_RECORD_IDS,
         fetchImpl,
         now: () => NOW + (bad ? 6 : 12) * MINUTE_MS,
         createLoadSnapshot: () => async () => null,
@@ -840,6 +846,7 @@ test("a pitcher job waits for pending batch siblings after a fast failure before
       docs: run.docs,
       storage: run.storage,
       env: {},
+      recordIds: LEAGUE_RECORD_IDS,
       fetchImpl,
       now: () => NOW,
       createLoadSnapshot: () => async () => null,

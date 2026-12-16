@@ -1,3 +1,4 @@
+import { isRecordId } from "../page/store-path.js";
 import { mergeReadDetails } from "./detail-merge.js";
 import { createReusedLoader } from "./upstream.js";
 import { respondError, respondJson } from "./responses.js";
@@ -13,15 +14,16 @@ export const DETAIL_ANSWER_PREFIX = "detail-answer:";
  * @property {(services: any, url: URL) => Promise<Response>} read
  * @property {(url: URL) => string} [nameKey] the canonical document path
  * @property {string} [field] the answer's field inside its canonical document
+ * @property {Record<string, "game" | "player">} [ids] the parameters naming a record, by its type
  */
 
 /**
  * Store-owned reads share work, prefer canonical documents on failures, and retain a bounded
  * cache for answers that have no canonical document.
  * @param {Record<string, DetailRead>} reads
- * @param {{ storage: import("./season-store.js").JobContext["storage"], now: () => number, docs: import("./season-store.js").SeasonDocuments, services: any }} context
+ * @param {{ storage: import("./season-store.js").JobContext["storage"], now: () => number, docs: import("./season-store.js").SeasonDocuments, services: any, recordIds: import("./identity.js").RecordIds }} context
  */
-export function createDetailReads(reads, { storage, now, docs, services }) {
+export function createDetailReads(reads, { storage, now, docs, services, recordIds }) {
   let saving = Promise.resolve();
 
   async function keepAnswer(key, body) {
@@ -70,8 +72,11 @@ export function createDetailReads(reads, { storage, now, docs, services }) {
     if (!service) return null;
     const url = new URL(asked.pathname, "https://store");
     for (const parameter of service.parameters) {
-      if (asked.searchParams.has(parameter))
-        url.searchParams.set(parameter, asked.searchParams.get(parameter));
+      const value = asked.searchParams.get(parameter);
+      if (value === null) continue;
+      const type = service.ids?.[parameter];
+      const isResolved = type !== undefined && isRecordId(type, value);
+      url.searchParams.set(parameter, isResolved ? await recordIds.resolve(type, value) : value);
     }
     url.searchParams.sort();
     const key = url.pathname + url.search;

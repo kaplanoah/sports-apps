@@ -190,7 +190,7 @@ The Worker serves every file here, its `networks/` logos too, under `shared/`, b
 - `worker-fetch.js`: reading from the app's own Worker, sharing a recent read
 - `worker-error.js`: reading the Worker's error answers
 - `worker-store.js`: the store client
-- `store-path.js`: names and document paths shared by the store client and Worker
+- `store-path.js`: names and document paths shared by the store client and Worker, and the shapes of a record's ID
 - `count-path.js`: the route the daily count is sent to, shared by the page and Worker
 - `season-reader.js`: reading the current season, its record, and the store's status
 - `season-doc-follower.js`: following a document the store keeps for the season shown
@@ -268,7 +268,7 @@ Pages link these before their own stylesheet, and theme them with the tokens the
 - `basketball-season.js`: a basketball season's parts, series from its games, if-needed games, when to read again, and reuse of reads
 - `basketball-documents.js`: a basketball season's record and schedule saved part by part from each source, and which feeds answered fresh
 - `player-name.js`: normalized player-name letters shared by matching and injury reports
-- `identity.js`: atomic scoped vendor mappings, candidate-group indexes, matching evidence, discovery, reconciliation, persistent quarantine and eligibility guards
+- `identity.js`: atomic vendor mappings, candidate-group indexes, discovery, reconciliation, quarantine, eligibility guards, and the IDs readers and vendors take
 - `identity-matching.js`: confident game and player matches with explicit doubleheader evidence
 - `identity-diagnostics.js`: bounded aggregate diagnosis from retained identity evidence without writes or vendor reads
 - `identity-documents.js`: additive facts and identity registration for stored sports documents
@@ -278,7 +278,7 @@ Pages link these before their own stylesheet, and theme them with the tokens the
 - `part-provenance.js`: which source each part of a stored document came from, and since when
 - `source-merge.js`: which source each part of a stored document takes, in the league, ESPN, Balldontlie order
 - `detail-merge.js`: saving a game's read details onto the latest, a part a newer write changed keeping the latest
-- `detail-reads.js`: sharing store-owned detail reads and retaining usable answers across restarts
+- `detail-reads.js`: sharing store-owned detail reads, resolving the records they name through the ledger, and retaining usable answers across restarts
 - `request-budget.js`: the alarm's request allowance, and capping a run's requests, like history's or ESPN rosters'
 - `story-lead.js`: a story's first lines as plain text
 - `news-updater.js`: keeping a league's news from its outlets' feeds

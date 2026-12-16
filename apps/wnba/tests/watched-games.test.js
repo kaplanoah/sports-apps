@@ -1,3 +1,4 @@
+import { LEAGUE_RECORD_IDS } from "../../../shared/worker/identity.js";
 import test from "node:test";
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
@@ -51,7 +52,10 @@ function createLoader({
     if (refuse || !(url in answers)) return new Response("", { status: 503 });
     return new Response(JSON.stringify(answers[url]));
   };
-  return { reads, loadWatchedGame: createWatchedGameLoader({ fetchImpl }) };
+  return {
+    reads,
+    loadWatchedGame: createWatchedGameLoader({ recordIds: LEAGUE_RECORD_IDS, fetchImpl }),
+  };
 }
 
 test("a live game's details are its box score and its lead", async () => {

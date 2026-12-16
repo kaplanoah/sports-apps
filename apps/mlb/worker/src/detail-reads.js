@@ -7,21 +7,25 @@ import { nameHighlightsKey } from "./adapters/highlights.js";
 import { createPitcherServer } from "./pitchers.js";
 import { createRotationServer } from "./rotations.js";
 
+/** @type {Record<string, import("../../../../shared/worker/detail-reads.js").DetailRead>} */
 export const DETAIL_READS = {
   "/box-score": {
     parameters: ["id"],
     read: (services, url) => services.boxScore.serveBoxScore(url, services.docs.read),
     nameKey: (url) => nameGameDetailsKey(url.searchParams.get("id")),
+    ids: { id: "game" },
   },
   "/highlights": {
     parameters: ["id", "season"],
     read: (services, url) => services.highlights.serveHighlights(url, services.docs.read),
     nameKey: (url) => nameHighlightsKey(url.searchParams.get("id")),
+    ids: { id: "game" },
   },
   "/pitcher": {
     parameters: ["id", "season"],
     read: (services, url) =>
       services.pitcher.servePitcher(url, services.docs.read, services.countRead),
+    ids: { id: "player" },
   },
   "/rotation": {
     parameters: ["club", "date"],
@@ -31,7 +35,7 @@ export const DETAIL_READS = {
 };
 
 /** @param {import("../../../../shared/worker/season-store.js").DetailContext} context */
-export function createReadDetail({ docs, fetchImpl, now, storage, countLeagueRead }) {
+export function createReadDetail({ docs, fetchImpl, now, storage, countLeagueRead, recordIds }) {
   const services = {
     docs,
     boxScore: createBoxScoreServer({ fetchImpl }),
@@ -40,5 +44,5 @@ export function createReadDetail({ docs, fetchImpl, now, storage, countLeagueRea
     rotation: createRotationServer({ fetchImpl, now }),
     countRead: () => countLeagueRead(PITCHER_JOB),
   };
-  return createDetailReads(DETAIL_READS, { storage, now, docs, services });
+  return createDetailReads(DETAIL_READS, { storage, now, docs, services, recordIds });
 }

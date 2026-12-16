@@ -1,3 +1,4 @@
+import { LEAGUE_RECORD_IDS } from "../../../shared/worker/identity.js";
 import test from "node:test";
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
@@ -114,6 +115,7 @@ function createRun({
       storage,
       createLoadSnapshot: () => async () => null,
       env: {},
+      recordIds: LEAGUE_RECORD_IDS,
       fetchImpl: league.fetchImpl,
       now: () => clock.now,
     });
@@ -129,7 +131,7 @@ function createRun({
 /** @param {string} id */
 const listGameRequests = (id) => {
   const game = [VALKYRIES_AT_WINGS, ACES_AT_FEVER].find((each) => each.id === id);
-  const requests = [nameBoxScoreRequest(id), nameScoreboardRequest(game?.start ?? "")];
+  const requests = [nameScoreboardRequest(game?.start ?? ""), nameBoxScoreRequest(id)];
   return id === VALKYRIES_AT_WINGS.id ? [...requests, nameSummaryRequest(LEAD.eventId)] : requests;
 };
 
@@ -146,7 +148,10 @@ async function askWorker(route, params, docs) {
   const readDoc = docs ? (/** @type {string} */ key) => docs.read(key) : async () => null;
   const response =
     route === "box-score"
-      ? await createBoxScoreServer({ fetchImpl: league.fetchImpl }).serveBoxScore(url, readDoc)
+      ? await createBoxScoreServer({
+          recordIds: LEAGUE_RECORD_IDS,
+          fetchImpl: league.fetchImpl,
+        }).serveBoxScore(url, readDoc)
       : await createLeadServer({ fetchImpl: league.fetchImpl }).serveLead(url, readDoc);
   return { status: response.status, body: await response.json(), requests: league.requests };
 }
@@ -384,8 +389,8 @@ test("a final's box score is kept from ESPN's while the league refuses it, with 
   await runJob();
 
   assert.deepEqual(takeRequests(), [
-    nameBoxScoreRequest(ACES_AT_FEVER.id),
     nameScoreboardRequest(ACES_AT_FEVER.start),
+    nameBoxScoreRequest(ACES_AT_FEVER.id),
     nameSummaryRequest(eventId),
   ]);
   const saved = await docs.read(`games/${ACES_AT_FEVER.id}`);

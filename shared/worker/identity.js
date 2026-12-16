@@ -9,6 +9,7 @@ import {
   validateSportsData,
 } from "./sports-schema.js";
 import { isSameJson } from "../page/compare.js";
+import { isMintedId, nameMintedId } from "../page/store-path.js";
 import { nameIdentityGameGroup } from "./identity-matching.js";
 import { readPlayerName } from "./player-name.js";
 import { hashTextInFull } from "./hash-text.js";
@@ -499,7 +500,7 @@ export function createIdentityLookup(storage, league, { nativeVendor = null } = 
         if (previous) return previous.internalId;
         let internalId;
         do {
-          internalId = `${asked.type === "game" ? "g" : "p"}_${crypto.randomUUID().replaceAll("-", "").slice(0, 12)}`;
+          internalId = nameMintedId(asked.type, crypto.randomUUID().replaceAll("-", ""));
         } while (await transaction.get(nameEntityKey(league, asked.type, internalId)));
         const observation = { ...asked, internalId, evidence: { method: "discovery" } };
         validateSportsData(IdentityObservation, observation);
@@ -511,6 +512,40 @@ export function createIdentityLookup(storage, league, { nativeVendor = null } = 
     async read(type, vendor, id) {
       return (await storage.get(nameVendorKey(league, type, vendor, id)))?.internalId ?? null;
     },
+    /**
+     * The internal ID an asked ID names: itself when the ledger holds it as one, else the one the
+     * vendor's ID maps to, or null when the ledger knows neither.
+     * @param {"game" | "player"} type @param {string} vendor @param {string} id
+     */
+    resolve: (type, vendor, id) =>
+      storage.transaction(async (transaction) => {
+        if (await transaction.get(nameEntityKey(league, type, id))) return id;
+        return (
+          (await readEligibleAssociation(transaction, league, type, vendor, id))?.internalId ?? null
+        );
+      }),
+    /**
+     * The vendor's ID for a record the ledger holds, or undefined when the ledger holds no such
+     * record, and null when it holds one the vendor doesn't name by an eligible association. A
+     * record named by the vendor's own ID needs no association to vouch for it.
+     * @param {"game" | "player"} type @param {string} vendor @param {string} internalId
+     */
+    readVendorId: (type, vendor, internalId) =>
+      storage.transaction(async (transaction) => {
+        const entry = await transaction.get(nameEntityKey(league, type, internalId));
+        if (!entry) return undefined;
+        const vendorId = entry.vendors?.[vendor];
+        if (!vendorId) return null;
+        if (vendorId === internalId) return vendorId;
+        const association = await readEligibleAssociation(
+          transaction,
+          league,
+          type,
+          vendor,
+          vendorId,
+        );
+        return association?.internalId === internalId ? vendorId : null;
+      }),
     /** @param {"game" | "player"} type @param {string} vendor @param {string} vendorId @returns {Promise<IdentityGuard | null>} */
     readEligible: (type, vendor, vendorId) =>
       storage.transaction((transaction) =>
@@ -594,3 +629,40 @@ export function createIdentityLookup(storage, league, { nativeVendor = null } = 
     readFactsRevision: async () => (await storage.get(nameFactsRevisionKey(league))) ?? null,
   };
 }
+
+/**
+ * The league's ID for a record the ledger doesn't hold: the ID itself, as a store still on vendor
+ * IDs names its records by the league's, but never a minted one, which no league names.
+ * @param {"game" | "player"} type @param {string} id
+ */
+const nameUnlistedLeagueId = (type, id) => (isMintedId(type, id) ? null : id);
+
+/**
+ * How readers name a record: an asked ID becomes the ledger's internal ID for it, and a read of the
+ * league names the record by the league's own ID.
+ * @param {ReturnType<typeof createIdentityLookup>} lookup
+ * @param {string} leagueVendor the league's own vendor
+ */
+export const createRecordIds = (lookup, leagueVendor) => ({
+  /** @param {"game" | "player"} type @param {string} id */
+  resolve: async (type, id) => (await lookup.resolve(type, leagueVendor, id)) ?? id,
+  /**
+   * The league's ID for a record, or null when the league doesn't name it.
+   * @param {"game" | "player"} type @param {string} id
+   */
+  async nameLeagueId(type, id) {
+    const vendorId = await lookup.readVendorId(type, leagueVendor, id);
+    return vendorId === undefined ? nameUnlistedLeagueId(type, id) : vendorId;
+  },
+});
+
+/** @typedef {ReturnType<typeof createRecordIds>} RecordIds */
+
+/**
+ * A store without a ledger names each record by the league's ID.
+ * @type {RecordIds}
+ */
+export const LEAGUE_RECORD_IDS = {
+  resolve: async (type, id) => id,
+  nameLeagueId: async (type, id) => nameUnlistedLeagueId(type, id),
+};

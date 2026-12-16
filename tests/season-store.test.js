@@ -10,6 +10,7 @@ import {
 } from "../shared/worker/season-store.js";
 import { createDurableObjectContext, fireNextAlarm } from "./durable-object-context.js";
 import { createClaudeService } from "../services/claude/worker/src/service.js";
+import { identityPolicy as wnbaIdentityPolicy } from "../apps/wnba/worker/src/identity-policy.js";
 
 const ORIGIN = "https://app.example";
 
@@ -75,6 +76,68 @@ test("history waits for live jobs and reminders and spends only the alarm's rema
   await history;
   assert.deepEqual(events, ["reminders", "live", "live finished", "history"]);
   assert.equal(requests, 40);
+});
+
+test("every reader a store with a ledger builds names a record by its minted ID and asks the league by the league's", async () => {
+  /** @type {Map<string, import("../shared/worker/identity.js").RecordIds>} */
+  const readers = new Map();
+  const Store = createSeasonStore({
+    ...QUIET_LEAGUE,
+    identity: wnbaIdentityPolicy,
+    createLoadDetails: ({ recordIds }) => {
+      readers.set("details", recordIds);
+      return async () => null;
+    },
+    createReadDetail: ({ recordIds }) => {
+      readers.set("detail read", recordIds);
+      return async () => null;
+    },
+    backgroundJobs: {
+      details: {
+        chooseDelay: () => 60000,
+        async updateStore({ recordIds }) {
+          readers.set("live job", recordIds);
+        },
+        async updateHistory({ recordIds }) {
+          readers.set("history job", recordIds);
+        },
+      },
+    },
+  });
+  const { ctx } = createDurableObjectContext();
+  const store = new Store(ctx, {}, { now: () => NOW, fetchImpl: async () => new Response() });
+  store.reminders.checkDue = async () => {};
+  const leagueId = "1022600001";
+  const mintedId = "g_5f2a9c41d07e";
+  await store.identities.lookup.save([
+    {
+      type: "game",
+      vendor: "wnba",
+      vendorId: leagueId,
+      internalId: mintedId,
+      facts: {
+        id: mintedId,
+        away: "LVA",
+        home: "IND",
+        start: "2026-09-29T22:30:00Z",
+        season: 2026,
+        isCupFinal: false,
+      },
+      evidence: { method: "existing-id" },
+    },
+  ]);
+  await store.alarm();
+  await store.historyRun;
+  assert.deepEqual([...readers.keys()].sort(), [
+    "detail read",
+    "details",
+    "history job",
+    "live job",
+  ]);
+  for (const [reader, recordIds] of readers) {
+    assert.equal(await recordIds.resolve("game", leagueId), mintedId, reader);
+    assert.equal(await recordIds.nameLeagueId("game", mintedId), leagueId, reader);
+  }
 });
 
 const patchSeason = (store, body) =>

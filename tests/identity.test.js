@@ -8,8 +8,13 @@ import test from "node:test";
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import { IDENTITY_AUDIT_VERSION } from "../shared/worker/identity-backfill.js";
-import { createIdentityLookup } from "../shared/worker/identity.js";
+import {
+  createIdentityLookup,
+  createRecordIds,
+  LEAGUE_RECORD_IDS,
+} from "../shared/worker/identity.js";
 import { reconcileIdentities } from "../shared/worker/identity-matching.js";
+import { isMintedId, isRecordId } from "../shared/page/store-path.js";
 import { createDurableObjectContext } from "./durable-object-context.js";
 import { SeasonStore as MlbStore } from "../apps/mlb/worker/src/store.js";
 import { SeasonStore as WnbaStore } from "../apps/wnba/worker/src/store.js";
@@ -63,13 +68,12 @@ test("concurrent discovery is one atomic creation across independent lookup inst
     lookups.map((lookup) => lookup.discover({ type: "game", vendor: "espn", vendorId: "same" })),
   );
   assert.equal(new Set(ids).size, 1);
-  assert.match(ids[0], /^g_[A-Za-z0-9_-]{12}$/);
+  assert.ok(isRecordId("game", ids[0]) && isMintedId("game", ids[0]));
   assert.equal(await lookups[0].read("game", "espn", "same"), ids[0]);
   assert.equal((await lookups[0].readStatus()).games, 1);
-  assert.notEqual(
-    await lookups[0].discover({ type: "player", vendor: "espn", vendorId: "same" }),
-    ids[0],
-  );
+  const player = await lookups[0].discover({ type: "player", vendor: "espn", vendorId: "same" });
+  assert.notEqual(player, ids[0]);
+  assert.ok(isRecordId("player", player) && isMintedId("player", player));
   const wnba = createIdentityLookup(ctx.storage, "wnba");
   assert.notEqual(await wnba.discover({ type: "game", vendor: "espn", vendorId: "same" }), ids[0]);
   assert.equal(await lookups[0].read("game", "balldontlie", "same"), null);
@@ -1638,4 +1642,77 @@ test("a superseded coverage revision cannot verify when its in-flight pass finis
   )
     await store.identities.backfill(store.docs);
   assert.ok((await store.identities.readStatus()).checks.missingFacts > 0);
+});
+
+test("a reader's ID resolves through an eligible association, and a vendor is asked only by the ID it names the record by", async () => {
+  const { ctx } = createDurableObjectContext();
+  const lookup = createIdentityLookup(ctx.storage, "mlb");
+  const facts = createGame("g_5f2a9c41d07e", { gameNumber: 1 });
+  await lookup.save([
+    { ...createNative("game", "777", facts), internalId: "g_5f2a9c41d07e" },
+    {
+      ...createNative("game", "only", createGame("g_7c3e9b2a4f18")),
+      vendor: "espn",
+      internalId: "g_7c3e9b2a4f18",
+    },
+  ]);
+  const ids = createRecordIds(lookup, "league");
+  assert.equal(await ids.resolve("game", "777"), "g_5f2a9c41d07e");
+  assert.equal(await ids.resolve("game", "g_5f2a9c41d07e"), "g_5f2a9c41d07e");
+  assert.equal(await ids.resolve("game", "unknown"), "unknown");
+  assert.equal(await ids.nameLeagueId("game", "g_5f2a9c41d07e"), "777");
+  assert.equal(await ids.nameLeagueId("game", "unknown"), "unknown");
+  assert.equal(await ids.nameLeagueId("game", "g_7c3e9b2a4f18"), null);
+
+  const match = (record) =>
+    reconcileIdentities(lookup, {
+      type: "game",
+      vendor: "espn",
+      natives: [{ ...facts, id: "g_5f2a9c41d07e" }],
+      records: [record],
+    });
+  await match(createGame("event", { gameNumber: 1 }));
+  assert.equal(await lookup.resolve("game", "espn", "event"), "g_5f2a9c41d07e");
+  assert.equal(await lookup.readVendorId("game", "espn", "g_5f2a9c41d07e"), "event");
+  await match(createGame("event", { gameNumber: 2 }));
+  assert.equal((await lookup.readStatus()).disputed, 1);
+  assert.equal(await lookup.resolve("game", "espn", "event"), null);
+  assert.equal(await lookup.readVendorId("game", "espn", "g_5f2a9c41d07e"), null);
+});
+
+test("a record's ID is a vendor's number or a minted ID of its type, never a store document's name", () => {
+  for (const id of ["1022600001", "3", "g_0123456789ab"]) assert.ok(isRecordId("game", id), id);
+  for (const id of [
+    "status",
+    "",
+    "../x",
+    "1".repeat(13),
+    "g_0123456789a",
+    "g_0123456789AB",
+    "p_0123456789ab",
+  ])
+    assert.ok(!isRecordId("game", id), id);
+  assert.ok(isRecordId("player", "p_0123456789ab"));
+  assert.ok(!isMintedId("game", "1022600001"));
+});
+
+test("no league is asked by a minted ID, with or without a ledger", async () => {
+  const { ctx } = createDurableObjectContext();
+  const ids = createRecordIds(createIdentityLookup(ctx.storage, "mlb"), "league");
+  for (const recordIds of [ids, LEAGUE_RECORD_IDS]) {
+    assert.equal(await recordIds.nameLeagueId("game", "g_0123456789ab"), null);
+    assert.equal(await recordIds.nameLeagueId("player", "p_0123456789ab"), null);
+    assert.equal(await recordIds.nameLeagueId("game", "777"), "777");
+  }
+});
+
+test("a store on the league's IDs asks the league by a record's own ID, whatever its association's state", async () => {
+  const { ctx } = createDurableObjectContext();
+  const lookup = createIdentityLookup(ctx.storage, "mlb");
+  await lookup.save([createNative("game", "777", createGame("777"))]);
+  await ctx.storage.put("identity:problem:identity:vendor:league:mlb:game:777", {
+    state: "disputed",
+  });
+  assert.equal(await lookup.readEligible("game", "league", "777"), null);
+  assert.equal(await createRecordIds(lookup, "league").nameLeagueId("game", "777"), "777");
 });
