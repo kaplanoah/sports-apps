@@ -256,30 +256,58 @@ test("deleting an account leaves nothing of it, and frees its email", async () =
   const passkey = await createPasskey();
   const { accountId } = await registerAccount(accounts, passkey);
   assert.deepEqual(await accounts.deleteAccount({ accountId }), { deleted: accountId });
-  assert.deepEqual(
-    [...context.stored.keys()].filter((key) => !key.startsWith("challenge/")),
-    [],
-  );
+  assert.deepEqual([...context.stored.keys()], []);
   assert.deepEqual(await accounts.deleteAccount({ accountId }), { problem: "no-account" });
   assert.deepEqual(await signIn(accounts, passkey), { problem: "no-passkey" });
   assert.ok((await registerAccount(accounts, await createPasskey())).accountId);
 });
 
-test("deleting an account with more keys than storage deletes in one call leaves nothing", async () => {
-  const { accounts, context } = createTestAccounts();
-  const { accountId } = await registerAccount(accounts, await createPasskey());
+/** Gives an account more passkeys than storage deletes in one call, with the account's own. */
+function addPasskeysPastBatch(context, accountId) {
   const account = context.stored.get(`account/${accountId}`);
   for (let index = 0; index < STORAGE_BATCH_KEYS; index += 1) {
     const credentialId = `extra-${index}`;
     account.passkeys[credentialId] = { publicKey: "key", counter: 0 };
     context.stored.set(`passkey/${credentialId}`, accountId);
   }
+}
+
+test("deleting an account with more keys than storage deletes in one call leaves nothing", async () => {
+  const { accounts, context } = createTestAccounts();
+  const { accountId } = await registerAccount(accounts, await createPasskey());
+  addPasskeysPastBatch(context, accountId);
   assert.deepEqual(await accounts.deleteAccount({ accountId }), { deleted: accountId });
-  assert.deepEqual(
-    [...context.stored.keys()].filter((key) => !key.startsWith("challenge/")),
-    [],
-  );
+  assert.deepEqual([...context.stored.keys()], []);
 });
+
+test("an account's deletion that fails partway leaves all of the account", async () => {
+  const { accounts, context, secrets, clock } = createTestAccounts();
+  const { accountId } = await registerAccount(accounts, await createPasskey());
+  addPasskeysPastBatch(context, accountId);
+  const before = [...context.stored.keys()];
+  const { storage } = context.ctx;
+  const failingStorage = new Proxy(storage, {
+    get: (target, name) =>
+      name === "transaction"
+        ? (closure) => target.transaction((transaction) => closure(failSecondDelete(transaction)))
+        : target[name],
+  });
+  const failing = createAccounts({ storage: failingStorage, secrets, now: () => clock.now });
+  await assert.rejects(failing.deleteAccount({ accountId }), /second batch/);
+  assert.deepEqual([...context.stored.keys()], before);
+});
+
+/** A transaction whose second delete fails, as a storage call can partway through a batch. */
+function failSecondDelete(transaction) {
+  let deletes = 0;
+  return {
+    delete: (keys) => {
+      deletes += 1;
+      if (deletes === 2) throw new Error("second batch refused");
+      return transaction.delete(keys);
+    },
+  };
+}
 
 test("each app's choices stay apart, and the one made last wins", async () => {
   const { accounts } = createTestAccounts();
