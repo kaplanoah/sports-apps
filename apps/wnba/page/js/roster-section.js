@@ -14,7 +14,13 @@ import {
   SHEET_READ_AGAIN_MS,
 } from "#shared/sheet-reads.js";
 import { fetchFromWorker } from "#shared/worker-fetch.js";
-import { chooseSort, DEFAULT_SORT, describeRosterNote, renderRoster } from "./roster-view.js";
+import {
+  chooseSort,
+  DEFAULT_SORT,
+  describeRosterNote,
+  keepRosterAverages,
+  renderRoster,
+} from "./roster-view.js";
 import { isStillPlaying } from "./series.js";
 import { isPastSeason, session } from "./session.js";
 
@@ -137,12 +143,11 @@ const isSavedRoster = (saved) =>
 export function readShownRoster() {
   const read = shownTeam ? reads.find(nameRead(shownTeam, session.year)) : null;
   if (!shownTeam || !read?.roster) return null;
-  const ids = new Set(read.roster.players.map((player) => player.id));
   return {
     team: shownTeam,
     year: session.year,
     roster: read.roster,
-    averages: read.averages.filter((each) => ids.has(String(each.id))),
+    averages: keepRosterAverages(read.roster.players, read.averages),
     sort,
   };
 }
