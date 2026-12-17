@@ -252,7 +252,7 @@ test("the real league store saves confirmed playoff reminder facts from its snap
 
 const WATCHED_GAME_ID = "849833";
 
-/** @param {import("node:test").TestContext} context @param {(url: string, feed: unknown) => Response} answer */
+/** @param {import("node:test").TestContext} context @param {(feed: unknown) => Response} answer */
 function createWatchingStore(context, answer) {
   const evening = JSON.parse(
     readFileSync(new URL("./fixtures/2026-10-07-evening.json", import.meta.url), "utf8"),
@@ -275,7 +275,7 @@ function createWatchingStore(context, answer) {
       now: () => now,
       fetchImpl: async (url) => {
         requests.push(url.slice(new URL(url).origin.length));
-        return answer(url, feeds[WATCHED_GAME_ID]);
+        return answer(feeds[WATCHED_GAME_ID]);
       },
     },
   );
@@ -288,7 +288,7 @@ function createWatchingStore(context, answer) {
 test("the real league store reads a watched game's details through the fetch it was given", async (context) => {
   const { store, snapshot, requests, globalFetch, feed } = createWatchingStore(
     context,
-    (_url, body) => new Response(JSON.stringify(body)),
+    (body) => new Response(JSON.stringify(body)),
   );
   await store.refreshWatchedDetails(snapshot);
   assert.deepEqual(requests, [nameFeedRequest(WATCHED_GAME_ID)]);
