@@ -22,7 +22,7 @@ import { formatPercentage } from "./team-view.js";
 // game, the teams' stats side by side, and each team's top scorers. Until each loads, it holds its
 // shape with placeholders.
 
-/** @typedef {{ id: number | null, firstName: string, lastName: string, minutes: number, points: number, rebounds: number, assists: number, fouls: number }} BoxPlayer */
+/** @typedef {{ id: string | number | null, firstName: string, lastName: string, minutes: number, points: number, rebounds: number, assists: number, fouls: number }} BoxPlayer */
 /** @typedef {{ fieldGoals: number[], threePointers: number[], freeThrows: number[], rebounds: number, assists: number, turnovers: number, paintPoints: number, benchPoints: number, biggestLead: number }} TeamStats */
 /** @typedef {{ team: string, score: number, periods: number[], timeouts: number | null, stats: TeamStats, players: BoxPlayer[] }} BoxTeam */
 /** @typedef {{ id: string, source?: "espn", state: string, period: number | null, leadChanges: number | null, timesTied: number | null, away: BoxTeam, home: BoxTeam }} BoxScore */
