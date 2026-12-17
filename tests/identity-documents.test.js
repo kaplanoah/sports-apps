@@ -14,6 +14,7 @@ import {
 import { IDENTITY_WORK_PER_RUN } from "../shared/worker/identity-backfill.js";
 import { createDurableObjectContext } from "./durable-object-context.js";
 import { createDeferred } from "./deferred.js";
+import { mintId } from "./mint-id.js";
 import { SeasonStore as MlbStore } from "../apps/mlb/worker/src/store.js";
 import { SeasonStore as WnbaStore } from "../apps/wnba/worker/src/store.js";
 import { createIdentityDocuments } from "../shared/worker/identity-documents.js";
@@ -88,12 +89,8 @@ test("actual opaque-ID document and detail writers preserve registered native as
   const { ctx, stored } = createDurableObjectContext();
   const store = createStore(ctx);
   const lookup = store.identities.lookup;
-  const gameId = await lookup.discover({ type: "game", vendor: "nba", vendorId: "native-game" });
-  const playerId = await lookup.discover({
-    type: "player",
-    vendor: "nba",
-    vendorId: "native-player",
-  });
+  const gameId = await mintId(lookup, "game", "native-game");
+  const playerId = await mintId(lookup, "player", "native-player");
   const gameGuard = await lookup.readEligible("game", "nba", "native-game");
   const playerGuard = await lookup.readEligible("player", "nba", "native-player");
   const game = createGame(gameId);
@@ -265,15 +262,49 @@ test("a store's ID mode switching takes effect at its next write without a resta
   assert.equal((await store.identities.readStatus()).errors, 1);
 });
 
+test("a store on the league's IDs names each record by the league's ID and mints none", async () => {
+  const { ctx, stored } = createDurableObjectContext();
+  const lookup = new HeldModeStore(ctx, {}, OPTIONS).identities.lookup;
+  const ids = await lookup.nameStoreIds("game", [
+    { vendorId: "1022600001", facts: { season: 2026 } },
+    { vendorId: "1022600002" },
+  ]);
+  assert.deepEqual(
+    [...ids],
+    [
+      ["1022600001", "1022600001"],
+      ["1022600002", "1022600002"],
+    ],
+  );
+  assert.equal([...stored.keys()].filter((key) => key.startsWith("identity:")).length, 0);
+});
+
+test("a store on minted IDs names each record by the ledger's ID, minting one only for a record it hasn't seen", async () => {
+  const { ctx, stored } = createDurableObjectContext();
+  stored.set(nameIdentityModeKey("nba"), "internal");
+  const lookup = new HeldModeStore(ctx, {}, OPTIONS).identities.lookup;
+  const known = await mintId(lookup, "game", "1022600001");
+  const records = [
+    { vendorId: "1022600001", facts: { season: 2026 } },
+    { vendorId: "1022600002", facts: { season: 2026 } },
+    { vendorId: "1022600002", facts: { season: 2026 } },
+  ];
+  const first = await lookup.nameStoreIds("game", records);
+  const minted = first.get("1022600002");
+  assert.equal(first.get("1022600001"), known);
+  assert.match(minted, /^g_[0-9a-f]{12}$/);
+  assert.equal(first.size, 2);
+  assert.equal(await lookup.read("game", "nba", "1022600002"), minted);
+  assert.deepEqual([...(await lookup.nameStoreIds("game", records))], [...first]);
+});
+
 test("discovery under a held internal ID mode resets coverage as an opaque-ID league's does", async () => {
-  for (const mode of ["vendor", "internal"]) {
-    const { ctx, stored } = createDurableObjectContext();
-    stored.set(`${IDENTITY_UNREGISTERED_PREFIX}players`, 1);
-    stored.set(nameIdentityModeKey("nba"), mode);
-    const lookup = new HeldModeStore(ctx, {}, OPTIONS).identities.lookup;
-    await lookup.discover({ type: "player", vendor: "nba", vendorId: "native-player" });
-    assert.equal(stored.has(IDENTITY_COVERAGE_KEY), mode === "internal", mode);
-  }
+  const { ctx, stored } = createDurableObjectContext();
+  stored.set(`${IDENTITY_UNREGISTERED_PREFIX}players`, 1);
+  stored.set(nameIdentityModeKey("nba"), "internal");
+  const lookup = new HeldModeStore(ctx, {}, OPTIONS).identities.lookup;
+  await mintId(lookup, "player", "native-player");
+  assert.ok(stored.has(IDENTITY_COVERAGE_KEY));
 });
 
 test("inconsistent native registration cannot update facts or repair associations", async () => {
@@ -454,7 +485,10 @@ test("only new or restored native registration resets internal-mode coverage", a
       });
     });
   const asked = { type: /** @type {const} */ ("player"), vendor: "nba", vendorId: "native-player" };
-  const ids = await Promise.all([lookup.discover(asked), lookup.discover(asked)]);
+  const ids = await Promise.all([
+    mintId(lookup, asked.type, asked.vendorId),
+    mintId(lookup, asked.type, asked.vendorId),
+  ]);
   assert.equal(ids[0], ids[1]);
   assert.equal(invalidations, 1);
   const revision = stored.get(IDENTITY_COVERAGE_KEY);
@@ -501,7 +535,7 @@ test("only new or restored native registration resets internal-mode coverage", a
 });
 
 test("native registration rolls back its mapping and entity if coverage invalidation fails", async () => {
-  for (const discover of [false, true]) {
+  for (const mints of [false, true]) {
     const { ctx, stored } = createDurableObjectContext();
     const lookup = createStore(ctx).identities.lookup;
     stored.set(`${IDENTITY_ERROR_PREFIX}rejected:games`, 1);
@@ -520,8 +554,8 @@ test("native registration rolls back its mapping and entity if coverage invalida
       );
     const asked = { type: /** @type {const} */ ("game"), vendor: "nba", vendorId: "native-game" };
     await assert.rejects(
-      discover
-        ? lookup.discover(asked)
+      mints
+        ? mintId(lookup, asked.type, asked.vendorId)
         : lookup.save([{ ...asked, internalId: "g_saved", evidence: { method: "discovery" } }]),
       /Coverage unavailable/,
     );
@@ -529,7 +563,7 @@ test("native registration rolls back its mapping and entity if coverage invalida
     assert.equal((await lookup.readStatus()).games, 0);
     assert.deepEqual(stored, before);
     ctx.storage.transaction = transaction;
-    assert.ok(await lookup.discover(asked));
+    assert.ok(await mintId(lookup, asked.type, asked.vendorId));
     assert.ok(stored.get(IDENTITY_COVERAGE_KEY));
   }
 });
@@ -542,12 +576,7 @@ test("new native identities preserve a finished healthy audit and its revision",
   assert.equal((await store.identities.readStatus()).checks.verified, true);
   const progress = structuredClone(stored.get(IDENTITY_BACKFILL_KEY));
   for (const type of /** @type {const} */ (["game", "player"])) {
-    const id = await store.identities.lookup.discover({
-      type,
-      vendor: "nba",
-      vendorId: `new-${type}`,
-      facts: { season: 2026 },
-    });
+    const id = await mintId(store.identities.lookup, type, `new-${type}`, { season: 2026 });
     assert.ok(id);
     assert.equal(stored.get(IDENTITY_COVERAGE_KEY), "healthy-generation");
     assert.deepEqual(stored.get(IDENTITY_BACKFILL_KEY), progress);
@@ -565,7 +594,7 @@ test("native registration invalidates completed and pending missing-entry covera
       IDENTITY_BACKFILL_KEY,
       pending ? { pending: { nativeMissingEntries: 1 } } : { nativeMissingEntries: 1 },
     );
-    await lookup.discover({ type: "player", vendor: "nba", vendorId: "missing-player" });
+    await mintId(lookup, "player", "missing-player");
     assert.notEqual(stored.get(IDENTITY_COVERAGE_KEY), "missing-generation");
   }
 });
@@ -580,7 +609,7 @@ test("unrelated vendor rejection and vendor-only missing coverage do not restart
   progress.missingEntries = 2;
   const before = structuredClone(progress);
   for (const type of /** @type {const} */ (["game", "player"])) {
-    await store.identities.lookup.discover({ type, vendor: "nba", vendorId: `new-${type}` });
+    await mintId(store.identities.lookup, type, `new-${type}`);
     assert.equal(stored.get(IDENTITY_COVERAGE_KEY), "vendor-uncertainty");
     assert.deepEqual(stored.get(IDENTITY_BACKFILL_KEY), before);
     const status = await store.identities.readStatus();
@@ -683,7 +712,7 @@ test("deleting a missing native source clears its demand without restarting heal
   await job.delete(key);
   assert.equal((await ctx.storage.list({ prefix: IDENTITY_UNREGISTERED_PREFIX })).size, 0);
   assert.equal((await store.identities.readStatus()).errors, 0);
-  await store.identities.lookup.discover({ type: "player", vendor: "nba", vendorId: "new-player" });
+  await mintId(store.identities.lookup, "player", "new-player");
   assert.equal(stored.get(IDENTITY_COVERAGE_KEY), "healthy-generation");
   assert.equal((await store.identities.readStatus()).checks.verified, true);
 });
@@ -708,11 +737,7 @@ test("replacing a source with no native observations clears its missing registra
     await write({ season: 2025, players: [] });
     assert.equal((await ctx.storage.list({ prefix: IDENTITY_UNREGISTERED_PREFIX })).size, 0);
     assert.equal((await store.identities.readStatus()).errors, 0);
-    await store.identities.lookup.discover({
-      type: "player",
-      vendor: "nba",
-      vendorId: "new-player",
-    });
+    await mintId(store.identities.lookup, "player", "new-player");
     assert.equal(stored.get(IDENTITY_COVERAGE_KEY), "healthy-generation");
     assert.equal((await store.identities.readStatus()).checks.verified, true);
   }
@@ -869,11 +894,7 @@ for (const interruption of ["audit", "delete", "register"]) {
 test("an unchanged prepared write cannot overwrite a concurrent source change", async () => {
   const { ctx, stored } = createDurableObjectContext();
   const store = createStore(ctx);
-  const id = await store.identities.lookup.discover({
-    type: "player",
-    vendor: "nba",
-    vendorId: "native-player",
-  });
+  const id = await mintId(store.identities.lookup, "player", "native-player");
   const key = "seasons/2025";
   const original = {
     season: 2025,
@@ -971,11 +992,7 @@ for (const replacement of ["delete", "empty", "missing"]) {
 test("superseded repair preserves a newer writer's vendor rejection through audits", async () => {
   const { ctx, stored } = createDurableObjectContext();
   const store = createStore(ctx);
-  const id = await store.identities.lookup.discover({
-    type: "player",
-    vendor: "nba",
-    vendorId: "native-current",
-  });
+  const id = await mintId(store.identities.lookup, "player", "native-current");
   stored.set(IDENTITY_COVERAGE_KEY, "healthy-generation");
   await finishBackfill(store);
   const key = "seasons/2025";
@@ -1013,11 +1030,7 @@ test("superseded repair preserves a newer writer's vendor rejection through audi
   assert.deepEqual(stored.get(key), current);
   assert.equal((await store.identities.readStatus()).errors, 1);
   assert.equal(stored.has(`${IDENTITY_UNREGISTERED_PREFIX}${encodeURIComponent(key)}`), false);
-  await store.identities.lookup.discover({
-    type: "player",
-    vendor: "nba",
-    vendorId: "unrelated-native",
-  });
+  await mintId(store.identities.lookup, "player", "unrelated-native");
   assert.equal(stored.get(IDENTITY_COVERAGE_KEY), "healthy-generation");
   stored.set(IDENTITY_COVERAGE_KEY, "audit-retained-rejection");
   await finishBackfill(store);
@@ -1040,11 +1053,7 @@ test("superseded repair preserves a newer writer's vendor rejection through audi
 test("opaque backfill retains vendor rejections while sanitizing older stored sources", async () => {
   const { ctx, stored } = createDurableObjectContext();
   const store = createStore(ctx);
-  const id = await store.identities.lookup.discover({
-    type: "player",
-    vendor: "nba",
-    vendorId: "native-current",
-  });
+  const id = await mintId(store.identities.lookup, "player", "native-current");
   const key = "seasons/2025";
   stored.set(key, {
     season: 2025,
@@ -1064,11 +1073,7 @@ for (const rejectedBefore of [false, true]) {
   test(`audit finalization preserves a newer ${rejectedBefore ? "valid" : "rejected"} observation of unchanged content`, async () => {
     const { ctx, stored } = createDurableObjectContext();
     const store = createStore(ctx);
-    const id = await store.identities.lookup.discover({
-      type: "player",
-      vendor: "nba",
-      vendorId: "native-current",
-    });
+    const id = await mintId(store.identities.lookup, "player", "native-current");
     const key = "seasons/2025";
     const player = { id, firstName: "Current", lastName: "Player" };
     const source = (rejected) => ({
@@ -1100,11 +1105,7 @@ for (const rejectedBefore of [false, true]) {
 test("failed superseded repair preserves the newer source and schedules normal recovery", async () => {
   const { ctx, stored } = createDurableObjectContext();
   const store = createStore(ctx);
-  const id = await store.identities.lookup.discover({
-    type: "player",
-    vendor: "nba",
-    vendorId: "native-current",
-  });
+  const id = await mintId(store.identities.lookup, "player", "native-current");
   await finishBackfill(store);
   const key = "seasons/2025";
   const original = {
@@ -1241,11 +1242,7 @@ test("failed atomic identity publication preserves sports data and reports uncer
             .createJobStorage("details")
             .put("detail-answer:/players?season=2025", { body: document })
         : store.docs.write(sourceKey, document);
-    const id = await store.identities.lookup.discover({
-      type: "player",
-      vendor: "nba",
-      vendorId: "native-player",
-    });
+    const id = await mintId(store.identities.lookup, "player", "native-player");
     await finishBackfill(store);
     const transaction = ctx.storage.transaction;
     let failed = false;
@@ -1753,7 +1750,7 @@ test("failed fallback evidence cannot replace the earlier usable document", asyn
 test("registration checks honor complete and partial source-count replacement", async () => {
   const { ctx, stored } = createDurableObjectContext();
   const lookup = createStore(ctx).identities.lookup;
-  const id = await lookup.discover({ type: "player", vendor: "nba", vendorId: "native-player" });
+  const id = await mintId(lookup, "player", "native-player");
   const key = "seasons/2025";
   const marker = `${IDENTITY_UNREGISTERED_PREFIX}${encodeURIComponent(key)}`;
   stored.set(marker, 2);
@@ -1779,7 +1776,7 @@ test("coverage demand sees rejection inserts and deletions within the registrati
         else await inner.delete(key);
         return change(inner);
       });
-    await lookup.discover({ type: "player", vendor: "nba", vendorId: "new-player" });
+    await mintId(lookup, "player", "new-player");
     assert.equal(stored.get(IDENTITY_COVERAGE_KEY) !== "existing-generation", inserting);
   }
 });
@@ -1944,7 +1941,7 @@ test("opaque nested backfill stays sliced and resumes across store restarts with
   const lookup = store.identities.lookup;
   const games = [];
   for (let index = 0; index < 45; index++) {
-    const id = await lookup.discover({ type: "game", vendor: "nba", vendorId: `native-${index}` });
+    const id = await mintId(lookup, "game", `native-${index}`);
     games.push(createGame(id));
   }
   stored.set("seasons/2026", { season: 2026, games });

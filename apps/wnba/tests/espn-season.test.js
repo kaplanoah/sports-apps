@@ -91,7 +91,7 @@ const readNextDayAnswers = (time) =>
  * own snapshot loader and identity ledger, with the league refusing while `refusing.league` is set,
  * as Akamai does, and
  * ESPN answering from `espn` by URL, or refusing too while `refusing.espn` is set, and the identity
- * ledger failing every read while `refusing.identity` is set.
+ * ledger failing every check of an ESPN association while `refusing.identity` is set.
  */
 function createStore() {
   const clock = { now: Date.parse(AFTERNOON.now) };
@@ -123,6 +123,10 @@ function createStore() {
       if (refusing.identity) throw new Error("The identity ledger failed");
       return store.identities.lookup.readEligible(type, vendor, id);
     },
+    nameStoreIds: (
+      /** @type {"game" | "player"} */ type,
+      /** @type {{ vendorId: string, facts: object }[]} */ records,
+    ) => store.identities.lookup.nameStoreIds(type, records),
   };
   store = new SeasonStore(
     ctx,

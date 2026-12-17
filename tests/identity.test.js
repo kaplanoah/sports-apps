@@ -16,6 +16,7 @@ import {
 import { reconcileIdentities } from "../shared/worker/identity-matching.js";
 import { isMintedId, isRecordId } from "../shared/page/store-path.js";
 import { createDurableObjectContext } from "./durable-object-context.js";
+import { mintId } from "./mint-id.js";
 import { SeasonStore as MlbStore } from "../apps/mlb/worker/src/store.js";
 import { SeasonStore as WnbaStore } from "../apps/wnba/worker/src/store.js";
 import { buildSnapshot as buildMlb } from "../apps/mlb/worker/src/adapters/mlb.js";
@@ -23,6 +24,8 @@ import { buildSnapshot as buildWnba } from "../apps/wnba/worker/src/adapters/wnb
 import { createSeasonStore } from "../shared/worker/season-store.js";
 import { identityPolicy } from "../apps/mlb/worker/src/identity-policy.js";
 
+const createNativeLookup = (storage, league) =>
+  createIdentityLookup(storage, league, { readNativeVendor: async () => "espn" });
 const createNative = (type, id, facts = {}) => ({
   type,
   vendor: "league",
@@ -63,19 +66,17 @@ function interruptIdentityReads(storage) {
 
 test("concurrent discovery is one atomic creation across independent lookup instances and retries", async () => {
   const { ctx } = createDurableObjectContext();
-  const lookups = Array.from({ length: 12 }, () => createIdentityLookup(ctx.storage, "mlb"));
-  const ids = await Promise.all(
-    lookups.map((lookup) => lookup.discover({ type: "game", vendor: "espn", vendorId: "same" })),
-  );
+  const lookups = Array.from({ length: 12 }, () => createNativeLookup(ctx.storage, "mlb"));
+  const ids = await Promise.all(lookups.map((lookup) => mintId(lookup, "game", "same")));
   assert.equal(new Set(ids).size, 1);
   assert.ok(isRecordId("game", ids[0]) && isMintedId("game", ids[0]));
   assert.equal(await lookups[0].read("game", "espn", "same"), ids[0]);
   assert.equal((await lookups[0].readStatus()).games, 1);
-  const player = await lookups[0].discover({ type: "player", vendor: "espn", vendorId: "same" });
+  const player = await mintId(lookups[0], "player", "same");
   assert.notEqual(player, ids[0]);
   assert.ok(isRecordId("player", player) && isMintedId("player", player));
-  const wnba = createIdentityLookup(ctx.storage, "wnba");
-  assert.notEqual(await wnba.discover({ type: "game", vendor: "espn", vendorId: "same" }), ids[0]);
+  const wnba = createNativeLookup(ctx.storage, "wnba");
+  assert.notEqual(await mintId(wnba, "game", "same"), ids[0]);
   assert.equal(await lookups[0].read("game", "balldontlie", "same"), null);
 });
 

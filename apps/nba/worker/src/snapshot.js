@@ -8,7 +8,6 @@ import {
   describeFeedFailures,
 } from "../../../../shared/worker/feed-failures.js";
 import {
-  ESPN_VENDOR,
   fetchEspnJson,
   listRecentEspnDays,
   readEspnDayMonth,
@@ -16,7 +15,10 @@ import {
 } from "../../../../shared/worker/espn-adapter.js";
 import { createEspnMonthReader } from "../../../../shared/worker/espn-months.js";
 import { trimEspnStandings } from "../../../../shared/worker/espn-standings.js";
-import { SNAPSHOT_REUSE_MS } from "../../../../shared/worker/basketball-season.js";
+import {
+  nameStoreGameIds,
+  SNAPSHOT_REUSE_MS,
+} from "../../../../shared/worker/basketball-season.js";
 import { createReusedLoader, LIVE_CACHE_SECONDS } from "../../../../shared/worker/upstream.js";
 import { nameSeasonPath } from "../../../../shared/page/store-path.js";
 
@@ -64,8 +66,6 @@ export function createSnapshotLoader({
   identityLookup = null,
 } = {}) {
   const standingsFeeds = createFeedKeeper({ feeds: STANDINGS_FEEDS, now, storage });
-  /** @type {Map<string, string>} the store's id for each of ESPN's games, by ESPN's */
-  const gameIds = new Map();
 
   /** @param {string} url */
   const fetchEspn = (url) => fetchEspnJson(fetchImpl, url, LIVE_CACHE_SECONDS, ESPN_HEADERS);
@@ -114,29 +114,11 @@ export function createSnapshotLoader({
     return conferences && { conferences };
   }
 
-  // The store names each of ESPN's games by an id it gives the game when it first sees it, which
-  // never changes, so each game is asked about once while the loader lives.
+  // The store names each of ESPN's games by the id the ledger gives it when it first sees it.
   /** @param {any[]} games ESPN's games @param {number} season */
-  async function readGameIds(games, season) {
+  function readGameIds(games, season) {
     if (!identityLookup) throw new Error("The store has no identities to name the NBA's games by");
-    for (const game of games.filter((game) => !gameIds.has(game.id))) {
-      const facts = {
-        ...identityPolicy.readGameFacts(game, season),
-        away: game.away.team,
-        home: game.home.team,
-        start: game.start,
-      };
-      gameIds.set(
-        game.id,
-        await identityLookup.discover({
-          type: "game",
-          vendor: ESPN_VENDOR,
-          vendorId: game.id,
-          facts,
-        }),
-      );
-    }
-    return gameIds;
+    return nameStoreGameIds(identityLookup, identityPolicy, games, season);
   }
 
   // A season none of whose games has begun has no standings of its own, so they aren't read.

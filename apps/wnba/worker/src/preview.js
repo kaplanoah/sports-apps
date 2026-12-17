@@ -3,6 +3,7 @@ import {
   readTeams,
   nameMeetingsKey,
   describePreview,
+  listKeptMeetings,
 } from "./adapters/preview.js";
 import { respondError, respondJson } from "../../../../shared/worker/responses.js";
 import { readKeptDoc } from "../../../../shared/worker/store-reads.js";
@@ -27,7 +28,7 @@ export function createPreviewServer({
       return respondError(400, "invalid_argument", "away and home must be two WNBA teams");
     const [away, home] = teams;
     const kept = await readKeptDoc(readDoc, nameMeetingsKey(season, teams));
-    if (kept) return respondJson({ season, away, home, meetings: kept.meetings });
+    if (kept) return respondJson({ season, away, home, meetings: listKeptMeetings(kept) });
     const schedule = await readSchedule().catch(() => null);
     if (!schedule)
       return respondError(

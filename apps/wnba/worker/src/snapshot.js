@@ -14,7 +14,12 @@ import {
 } from "../../../../shared/worker/espn-adapter.js";
 import { createEspnMonthReader, formatEspnMonth } from "../../../../shared/worker/espn-months.js";
 import { trimEspnStandings } from "../../../../shared/worker/espn-standings.js";
-import { SNAPSHOT_REUSE_MS } from "../../../../shared/worker/basketball-season.js";
+import {
+  listSeasonGames,
+  nameStoreGameIds,
+  renameSeasonGames,
+  SNAPSHOT_REUSE_MS,
+} from "../../../../shared/worker/basketball-season.js";
 import { createReusedLoader, LIVE_CACHE_SECONDS } from "../../../../shared/worker/upstream.js";
 import { createBackupReader } from "./backup-probe.js";
 import { createGameEnds } from "./game-ends.js";
@@ -23,6 +28,7 @@ import { createEspnGameReader, readEndTime } from "./adapters/lead.js";
 import { listUpcomingMeetings } from "./adapters/preview.js";
 import { nameSchedulePath, nameSeasonPath } from "../../../../shared/page/store-path.js";
 import { fetchEspnDay, fetchEspnJson, fetchWnbaJson } from "./wnba.js";
+import { identityPolicy } from "./identity-policy.js";
 
 const HOUR_MS = 60 * 60 * 1000;
 const DAY_MS = 24 * HOUR_MS;
@@ -113,7 +119,8 @@ const addEnd = (ends) => (/** @type {any} */ game) =>
  * @param {() => number} [options.now]
  * @param {import("../../../../shared/worker/feed-keeper.js").FeedStorage} [options.storage]
  * @param {import("../../../../shared/worker/store-reads.js").ReadDoc} [options.readDoc]
- * @param {any} [options.identityLookup] the store's identity lookup, which vouches for ESPN's games
+ * @param {any} [options.identityLookup] the store's identity lookup, which names the season's games
+ *   and vouches for ESPN's
  */
 export function createSnapshotLoader({
   fetchImpl = (input, init) => fetch(input, init),
@@ -369,6 +376,16 @@ export function createSnapshotLoader({
     }
   }
 
+  // The store names each of the league's games by the id the ledger keeps for it, so every read
+  // after the build names a game as the store does.
+  /** @param {ReturnType<typeof WNBASnapshot.buildSnapshot>} built */
+  async function nameSeasonGames(built) {
+    if (!identityLookup) return built;
+    const games = listSeasonGames(built);
+    const ids = await nameStoreGameIds(identityLookup, identityPolicy, games, built.season);
+    return renameSeasonGames(built, ids);
+  }
+
   /**
    * @param {number} season
    * @param {number} requestedAt
@@ -376,7 +393,9 @@ export function createSnapshotLoader({
    */
   async function fetchSnapshot(season, requestedAt, verify = false) {
     const { responses, saved, status } = await fetchResponses(season, verify);
-    const built = WNBASnapshot.buildSnapshot(responses, { season, now: requestedAt });
+    const built = await nameSeasonGames(
+      WNBASnapshot.buildSnapshot(responses, { season, now: requestedAt }),
+    );
     const reads = saved && (await readEspnSeasonReads(season, responses, saved, built, status));
     const ends = await gameEnds.readEnds(listWatchedGames(built, reads));
     const espn = reads && (await readEspnCopy(reads, ends, status));

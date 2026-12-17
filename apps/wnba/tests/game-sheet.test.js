@@ -341,7 +341,7 @@ test("a preview missing a part says so, with Try again for the meetings it reads
   assert.equal(missing.text.split("data-retry").length - 1, 1);
 
   const { meetings } = describePreview(GAMES.preview.schedule, { season: 2026, ...FEVER_AT_ACES });
-  const split = meetings.filter((meeting) => meeting.id !== "1022600153");
+  const split = meetings.filter((meeting) => meeting.start !== "2026-07-05T23:00:00Z");
   assert.match(readText(renderFeverAtAces({ meetings: split })), /Season series Split 1-1/);
 });
 
@@ -349,7 +349,7 @@ test("before the playoffs, a preview's season series says who leads it, or that 
   const { meetings } = describePreview(GAMES.preview.schedule, { season: 2026, ...FEVER_AT_ACES });
   const midSeason = { isSeriesOver: false };
   assert.match(readText(renderFeverAtAces(midSeason)), /Season series Fever lead 2-1/);
-  const tied = meetings.filter((meeting) => meeting.id !== "1022600153");
+  const tied = meetings.filter((meeting) => meeting.start !== "2026-07-05T23:00:00Z");
   assert.match(
     readText(renderFeverAtAces({ ...midSeason, meetings: tied })),
     /Season series Tied 1-1/,

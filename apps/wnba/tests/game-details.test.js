@@ -495,6 +495,38 @@ test("a box score read that doesn't name a game by its id, teams, and start, or 
   assert.equal(league.reads.length, 0);
 });
 
+/** @param {any} schedule */
+const listScheduleGames = (schedule) =>
+  schedule.leagueSchedule.gameDates.flatMap((/** @type {any} */ day) => day.games);
+
+/**
+ * The schedule's game a meeting describes, by its start and teams.
+ * @param {any[]} games
+ * @param {any} meeting
+ */
+function findMeetingGame(games, meeting) {
+  const found = games.filter(
+    (game) =>
+      (game.gameDateTimeUTC ?? game.gameTimeUTC) === meeting.start &&
+      game.awayTeam.teamTricode === meeting.away.team &&
+      game.homeTeam.teamTricode === meeting.home.team,
+  );
+  assert.equal(found.length, 1);
+  return found[0];
+}
+
+test("a preview names each meeting by its start and teams, never by the league's id for the game", () => {
+  const preview = describePreview(GAMES.preview.schedule, {
+    season: 2026,
+    away: "IND",
+    home: "LVA",
+  });
+  assert.ok(preview.meetings.length > 0);
+  for (const meeting of preview.meetings) {
+    assert.deepEqual(Object.keys(meeting).sort(), ["away", "home", "start"]);
+  }
+});
+
 test("a preview lists the teams' finished regular-season meetings, as the schedule lists them, without the playoffs", () => {
   const preview = describePreview(GAMES.preview.schedule, {
     season: 2026,
@@ -502,11 +534,12 @@ test("a preview lists the teams' finished regular-season meetings, as the schedu
     home: "LVA",
   });
 
+  const games = listScheduleGames(GAMES.preview.schedule);
   assert.deepEqual(
-    preview.meetings.map(({ id, away, home }) => [
-      id.slice(0, 3),
-      `${away.team} ${away.score}`,
-      `${home.team} ${home.score}`,
+    preview.meetings.map((meeting) => [
+      findMeetingGame(games, meeting).gameId.slice(0, 3),
+      `${meeting.away.team} ${meeting.away.score}`,
+      `${meeting.home.team} ${meeting.home.score}`,
     ]),
     [
       ["102", "IND 84", "LVA 68"],
@@ -514,7 +547,6 @@ test("a preview lists the teams' finished regular-season meetings, as the schedu
       ["102", "LVA 86", "IND 84"],
     ],
   );
-  const games = GAMES.preview.schedule.leagueSchedule.gameDates.flatMap((day) => day.games);
   const playedInPlayoffs = (game) =>
     game.gameId.startsWith("104") &&
     game.gameStatus === 3 &&
@@ -524,14 +556,15 @@ test("a preview lists the teams' finished regular-season meetings, as the schedu
 
 test("a preview leaves out the preseason, games not yet played, and another season's schedule", () => {
   const schedule = structuredClone(GAMES.preview.schedule);
-  const games = schedule.leagueSchedule.gameDates.flatMap((day) => day.games);
-  const meetings = describePreview(schedule, {
+  const games = listScheduleGames(schedule);
+  const meetingIds = describePreview(schedule, {
     season: 2026,
     away: "DAL",
     home: "GSV",
-  }).meetings;
-  assert.ok(meetings.every((meeting) => !meeting.id.startsWith("101")));
-  assert.ok(!meetings.some((meeting) => meeting.id === "1042600113"));
+  }).meetings.map((meeting) => findMeetingGame(games, meeting).gameId);
+  assert.ok(meetingIds.length > 0);
+  assert.ok(meetingIds.every((id) => !id.startsWith("101")));
+  assert.ok(!meetingIds.includes("1042600113"));
   assert.ok(games.some((game) => game.gameId === "1042600113" && game.gameStatus === 1));
 
   schedule.leagueSchedule.seasonYear = "2025";
@@ -658,6 +691,23 @@ test("a preview from the store is the one the schedule makes, either team at hom
     const fromLeague = await askPreview(server, query);
     assert.deepEqual(await fromStore.json(), await fromLeague.json());
   }
+});
+
+test("a preview from meetings kept with the league's ids serves them without the ids", async () => {
+  const [pair] = listUpcomingMeetings(GAMES.preview.schedule, {
+    season: 2026,
+    games: [createGame("1042600123", "pre", "IND", "LVA")],
+  });
+  const kept = {
+    ...pair,
+    meetings: pair.meetings.map((meeting, index) => ({ ...meeting, id: `10226001${index}` })),
+  };
+  const server = createPreviewServer({ fetchImpl: createLeague().fetchImpl, now: () => NOW });
+  const response = await server.servePreview(
+    new URL("https://app.example/k3y/preview?season=2026&away=IND&home=LVA"),
+    async () => kept,
+  );
+  assert.deepEqual((await response.json()).meetings, pair.meetings);
 });
 
 test("a missing preview is read through the adapter, and failed storage stops the read", async () => {

@@ -384,6 +384,28 @@ export function createIdentityLookup(
   league,
   { readNativeVendor = async () => null } = {},
 ) {
+  /**
+   * The internal ID the native vendor's ID names, minting one the ledger hasn't seen and saving
+   * its association, in the caller's transaction.
+   * @param {any} transaction
+   * @param {{ type: "game" | "player", vendor: string, vendorId: string, facts?: object }} asked
+   *   the native vendor's record
+   */
+  async function discoverNativeIn(transaction, asked) {
+    const previous = await transaction.get(
+      nameVendorKey(league, asked.type, asked.vendor, asked.vendorId),
+    );
+    if (previous) return previous.internalId;
+    let internalId;
+    do {
+      internalId = nameMintedId(asked.type, crypto.randomUUID().replaceAll("-", ""));
+    } while (await transaction.get(nameEntityKey(league, asked.type, internalId)));
+    const observation = { ...asked, internalId, evidence: { method: "discovery" } };
+    validateSportsData(IdentityObservation, observation);
+    await saveAssociation(transaction, league, observation, asked.vendor);
+    return internalId;
+  }
+
   /** @param {any[]} observations @param {string | null} [factsRevision] @param {boolean} [includeEntries] */
   async function saveObservations(observations, factsRevision = undefined, includeEntries = false) {
     observations.forEach((observation) => validateSportsData(IdentityObservation, observation));
@@ -505,27 +527,26 @@ export function createIdentityLookup(
         if (entry) await saveCandidateIndex(transaction, null, entry);
       });
     },
-    /** @param {{ type: "game" | "player", vendor: string, vendorId: string, facts?: object }} asked */
-    async discover(asked) {
-      return storage.transaction(async (transaction) => {
-        const key = nameVendorKey(league, asked.type, asked.vendor, asked.vendorId);
-        const previous = await transaction.get(key);
-        if (previous) return previous.internalId;
-        let internalId;
-        do {
-          internalId = nameMintedId(asked.type, crypto.randomUUID().replaceAll("-", ""));
-        } while (await transaction.get(nameEntityKey(league, asked.type, internalId)));
-        const observation = { ...asked, internalId, evidence: { method: "discovery" } };
-        validateSportsData(IdentityObservation, observation);
-        await saveAssociation(
-          transaction,
-          league,
-          observation,
-          await readNativeVendor(transaction),
-        );
-        return internalId;
-      });
-    },
+    /**
+     * The ID the store keeps each of the league's records under, by the ID mode it holds: the
+     * league's own while it keeps the league's IDs, and otherwise its ID in the ledger, minted as
+     * the ledger first sees it. One transaction reads the mode and names the whole batch, so a
+     * switch never splits one.
+     * @param {"game" | "player"} type
+     * @param {{ vendorId: string, facts?: object }[]} records
+     * @returns {Promise<Map<string, string>>} each record's ID, by the league's
+     */
+    nameStoreIds: (type, records) =>
+      storage.transaction(async (transaction) => {
+        const nativeVendor = await readNativeVendor(transaction);
+        const ids = new Map();
+        for (const { vendorId, facts } of records) {
+          if (ids.has(vendorId)) continue;
+          const asked = nativeVendor && { type, vendor: nativeVendor, vendorId, facts };
+          ids.set(vendorId, asked ? await discoverNativeIn(transaction, asked) : vendorId);
+        }
+        return ids;
+      }),
     /** @param {"game" | "player"} type @param {string} vendor @param {string} id */
     async read(type, vendor, id) {
       return (await storage.get(nameVendorKey(league, type, vendor, id)))?.internalId ?? null;
