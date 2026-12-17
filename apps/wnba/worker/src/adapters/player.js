@@ -631,7 +631,7 @@ export function createPlayerReader({
       (row) => String(row.PLAYER_ID) === leagueId,
     );
     const ids = await nameStoreRecords(recordIds, season, {
-      players: [{ id: leagueId }],
+      players: [],
       games: [...regularGames, ...playoffGames].map((game) => String(game.GAME_ID)),
     });
     const numbers = describePlayerNumbers(

@@ -323,7 +323,7 @@ async function listStoredStandInIds(kept, named) {
   return listBoxIds(await response.json());
 }
 
-test("while the league refuses a game's box score, it comes from ESPN's, with the league's ids for each player the store's list names", async () => {
+test("while the league refuses a game's box score, it comes from ESPN's, with the store's id for each player the season's list names", async () => {
   const url = nameBoxScoreRequest(VALKYRIES_AT_WINGS);
   const fromLeague = describeBoxScore(GAMES.boxScores[VALKYRIES_AT_WINGS], LEAGUE_STORE_IDS);
   const leagueIds = listBoxIds(fromLeague);
@@ -360,7 +360,7 @@ test("while the league refuses a game's box score, it comes from ESPN's, with th
   }
 });
 
-test("ESPN's stand-in finds the league's ids in the list of players of the season the store keeps the game in, whatever the game's id says", async () => {
+test("ESPN's stand-in finds the store's ids in the list of players of the season the store keeps the game in, whatever the game's id says", async () => {
   const leagueIds = listBoxIds(
     describeBoxScore(GAMES.boxScores[VALKYRIES_AT_WINGS], LEAGUE_STORE_IDS),
   );

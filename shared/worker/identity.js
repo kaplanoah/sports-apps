@@ -531,13 +531,14 @@ export function createIdentityLookup(
      * The ID the store keeps each of the league's records under, by the ID mode it holds: the
      * league's own while it keeps the league's IDs, and otherwise its ID in the ledger, minted as
      * the ledger first sees it. One transaction reads the mode and names the whole batch, so a
-     * switch never splits one.
+     * switch never splits one, and an empty batch opens none.
      * @param {"game" | "player"} type
      * @param {{ vendorId: string, facts?: object }[]} records
      * @returns {Promise<Map<string, string>>} each record's ID, by the league's
      */
-    nameStoreIds: (type, records) =>
-      storage.transaction(async (transaction) => {
+    async nameStoreIds(type, records) {
+      if (records.length === 0) return new Map();
+      return storage.transaction(async (transaction) => {
         const nativeVendor = await readNativeVendor(transaction);
         const ids = new Map();
         for (const { vendorId, facts } of records) {
@@ -546,7 +547,8 @@ export function createIdentityLookup(
           ids.set(vendorId, asked ? await discoverNativeIn(transaction, asked) : vendorId);
         }
         return ids;
-      }),
+      });
+    },
     /** @param {"game" | "player"} type @param {string} vendor @param {string} id */
     async read(type, vendor, id) {
       return (await storage.get(nameVendorKey(league, type, vendor, id)))?.internalId ?? null;

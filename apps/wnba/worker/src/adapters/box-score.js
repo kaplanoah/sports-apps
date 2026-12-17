@@ -1,7 +1,6 @@
 import { readGameFacts } from "./game-facts.js";
 import {
   BasketballBoxScore,
-  PositiveId,
   validateSportsData,
 } from "../../../../../shared/worker/sports-schema.js";
 import { namePlayerIndexKey } from "#shared/page-search.js";
@@ -10,8 +9,8 @@ import { describeEspnBoxScore, isFromEspn } from "./espn-box-score.js";
 import { createEspnGameReader } from "./lead.js";
 
 import { LIVE_CACHE_SECONDS } from "../../../../../shared/worker/upstream.js";
-import { createStoreIds } from "../../../../../shared/worker/basketball-season.js";
 import { fetchWnbaJson } from "../wnba.js";
+import { nameStoreRecords } from "../store-ids.js";
 
 /** @typedef {import("../../../../../shared/worker/store-reads.js").ReadDoc} ReadDoc */
 /** @typedef {import("../../../../../shared/worker/basketball-season.js").StoreIds} StoreIds */
@@ -91,22 +90,18 @@ export function describeBoxScore(response, ids) {
 }
 
 /**
- * The store's ids for the game and the players the league's box score names, minted for each
- * player the ledger first sees while the store keeps minted IDs.
+ * The store's ids for the game and the players the league's box score names.
  * @param {import("../../../../../shared/worker/identity.js").RecordIds} recordIds
  * @param {any} response the league's box score
- * @param {{ id: string, season: number }} game the game as stored
+ * @param {number} season
  */
-async function nameBoxScoreRecords(recordIds, response, { id, season }) {
+function nameBoxScoreRecords(recordIds, response, season) {
   const { gameId, awayTeam, homeTeam } = response.game;
   const players = [...listPlayed(awayTeam), ...listPlayed(homeTeam)].map((player) => ({
-    vendorId: String(validateSportsData(PositiveId, player.personId)),
-    facts: { firstName: player.firstName, lastName: player.familyName, season },
+    id: player.personId,
+    name: { firstName: player.firstName, lastName: player.familyName },
   }));
-  return createStoreIds({
-    player: await recordIds.nameStoreIds("player", players),
-    game: new Map([[String(gameId), id]]),
-  });
+  return nameStoreRecords(recordIds, season, { players, games: [String(gameId)] });
 }
 
 /**
@@ -135,7 +130,7 @@ export function createBoxScoreReader({
       LIVE_CACHE_SECONDS,
       hasBoxScore,
     );
-    return describeBoxScore(response, await nameBoxScoreRecords(recordIds, response, game));
+    return describeBoxScore(response, await nameBoxScoreRecords(recordIds, response, game.season));
   }
 
   /**

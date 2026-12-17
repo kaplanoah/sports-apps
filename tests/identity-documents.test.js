@@ -298,6 +298,19 @@ test("a store on minted IDs names each record by the ledger's ID, minting one on
   assert.deepEqual([...(await lookup.nameStoreIds("game", records))], [...first]);
 });
 
+test("naming no records opens no transaction", async () => {
+  const { ctx } = createDurableObjectContext();
+  const lookup = new HeldModeStore(ctx, {}, OPTIONS).identities.lookup;
+  const openTransaction = ctx.storage.transaction;
+  let opened = 0;
+  ctx.storage.transaction = (callback) => {
+    opened += 1;
+    return openTransaction(callback);
+  };
+  assert.deepEqual([...(await lookup.nameStoreIds("player", []))], []);
+  assert.equal(opened, 0);
+});
+
 test("discovery under a held internal ID mode resets coverage as an opaque-ID league's does", async () => {
   const { ctx, stored } = createDurableObjectContext();
   stored.set(`${IDENTITY_UNREGISTERED_PREFIX}players`, 1);

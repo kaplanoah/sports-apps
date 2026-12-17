@@ -2,6 +2,7 @@ import test from "node:test";
 import assert from "node:assert/strict";
 import { spawnSync } from "node:child_process";
 import {
+  BasketballBoxScore,
   BasketballGame,
   BasketballPlayerNumbers,
   BasketballRosterFacts,
@@ -104,6 +105,59 @@ test("a player's roster facts and numbers name players and games only by the lea
     assert.throws(
       () =>
         validateSportsData(BasketballPlayerNumbers, { ...numbers, playoffPoints: { [id]: 20 } }),
+      /Invalid sports data/,
+    );
+});
+
+test("a box score names its game and players only by the league's ids or minted ones of their type", () => {
+  const side = {
+    team: "NYL",
+    score: 0,
+    periods: [],
+    stats: {
+      fieldGoals: [0, 0],
+      threePointers: [0, 0],
+      freeThrows: [0, 0],
+      rebounds: 0,
+      assists: 0,
+      turnovers: 0,
+      paintPoints: 0,
+      benchPoints: 0,
+      biggestLead: 0,
+    },
+    players: [],
+  };
+  const player = {
+    firstName: "Breanna",
+    lastName: "Stewart",
+    minutes: 0,
+    points: 0,
+    rebounds: 0,
+    assists: 0,
+    fouls: 0,
+  };
+  /** @param {string} id @param {string | null} playerId */
+  const describeBoxScore = (id, playerId) => ({
+    id,
+    state: "final",
+    period: null,
+    leadChanges: null,
+    timesTied: null,
+    away: { ...side, players: [{ ...player, id: playerId }] },
+    home: side,
+  });
+  for (const id of ["1022600101", "g_0123456789ab"])
+    assert.ok(validateSportsData(BasketballBoxScore, describeBoxScore(id, null)));
+  for (const playerId of ["1627668", "p_0123456789ab"])
+    assert.ok(validateSportsData(BasketballBoxScore, describeBoxScore("1022600101", playerId)));
+  for (const id of ["p_0123456789ab", "game"])
+    assert.throws(
+      () => validateSportsData(BasketballBoxScore, describeBoxScore(id, null)),
+      /Invalid sports data/,
+    );
+  for (const playerId of ["g_0123456789ab", "Stewart"])
+    assert.throws(
+      () => validateSportsData(BasketballBoxScore, describeBoxScore("1022600101", playerId)),
       /Invalid sports data/,
     );
 });
