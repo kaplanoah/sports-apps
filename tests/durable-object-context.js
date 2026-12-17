@@ -27,6 +27,15 @@ function listStoredEntries(
   );
 }
 
+// Cloudflare refuses a put or delete of more than 128 keys at once, so the fake does too.
+const BATCH_KEY_LIMIT = 128;
+
+function assertBatchSize(keys) {
+  if (keys.length > BATCH_KEY_LIMIT) {
+    throw new RangeError(`A batch names ${keys.length} keys, more than ${BATCH_KEY_LIMIT}.`);
+  }
+}
+
 export function createDurableObjectContext() {
   const stored = new Map();
   const sockets = [];
@@ -42,10 +51,12 @@ export function createDurableObjectContext() {
       get: async (key) => structuredClone(stored.get(key)),
       put: async (keyOrEntries, value) => {
         const entries = typeof keyOrEntries === "string" ? { [keyOrEntries]: value } : keyOrEntries;
+        assertBatchSize(Object.keys(entries));
         for (const [key, entry] of Object.entries(entries)) stored.set(key, structuredClone(entry));
       },
       delete: async (keyOrKeys) => {
         if (typeof keyOrKeys === "string") return stored.delete(keyOrKeys);
+        assertBatchSize(keyOrKeys);
         return keyOrKeys.filter((key) => stored.delete(key)).length;
       },
       list: async (options) => listStoredEntries(stored, options),
@@ -70,6 +81,7 @@ export function createDurableObjectContext() {
             put: async (keyOrEntries, value) => {
               const entries =
                 typeof keyOrEntries === "string" ? { [keyOrEntries]: value } : keyOrEntries;
+              assertBatchSize(Object.keys(entries));
               for (const [key, entry] of Object.entries(entries)) {
                 removed.delete(key);
                 changes.set(key, structuredClone(entry));
@@ -77,6 +89,7 @@ export function createDurableObjectContext() {
             },
             delete: async (keyOrKeys) => {
               const keys = typeof keyOrKeys === "string" ? [keyOrKeys] : keyOrKeys;
+              assertBatchSize(keys);
               for (const key of keys) {
                 changes.delete(key);
                 removed.add(key);

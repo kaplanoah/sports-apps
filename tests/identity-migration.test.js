@@ -171,6 +171,54 @@ test("a move back to the league's IDs gives every record the ID it had", async (
   assert.deepEqual(after, expected);
 });
 
+// A count or retry evidence the ledger keeps for a stored document, by the document's key.
+const nameDocumentRecords = (documentKey) => {
+  const encoded = encodeURIComponent(documentKey);
+  return {
+    [`identity:error:failed:${encoded}`]: 1,
+    [`identity:source-rejected:${encoded}`]: { espn: 2 },
+    [`identity:unregistered:${encoded}`]: 3,
+    [`identity:retry:${encoded}`]: { revision: 4, records: [{ id: "4433", season: 2026 }] },
+  };
+};
+
+test("the ledger's counts and retry evidence follow their document's key, or go with it", async () => {
+  const detailAnswer = "job:details:detail-answer:preview:1";
+  const context = seedStore({
+    [`games/${GAME}`]: { id: GAME },
+    ...nameDocumentRecords(`games/${GAME}`),
+    [detailAnswer]: { answer: {} },
+    ...nameDocumentRecords(detailAnswer),
+    "identity:backfill": { offset: 7 },
+  });
+  const { stored } = context;
+
+  await moveStore(context, "internal");
+
+  const game = readMintedId(stored, "game", GAME);
+  const identityKeys = [...stored.keys()].filter((key) =>
+    /^identity:(error|source-rejected|unregistered|retry|backfill)/.test(key),
+  );
+  assert.deepEqual(identityKeys.sort(), Object.keys(nameDocumentRecords(`games/${game}`)).sort());
+  for (const [key, value] of Object.entries(nameDocumentRecords(`games/${game}`)))
+    assert.deepEqual(stored.get(key), value, key);
+});
+
+test("a move back to the league's IDs takes the ledger's retry evidence back too", async () => {
+  const context = seedStore({
+    [`games/${GAME}`]: { id: GAME },
+    ...nameDocumentRecords(`games/${GAME}`),
+  });
+  const records = listRecords(context.stored);
+  await moveStore(context, "internal");
+
+  assert.ok((await moveStore(context, "vendor")).migratedAt);
+
+  const after = listRecords(context.stored);
+  after.delete(MODE_KEY);
+  assert.deepEqual(after, records);
+});
+
 test("a move to minted IDs waits for the ledger's coverage, moving nothing until it holds", async () => {
   const context = seedShared();
   const records = listRecords(context.stored);
@@ -324,6 +372,25 @@ test("a document's provenance moves with it, and one a rule can't follow refuses
     { refusal: "unknown-document", kind: "seasons/<n>" },
     { rules: [inPlace] },
   );
+});
+
+test("a move writes more records than one storage call takes, a batch at a time", async () => {
+  const count = 300;
+  const records = Object.fromEntries(
+    Array.from({ length: count }, (_, index) => [`kept/${index}`, index]),
+  );
+  const moved = {
+    matches: (key) => key.startsWith("kept/"),
+    rename: (key, value) => ({ key: key.replace("kept/", "moved/"), value }),
+  };
+  const context = seedStore(records);
+
+  assert.ok((await moveStore(context, "internal", { rules: [moved] })).migratedAt);
+
+  for (let index = 0; index < count; index += 1) {
+    assert.equal(context.stored.has(`kept/${index}`), false);
+    assert.equal(context.stored.get(`moved/${index}`), index);
+  }
 });
 
 test("a store too large to move in one transaction refuses the move", async () => {

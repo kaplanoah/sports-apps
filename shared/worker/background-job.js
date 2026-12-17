@@ -36,11 +36,25 @@ export const PAST_RETRY_PREFIX = "past-retry:";
 /** @param {number} season */
 const namePastRetryKey = (season) => `${PAST_RETRY_PREFIX}${season}`;
 
+const JOB_PREFIX = "job:";
+
 /**
  * The storage key a background job keeps one of its own values under.
  * @param {string} job @param {string} key
  */
-export const nameJobKey = (job, key) => `job:${job}:${key}`;
+export const nameJobKey = (job, key) => `${JOB_PREFIX}${job}:${key}`;
+
+/**
+ * What a background job keeps under its own key, whatever the job is named, or null for a key no
+ * job keeps.
+ * @param {string} key
+ */
+export function readJobInnerKey(key) {
+  if (!key.startsWith(JOB_PREFIX)) return null;
+  const named = key.slice(JOB_PREFIX.length);
+  const separator = named.indexOf(":");
+  return separator > 0 ? named.slice(separator + 1) : null;
+}
 
 /**
  * @param {Pick<JobContext, "storage" | "now">} context

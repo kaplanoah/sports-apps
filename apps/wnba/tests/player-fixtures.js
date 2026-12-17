@@ -96,7 +96,7 @@ export function joinGameLogs(gameLogs, season, seasonType) {
  * recorded without one.
  * @param {any} answer
  */
-export function addTurnovers(answer) {
+function addTurnovers(answer) {
   return {
     ...answer,
     resultSets: answer.resultSets.map((/** @type {any} */ table) => {

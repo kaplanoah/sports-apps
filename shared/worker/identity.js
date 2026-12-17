@@ -720,7 +720,11 @@ export const LEAGUE_RECORD_IDS = {
     new Map(records.map(({ vendorId }) => [vendorId, vendorId])),
 };
 
-const DOCUMENT_COUNT_PREFIXES = [SOURCE_REJECTION_PREFIX, IDENTITY_UNREGISTERED_PREFIX];
+const DOCUMENT_RECORD_PREFIXES = [
+  SOURCE_REJECTION_PREFIX,
+  IDENTITY_UNREGISTERED_PREFIX,
+  IDENTITY_RETRY_PREFIX,
+];
 const KEPT_KEYS = new Set([IDENTITY_COVERAGE_KEY, IDENTITY_WORK_KEY, IDENTITY_MIGRATION_KEY]);
 const KEPT_PREFIXES = [
   nameStatusKey(""),
@@ -730,20 +734,20 @@ const KEPT_PREFIXES = [
 ];
 
 /**
- * The part of a count's key before the stored document it counts for, or null for a record that
- * counts for no document.
+ * The part of a key before the stored document a count or retry evidence is kept for, or null for
+ * a record kept for no document.
  * @param {string} key
  */
-function readDocumentCountPrefix(key) {
+function readDocumentRecordPrefix(key) {
   if (key.startsWith(IDENTITY_ERROR_PREFIX)) return key.slice(0, key.lastIndexOf(":") + 1);
-  return DOCUMENT_COUNT_PREFIXES.find((prefix) => key.startsWith(prefix)) ?? null;
+  return DOCUMENT_RECORD_PREFIXES.find((prefix) => key.startsWith(prefix)) ?? null;
 }
 
 /**
  * A ledger record as it is once a store's records take other IDs, or null to drop it. An entity
- * and the associations and candidate index naming it take its new internal ID, and a count kept
- * for a stored document follows that document's key. The audit's progress names documents by
- * their old keys, so it goes, and coverage is checked again.
+ * and the associations and candidate index naming it take its new internal ID, and a count or retry
+ * evidence kept for a stored document follows that document's key. The audit's progress names
+ * documents by their old keys, so it goes, and coverage is checked again.
  * @param {string} key
  * @param {any} value
  * @param {object} renames
@@ -766,12 +770,12 @@ export function renameIdentityRecord(key, value, { renameId, renameDocument }) {
     return { key: `${key.slice(0, key.lastIndexOf(":") + 1)}${encodeURIComponent(id)}`, value: id };
   }
   if (key === IDENTITY_BACKFILL_KEY) return null;
-  const countPrefix = readDocumentCountPrefix(key);
-  if (countPrefix !== null) {
-    const documentKey = decodeURIComponent(key.slice(countPrefix.length));
+  const documentPrefix = readDocumentRecordPrefix(key);
+  if (documentPrefix !== null) {
+    const documentKey = decodeURIComponent(key.slice(documentPrefix.length));
     const renamed = renameDocument(documentKey);
     if (renamed === null) return null;
-    return { key: `${countPrefix}${encodeURIComponent(renamed ?? documentKey)}`, value };
+    return { key: `${documentPrefix}${encodeURIComponent(renamed ?? documentKey)}`, value };
   }
   if (KEPT_KEYS.has(key) || KEPT_PREFIXES.some((prefix) => key.startsWith(prefix)))
     return { key, value };

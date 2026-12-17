@@ -6,6 +6,7 @@
 import { isSameJson } from "../page/compare.js";
 import { isMintedId, isRecordId, isStoreDocumentPath } from "../page/store-path.js";
 import { nameProvenanceKey, renamePartOrigins } from "./part-provenance.js";
+import { IDENTITY_TYPES } from "./sports-schema.js";
 import {
   IDENTITY_MIGRATION_KEY,
   IDENTITY_PREFIX,
@@ -24,7 +25,6 @@ const HOUR_MS = 60 * 60 * 1000;
 const COVERAGE_RETRY_MS = HOUR_MS;
 const REFUSAL_RETRY_MS = 24 * HOUR_MS;
 const PROVENANCE_PREFIX = nameProvenanceKey("");
-const RECORD_TYPES = /** @type {const} */ (["game", "player"]);
 
 /**
  * Why a move can't finish, named without any stored value, since health shows it.
@@ -92,23 +92,14 @@ export function readRecordKey(collection, type, key) {
 }
 
 /**
- * What a background job keeps under its own key, whatever the job is named, or null for a key no
- * job keeps.
- * @param {string} key
- */
-export function readJobInnerKey(key) {
-  const match = /^job:[^:]+:(.*)$/s.exec(key);
-  return match ? match[1] : null;
-}
-
-/**
  * A key with its hexadecimal runs and numbers masked, so a refusal names the kind of record it
  * met without naming the record.
  * @param {string} key
  */
 const maskKey = (key) => key.replace(/[0-9a-f]{8,}/gi, "<h>").replace(/\d+/g, "<n>");
 
-const nameLedgerKind = (key) => `identity:${key.slice(IDENTITY_PREFIX.length).split(":")[0]}`;
+const nameLedgerKind = (key) =>
+  `${IDENTITY_PREFIX}${key.slice(IDENTITY_PREFIX.length).split(":")[0]}`;
 
 /**
  * Each record's ID in the mode a move enters, by its ID in the mode it leaves, from the ledger's
@@ -290,7 +281,7 @@ async function saveChanges(transaction, entries, planned) {
 async function moveRecords(transaction, { league, vendor, target, rules, marker, now }) {
   const entries = await listAllEntries(transaction);
   const entities = [...entries].filter(([key]) =>
-    RECORD_TYPES.some((type) => isIdentityEntityKey(key, league, type)),
+    IDENTITY_TYPES.some((type) => isIdentityEntityKey(key, league, type)),
   );
   const ids = createRecordIds(mapEntityIds(entities, { vendor, target }));
   const planned = await planRecords(entries, rules, ids);

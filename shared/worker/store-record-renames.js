@@ -9,6 +9,7 @@ import {
   nameCountKey,
   nameJobDueKey,
   nameRunningKey,
+  readJobInnerKey,
 } from "./background-job.js";
 import { DETAIL_ANSWER_PREFIX } from "./detail-reads.js";
 import { JOB_FEEDS_KEY, LIVE_FEEDS_KEY } from "./feed-failures.js";
@@ -24,7 +25,7 @@ import {
   HIGHLIGHTS_FILLED_PREFIX,
   HISTORY_READS_PREFIX,
 } from "./highlights-job.js";
-import { drop, keep, readJobInnerKey, renameKeys } from "./identity-migration.js";
+import { drop, keep, renameKeys } from "./identity-migration.js";
 import { PHOTO_KEY_PREFIX } from "./news-photos.js";
 import {
   NEWS_CARDS_KEY,

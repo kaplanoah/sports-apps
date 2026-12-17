@@ -6,40 +6,44 @@ import {
   SEASON_RECORD_PARTS,
   SEASON_SCHEDULE_PARTS,
 } from "../../../../shared/worker/basketball-documents.js";
+import { nameSchedulePath, nameSeasonPath } from "../../../../shared/page/store-path.js";
+import { namePlayerIndexKey } from "../../../../shared/page/page-search.js";
+import { readJobInnerKey } from "../../../../shared/worker/background-job.js";
 import { nameStoredFeedKey } from "../../../../shared/worker/feed-keeper.js";
-import {
-  keep,
-  readJobInnerKey,
-  readRecordKey,
-  renameKeys,
-} from "../../../../shared/worker/identity-migration.js";
+import { keep, readRecordKey, renameKeys } from "../../../../shared/worker/identity-migration.js";
+import { nameOvertimesKey } from "../../page/js/search-pages.js";
 import { nameEspnMatchKey } from "./adapters/lead.js";
 import { nameHighlightsKey } from "./adapters/highlights.js";
-import { nameNumbersKey } from "./adapters/player.js";
+import { nameNumbersKey, nameRanksKey } from "./adapters/player.js";
+import { nameMeetingsKey } from "./adapters/preview.js";
+import { nameRosterKey } from "./adapters/roster.js";
 import { GAME_ENDS_KEY, renameGameEnds } from "./game-ends.js";
 import { ALL_FILLED_KEY, FILLED_PREFIX } from "./player-updater.js";
+import { nameAveragesKey } from "./season-averages.js";
 import { nameGameDetailsKey } from "./store-docs.js";
 
 /** @typedef {import("../../../../shared/worker/identity-migration.js").StoreRecordRename} StoreRecordRename */
 /** @typedef {import("../../../../shared/worker/identity-migration.js").RecordIds} RecordIds */
 
 /**
- * Whether a key matches a pattern, from its start to its end.
- * @param {RegExp} pattern
- */
-const matchesWhole = (pattern) => {
-  const whole = new RegExp(`^(?:${pattern.source})$`);
-  return (/** @type {string} */ key) => whole.test(key);
-};
-
-/**
- * The season and player a player's numbers are kept under, or null for another key.
+ * The season a key of a season's collection names and what follows it, or null for a key naming
+ * none. A matcher below takes a key only once its naming function gives that key back from them.
  * @param {string} key
  */
-function readPlayerNumbersKey(key) {
-  const match = /^players\/(\d{4})-(.+)$/s.exec(key);
-  return match && { season: Number(match[1]), playerId: match[2] };
+function splitSeasonKey(key) {
+  const start = key.indexOf("/") + 1;
+  const season = Number(key.slice(start, start + 4));
+  return Number.isInteger(season) ? { season, rest: key.slice(start + 5) } : null;
 }
+
+/**
+ * Whether a key is the one a naming function gives a season and what follows it.
+ * @param {(season: number, rest: string) => string} nameKey
+ */
+const matchesSeasonKey = (nameKey) => (/** @type {string} */ key) => {
+  const parts = splitSeasonKey(key);
+  return parts !== null && nameKey(parts.season, parts.rest) === key;
+};
 
 /**
  * Each record of a list under the ID it takes.
@@ -74,8 +78,8 @@ const renameSchedule = (key, value, ids) => ({ key, value: renameScheduleGames(v
 
 /** @type {StoreRecordRename["rename"]} */
 const renamePlayerNumbers = (key, value, ids) => {
-  const { season, playerId } = /** @type {{ season: number, playerId: string }} */ (
-    readPlayerNumbersKey(key)
+  const { season, rest: playerId } = /** @type {{ season: number, rest: string }} */ (
+    splitSeasonKey(key)
   );
   return {
     key: nameNumbersKey(season, /** @type {string} */ (ids.player(playerId))),
@@ -152,19 +156,22 @@ const renameKeptGameEnds = (key, value, ids) => ({
  * @type {StoreRecordRename[]}
  */
 export const WNBA_RECORD_RENAMES = [
-  { matches: matchesWhole(/seasons\/\d{4}/), rename: renameSeason, parts: SEASON_RECORD_PARTS },
+  { matches: matchesSeasonKey(nameSeasonPath), rename: renameSeason, parts: SEASON_RECORD_PARTS },
   {
-    matches: matchesWhole(/schedules\/\d{4}/),
+    matches: matchesSeasonKey(nameSchedulePath),
     rename: renameSchedule,
     parts: SEASON_SCHEDULE_PARTS,
   },
-  { matches: matchesWhole(/averages\/\d{4}/), rename: renamePlayerList },
-  { matches: matchesWhole(/player-index\/\d{4}/), rename: renamePlayerList },
-  { matches: matchesWhole(/rosters\/\d{4}-[A-Z]+/), rename: renamePlayerList },
-  { matches: (key) => readPlayerNumbersKey(key) !== null, rename: renamePlayerNumbers },
-  { matches: matchesWhole(/overtimes\/\d{4}/), rename: renameOvertimes },
-  { matches: matchesWhole(/ranks\/\d{4}/), rename: keep },
-  { matches: matchesWhole(/meetings\/\d{4}-[A-Z]+-[A-Z]+/), rename: keep },
+  { matches: matchesSeasonKey(nameAveragesKey), rename: renamePlayerList },
+  { matches: matchesSeasonKey(namePlayerIndexKey), rename: renamePlayerList },
+  { matches: matchesSeasonKey(nameRosterKey), rename: renamePlayerList },
+  { matches: matchesSeasonKey(nameNumbersKey), rename: renamePlayerNumbers },
+  { matches: matchesSeasonKey(nameOvertimesKey), rename: renameOvertimes },
+  { matches: matchesSeasonKey(nameRanksKey), rename: keep },
+  {
+    matches: matchesSeasonKey((season, teams) => nameMeetingsKey(season, teams.split("-"))),
+    rename: keep,
+  },
   { matches: matchesGameKey(nameGameDetailsKey), rename: renameGameDetails },
   { matches: matchesGameKey(nameHighlightsKey), rename: renameGameDocument(nameHighlightsKey) },
   { matches: matchesGameKey(nameEspnMatchKey), rename: renameGameDocument(nameEspnMatchKey) },
