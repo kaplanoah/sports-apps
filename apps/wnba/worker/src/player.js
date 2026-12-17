@@ -14,7 +14,7 @@ import { nameRosterKey, readTeam } from "./adapters/roster.js";
 /**
  * @param {Parameters<typeof createPlayerReader>[0] & {
  *   recordIds: import("../../../../shared/worker/identity.js").RecordIds,
- * }} options how the league names each player, beside the reader's
+ * }} options
  */
 export function createPlayerServer({
   recordIds,
@@ -22,7 +22,7 @@ export function createPlayerServer({
   fetchImpl = (input, init) => fetch(input, init),
   now = () => Date.now(),
 }) {
-  const readPlayerFromLeague = createPlayerReader({ loadRoster, fetchImpl, now });
+  const readPlayerFromLeague = createPlayerReader({ recordIds, loadRoster, fetchImpl, now });
 
   /**
    * Her sheet from the store, undefined until filled, and whether its season is current.
@@ -37,9 +37,7 @@ export function createPlayerServer({
     ]);
     const [ranks, numbers, roster] = kept.docs;
     return {
-      player: ranks
-        ? composePlayer({ id, rosterId: id, team, season, numbers, roster, ranks })
-        : undefined,
+      player: ranks ? composePlayer({ id, team, season, numbers, roster, ranks }) : undefined,
       isCurrentSeason: kept.isCurrentSeason,
       unavailable: kept.unavailable,
     };

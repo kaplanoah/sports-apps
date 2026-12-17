@@ -310,7 +310,11 @@ export async function openApp(
   const previews = createPreviewServer({ fetchImpl, now: () => Date.parse(NOW) });
   const leads = createLeadServer({ fetchImpl });
   const highlights = createHighlightsServer({ fetchImpl });
-  const rosters = createRosterServer({ fetchImpl, now: () => Date.parse(NOW) });
+  const rosters = createRosterServer({
+    recordIds: LEAGUE_RECORD_IDS,
+    fetchImpl,
+    now: () => Date.parse(NOW),
+  });
   const players = createPlayerServer({
     recordIds: LEAGUE_RECORD_IDS,
     loadRoster: rosters.loadRoster,

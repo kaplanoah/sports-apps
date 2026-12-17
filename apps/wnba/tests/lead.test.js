@@ -1,3 +1,4 @@
+import { LEAGUE_STORE_IDS } from "../../../shared/worker/basketball-season.js";
 import test from "node:test";
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
@@ -336,7 +337,7 @@ test("a live game's line stops at its latest basket, and a side that never led h
 });
 
 test("the box score shows the lead under the quarters once it has a basket", () => {
-  const box = describeBoxScore(GAMES.boxScores["1042600112"]);
+  const box = describeBoxScore(GAMES.boxScores["1042600112"], LEAGUE_STORE_IDS);
   const lead = describeLead(LEAD.summary);
 
   assert.match(
@@ -351,7 +352,7 @@ test("the box score shows the lead under the quarters once it has a basket", () 
 });
 
 test("while the lead loads, the box score and its placeholders hold the chart's place, and show it once it's in", () => {
-  const box = describeBoxScore(GAMES.boxScores["1042600112"]);
+  const box = describeBoxScore(GAMES.boxScores["1042600112"], LEAGUE_STORE_IDS);
   const lead = describeLead(LEAD.summary);
   const isPendingChart = (/** @type {{ text: string }} */ markup) =>
     /Lead through the game[\s\S]*class="lead-tile pending"[\s\S]*Team stats/.test(markup.text);

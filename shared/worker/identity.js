@@ -531,13 +531,14 @@ export function createIdentityLookup(
      * The ID the store keeps each of the league's records under, by the ID mode it holds: the
      * league's own while it keeps the league's IDs, and otherwise its ID in the ledger, minted as
      * the ledger first sees it. One transaction reads the mode and names the whole batch, so a
-     * switch never splits one.
+     * switch never splits one, and an empty batch opens none.
      * @param {"game" | "player"} type
      * @param {{ vendorId: string, facts?: object }[]} records
      * @returns {Promise<Map<string, string>>} each record's ID, by the league's
      */
-    nameStoreIds: (type, records) =>
-      storage.transaction(async (transaction) => {
+    async nameStoreIds(type, records) {
+      if (records.length === 0) return new Map();
+      return storage.transaction(async (transaction) => {
         const nativeVendor = await readNativeVendor(transaction);
         const ids = new Map();
         for (const { vendorId, facts } of records) {
@@ -546,7 +547,8 @@ export function createIdentityLookup(
           ids.set(vendorId, asked ? await discoverNativeIn(transaction, asked) : vendorId);
         }
         return ids;
-      }),
+      });
+    },
     /** @param {"game" | "player"} type @param {string} vendor @param {string} id */
     async read(type, vendor, id) {
       return (await storage.get(nameVendorKey(league, type, vendor, id)))?.internalId ?? null;
@@ -677,8 +679,9 @@ export function createIdentityLookup(
 const nameUnlistedLeagueId = (type, id) => (isMintedId(type, id) ? null : id);
 
 /**
- * How readers name a record: an asked ID becomes the ledger's internal ID for it, and a read of the
- * league names the record by the league's own ID.
+ * How readers name a record: an asked ID becomes the ledger's internal ID for it, a read of the
+ * league asks for the record by the league's own ID, and the records a read of the league answers
+ * with take the IDs the store keeps them under.
  * @param {ReturnType<typeof createIdentityLookup>} lookup
  * @param {string} leagueVendor the league's own vendor
  */
@@ -693,6 +696,7 @@ export const createRecordIds = (lookup, leagueVendor) => ({
     const vendorId = await lookup.readVendorId(type, leagueVendor, id);
     return vendorId === undefined ? nameUnlistedLeagueId(type, id) : vendorId;
   },
+  nameStoreIds: lookup.nameStoreIds,
 });
 
 /** @typedef {ReturnType<typeof createRecordIds>} RecordIds */
@@ -704,4 +708,6 @@ export const createRecordIds = (lookup, leagueVendor) => ({
 export const LEAGUE_RECORD_IDS = {
   resolve: async (type, id) => id,
   nameLeagueId: async (type, id) => nameUnlistedLeagueId(type, id),
+  nameStoreIds: async (type, records) =>
+    new Map(records.map(({ vendorId }) => [vendorId, vendorId])),
 };

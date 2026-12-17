@@ -731,7 +731,7 @@ function describeEspnPlayer({ athlete, stats }, keys, named) {
   const listed = named.get(readNameLetters(athlete.displayName));
   const [firstName, ...lastNames] = athlete.displayName.split(" ");
   return {
-    id: listed ? Number(listed.id) : null,
+    id: listed ? String(listed.id) : null,
     ...(athlete.id != null && {
       espnIdentity: {
         id: String(athlete.id),
@@ -812,7 +812,7 @@ const countTimesTied = (summary) =>
 /**
  * ESPN's summary of a game as the league's box score of it, or null before ESPN has one.
  * @param {any} summary ESPN's game summary
- * @param {string} id the league's game id
+ * @param {string} id the store's id for the game
  * @param {any} index the season's list of players (`player-index.js`), or null
  */
 export function describeEspnBoxScore(summary, id, index, findTeam) {

@@ -1,5 +1,5 @@
-import { LEAGUE_RECORD_IDS } from "../../../shared/worker/identity.js";
-import { CURRENT_SEASON_PATH } from "../../../shared/page/store-path.js";
+import { LEAGUE_RECORD_IDS, nameIdentityModeKey } from "../../../shared/worker/identity.js";
+import { CURRENT_SEASON_PATH, isMintedId } from "../../../shared/page/store-path.js";
 import test from "node:test";
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
@@ -21,6 +21,7 @@ import { createIdentityDocuments } from "../../../shared/worker/identity-documen
 import { identityPolicy } from "../worker/src/identity-policy.js";
 import { createReadDetail } from "../worker/src/detail-reads.js";
 import { createDurableObjectContext } from "../../../tests/durable-object-context.js";
+import { createJobStorage } from "../../../tests/job-context.js";
 
 // Every player's totals, every team's games, and the game logs of a few players, as the league
 // answered the morning after the Liberty's last game, beside the rosters recorded that morning.
@@ -103,7 +104,7 @@ function createLeague(answers) {
 async function askForPlayer(answers, query, { recordIds = LEAGUE_RECORD_IDS, currentSeason } = {}) {
   const { reads, fetchImpl } = createLeague(answers);
   const now = () => NOW;
-  const rosters = createRosterServer({ fetchImpl, now });
+  const rosters = createRosterServer({ recordIds, fetchImpl, now });
   let leagueReads = 0;
   const response = await createPlayerServer({
     recordIds,
@@ -345,8 +346,8 @@ test("a live player reader validates the saved latest game while leaving unused 
 const MINTED_STEWART = "p_3c81d9e04a7b";
 
 /**
- * The ids the store reads by once its ledger names Stewart by her minted ID, the league's ID kept
- * as one vendor's, and its storage.
+ * The ids a store naming its records by minted IDs reads by, its ledger naming Stewart by hers with
+ * the vendor's ID kept as one more.
  * @param {string} vendor the vendor whose ID for her the ledger keeps
  */
 async function mintStewart(vendor = "wnba") {
@@ -362,14 +363,39 @@ async function mintStewart(vendor = "wnba") {
       evidence: { method: "existing-id" },
     },
   ]);
-  return { recordIds: identities.recordIds, storage: ctx.storage };
+  await ctx.storage.put(nameIdentityModeKey(identityPolicy.league), "internal");
+  return { recordIds: identities.recordIds };
 }
 
 /**
- * Everything a player's sheet shows but the ID it names her by.
+ * Everything a player's sheet shows but the IDs it names her by.
  * @param {any} body
  */
-const omitId = ({ id, ...shown }) => shown;
+const omitId = ({ id, facts, ...shown }) => ({ ...shown, facts: { ...facts, id: null } });
+
+/**
+ * A player's sheet with each game it names by the store's minted ID named by the league's, from
+ * the ledger.
+ * @param {any} body
+ * @param {import("../../../shared/worker/identity.js").RecordIds} recordIds
+ */
+async function nameLeagueGames(body, recordIds) {
+  const nameLeagueGame = async (/** @type {string} */ id) => {
+    assert.ok(isMintedId("game", id), id);
+    return recordIds.nameLeagueId("game", id);
+  };
+  const playoffPoints = await Promise.all(
+    Object.entries(body.playoffPoints).map(async ([id, points]) => [
+      await nameLeagueGame(id),
+      points,
+    ]),
+  );
+  return {
+    ...body,
+    lastGame: { ...body.lastGame, gameId: await nameLeagueGame(body.lastGame.gameId) },
+    playoffPoints: Object.fromEntries(playoffPoints),
+  };
+}
 
 test("a player asked by her minted ID reads the league by its own ID, with the same sheet", async () => {
   const { recordIds } = await mintStewart();
@@ -379,9 +405,9 @@ test("a player asked by her minted ID reads the league by its own ID, with the s
   });
 
   assert.equal(byMinted.status, 200);
-  assert.equal(byMinted.body.id, MINTED_STEWART);
+  assert.deepEqual([byMinted.body.id, byMinted.body.facts.id], [MINTED_STEWART, MINTED_STEWART]);
   assert.ok(byLeague.body.facts);
-  assert.deepEqual(omitId(byMinted.body), omitId(byLeague.body));
+  assert.deepEqual(omitId(await nameLeagueGames(byMinted.body, recordIds)), omitId(byLeague.body));
   assert.ok(byMinted.reads.includes(nameGameLogRequest(2026, "Regular Season", STEWART)));
 });
 
@@ -398,14 +424,14 @@ test("a player the league doesn't name never asks the league, nor counts as a re
 });
 
 test("an old link's league ID opens the player under her minted ID", async () => {
-  const { recordIds, storage } = await mintStewart();
+  const { recordIds } = await mintStewart();
   const { reads, fetchImpl } = createLeague(listAnswers());
   const readDetail = createReadDetail(
     /** @type {any} */ ({
       docs: { read: async () => null, update: async () => {} },
       fetchImpl,
       now: () => NOW,
-      storage,
+      storage: createJobStorage(),
       recordIds,
       countLeagueRead: async () => {},
     }),
@@ -418,7 +444,7 @@ test("an old link's league ID opens the player under her minted ID", async () =>
 
   assert.equal(response.status, 200);
   const body = await response.json();
-  assert.equal(body.id, MINTED_STEWART);
-  assert.deepEqual(omitId(body), omitId(byLeague.body));
+  assert.deepEqual([body.id, body.facts.id], [MINTED_STEWART, MINTED_STEWART]);
+  assert.deepEqual(omitId(await nameLeagueGames(body, recordIds)), omitId(byLeague.body));
   assert.ok(reads.includes(nameGameLogRequest(2026, "Regular Season", STEWART)));
 });

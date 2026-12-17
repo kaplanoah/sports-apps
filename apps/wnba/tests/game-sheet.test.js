@@ -1,3 +1,4 @@
+import { LEAGUE_STORE_IDS } from "../../../shared/worker/basketball-season.js";
 import test from "node:test";
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
@@ -32,7 +33,7 @@ const readText = (markup) =>
     .trim();
 
 /** @param {string} id */
-const readBoxScore = (id) => describeBoxScore(GAMES.boxScores[id]);
+const readBoxScore = (id) => describeBoxScore(GAMES.boxScores[id], LEAGUE_STORE_IDS);
 
 // Valkyries at Wings, Game 2, as if it were still in the third quarter.
 function readLiveBoxScore() {

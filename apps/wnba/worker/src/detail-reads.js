@@ -51,7 +51,7 @@ export const DETAIL_READS = {
 /** @param {import("../../../../shared/worker/season-store.js").DetailContext} context */
 export function createReadDetail({ docs, fetchImpl, now, storage, countLeagueRead, recordIds }) {
   const espnGames = createEspnGameReader({ fetchImpl });
-  const rosters = createRosterServer({ fetchImpl, now });
+  const rosters = createRosterServer({ recordIds, fetchImpl, now });
   const services = {
     docs,
     rosters,

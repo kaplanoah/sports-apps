@@ -252,7 +252,7 @@ const readFromStore = (docs) => (/** @type {string} */ key) => docs.read(key);
  */
 async function askForPlayer(query, { docs, answers = listAnswers() } = {}) {
   const { requests, fetchImpl } = createLeagueFetch(answers);
-  const rosters = createRosterServer({ fetchImpl, now: () => NOW });
+  const rosters = createRosterServer({ recordIds: LEAGUE_RECORD_IDS, fetchImpl, now: () => NOW });
   const response = await createPlayerServer({
     recordIds: LEAGUE_RECORD_IDS,
     loadRoster: rosters.loadRoster,
@@ -271,7 +271,11 @@ async function askForPlayer(query, { docs, answers = listAnswers() } = {}) {
  */
 async function askForRoster(query, { docs } = {}) {
   const { requests, fetchImpl } = createLeagueFetch(listAnswers());
-  const response = await createRosterServer({ fetchImpl, now: () => NOW }).serveRoster(
+  const response = await createRosterServer({
+    recordIds: LEAGUE_RECORD_IDS,
+    fetchImpl,
+    now: () => NOW,
+  }).serveRoster(
     new URL(`https://wnba.test/roster?${query}`),
     docs ? readFromStore(docs) : async () => null,
   );
@@ -863,8 +867,10 @@ test("a sheet read from the league is counted only when the store could have had
   const askWithCount = (/** @type {string} */ query) =>
     createPlayerServer({
       recordIds: LEAGUE_RECORD_IDS,
-      loadRoster: createRosterServer({ fetchImpl: createLeagueFetch(listAnswers()).fetchImpl })
-        .loadRoster,
+      loadRoster: createRosterServer({
+        recordIds: LEAGUE_RECORD_IDS,
+        fetchImpl: createLeagueFetch(listAnswers()).fetchImpl,
+      }).loadRoster,
       fetchImpl: createLeagueFetch(listAnswers()).fetchImpl,
       now: () => NOW,
     }).servePlayer(
@@ -890,8 +896,10 @@ test("a count the store can't take still answers the sheet", async (t) => {
   const { docs } = createRun();
   const response = await createPlayerServer({
     recordIds: LEAGUE_RECORD_IDS,
-    loadRoster: createRosterServer({ fetchImpl: createLeagueFetch(listAnswers()).fetchImpl })
-      .loadRoster,
+    loadRoster: createRosterServer({
+      recordIds: LEAGUE_RECORD_IDS,
+      fetchImpl: createLeagueFetch(listAnswers()).fetchImpl,
+    }).loadRoster,
     fetchImpl: createLeagueFetch(listAnswers()).fetchImpl,
     now: () => NOW,
   }).servePlayer(
@@ -1663,6 +1671,7 @@ test("the live roster reader isolates a bad list fact and identifies the player 
   const logged = [];
   context.mock.method(console, "error", (message) => logged.push(message));
   const roster = await createRosterReader({
+    recordIds: LEAGUE_RECORD_IDS,
     fetchImpl: createLeagueFetch(answers).fetchImpl,
     now: () => NOW,
   })("NYL:2026");

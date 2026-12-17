@@ -4,11 +4,13 @@ import { readSeasonDocs } from "../../../../shared/worker/store-reads.js";
 import { SEASON_PARAM } from "./wnba.js";
 /** @typedef {import("../../../../shared/worker/store-reads.js").ReadDoc} ReadDoc */
 
+/** @param {Parameters<typeof createRosterReader>[0]} options */
 export function createRosterServer({
+  recordIds,
   fetchImpl = (input, init) => fetch(input, init),
   now = () => Date.now(),
-} = {}) {
-  const loadRoster = createRosterReader({ fetchImpl, now });
+}) {
+  const loadRoster = createRosterReader({ recordIds, fetchImpl, now });
 
   /**
    * @param {URL} url

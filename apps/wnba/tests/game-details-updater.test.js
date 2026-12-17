@@ -1,3 +1,4 @@
+import { LEAGUE_STORE_IDS } from "../../../shared/worker/basketball-season.js";
 import { LEAGUE_RECORD_IDS } from "../../../shared/worker/identity.js";
 import test from "node:test";
 import assert from "node:assert/strict";
@@ -394,7 +395,7 @@ test("a final's box score is kept from ESPN's while the league refuses it, with 
     nameSummaryRequest(eventId),
   ]);
   const saved = await docs.read(`games/${ACES_AT_FEVER.id}`);
-  const fromLeague = describeBoxScore(GAMES.boxScores[ACES_AT_FEVER.id]);
+  const fromLeague = describeBoxScore(GAMES.boxScores[ACES_AT_FEVER.id], LEAGUE_STORE_IDS);
   /** @param {any} box */
   const listIds = (box) => [...box.away.players, ...box.home.players].map(({ id }) => id).sort();
   assert.deepEqual(
@@ -464,7 +465,7 @@ test("a final kept from ESPN's is read every ten minutes for two hours and then 
   assert.ok(takeRequests().includes(nameBoxScoreRequest(ACES_AT_FEVER.id)));
   assert.deepEqual(
     (await docs.read(`games/${ACES_AT_FEVER.id}`)).boxScore,
-    describeBoxScore(GAMES.boxScores[ACES_AT_FEVER.id]),
+    describeBoxScore(GAMES.boxScores[ACES_AT_FEVER.id], LEAGUE_STORE_IDS),
   );
   wait(60);
   await runJob();
@@ -486,7 +487,7 @@ test("a final's box score kept from the league stays when the league refuses a l
   });
   await runJob();
   takeRequests();
-  const fromLeague = describeBoxScore(GAMES.boxScores[VALKYRIES_AT_WINGS.id]);
+  const fromLeague = describeBoxScore(GAMES.boxScores[VALKYRIES_AT_WINGS.id], LEAGUE_STORE_IDS);
   assert.deepEqual((await docs.read(`games/${VALKYRIES_AT_WINGS.id}`)).boxScore, fromLeague);
 
   delete answers[nameBoxScoreRequest(VALKYRIES_AT_WINGS.id)];
