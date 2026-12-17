@@ -347,7 +347,7 @@ test("a store with a document no rule names keeps every record as it was", async
   const migration = await moveToMintedIds(ctx.storage);
 
   assert.equal(migration?.refusal, "unknown-record");
-  assert.equal(migration?.kind, "lineups/<n>");
+  assert.deepEqual(migration?.kinds, ["lineups/<n>"]);
   assert.deepEqual(
     [...stored].filter(([key]) => key !== IDENTITY_MIGRATION_KEY),
     before.filter(([key]) => key !== IDENTITY_MIGRATION_KEY),

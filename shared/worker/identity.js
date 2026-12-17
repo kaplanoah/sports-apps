@@ -69,7 +69,6 @@ const nameVendorKey = (league, type, vendor, id) =>
 const nameProblemKey = (key) => `${IDENTITY_PREFIX}problem:${key}`;
 const PROBLEM_PREFIX = nameProblemKey(VENDOR_PREFIX);
 export class IdentityFactsChanged extends Error {}
-export class UnknownIdentityRecord extends Error {}
 
 /** @param {"game" | "player"} type */
 export const mintIdentityId = (type) => nameMintedId(type, crypto.randomUUID().replaceAll("-", ""));
@@ -743,11 +742,30 @@ function readDocumentRecordPrefix(key) {
   return DOCUMENT_RECORD_PREFIXES.find((prefix) => key.startsWith(prefix)) ?? null;
 }
 
+/** @param {string} key */
+const readCandidateType = (key) => key.slice(IDENTITY_CANDIDATE_PREFIX.length).split(":")[1];
+
+/**
+ * Whether `renameIdentityRecord` knows how to move a ledger record.
+ * @param {string} key
+ */
+export function isRenamableIdentityRecord(key) {
+  if (key.startsWith(ENTITY_PREFIX) || key.startsWith(VENDOR_PREFIX)) return true;
+  if (key.startsWith(IDENTITY_CANDIDATE_PREFIX)) return isRecordType(readCandidateType(key));
+  return (
+    key === IDENTITY_BACKFILL_KEY ||
+    readDocumentRecordPrefix(key) !== null ||
+    KEPT_KEYS.has(key) ||
+    KEPT_PREFIXES.some((prefix) => key.startsWith(prefix))
+  );
+}
+
 /**
  * A ledger record as it is once a store's records take other IDs, or null to drop it. An entity
  * and the associations and candidate index naming it take its new internal ID, and a count or retry
  * evidence kept for a stored document follows that document's key. The audit's progress names
- * documents by their old keys, so it goes, and coverage is checked again.
+ * documents by their old keys, so it goes, and coverage is checked again. A record
+ * `isRenamableIdentityRecord` refuses throws, so none keeps IDs no reader resolves.
  * @param {string} key
  * @param {any} value
  * @param {object} renames
@@ -757,6 +775,7 @@ function readDocumentRecordPrefix(key) {
  * @returns {{ key: string, value: any } | null}
  */
 export function renameIdentityRecord(key, value, { renameId, renameDocument }) {
+  if (!isRenamableIdentityRecord(key)) throw new Error("The ledger holds a record no rename knows");
   if (key.startsWith(ENTITY_PREFIX)) {
     const id = renameId(value.type, value.id);
     return { key: nameEntityKey(value.league, value.type, id), value: { ...value, id } };
@@ -764,20 +783,14 @@ export function renameIdentityRecord(key, value, { renameId, renameDocument }) {
   if (key.startsWith(VENDOR_PREFIX))
     return { key, value: { ...value, internalId: renameId(value.type, value.internalId) } };
   if (key.startsWith(IDENTITY_CANDIDATE_PREFIX)) {
-    const type = key.slice(IDENTITY_CANDIDATE_PREFIX.length).split(":")[1];
-    if (!isRecordType(type)) throw new UnknownIdentityRecord("A candidate index names no type");
-    const id = renameId(type, value);
+    const id = renameId(/** @type {"game" | "player"} */ (readCandidateType(key)), value);
     return { key: `${key.slice(0, key.lastIndexOf(":") + 1)}${encodeURIComponent(id)}`, value: id };
   }
   if (key === IDENTITY_BACKFILL_KEY) return null;
   const documentPrefix = readDocumentRecordPrefix(key);
-  if (documentPrefix !== null) {
-    const documentKey = decodeURIComponent(key.slice(documentPrefix.length));
-    const renamed = renameDocument(documentKey);
-    if (renamed === null) return null;
-    return { key: `${documentPrefix}${encodeURIComponent(renamed ?? documentKey)}`, value };
-  }
-  if (KEPT_KEYS.has(key) || KEPT_PREFIXES.some((prefix) => key.startsWith(prefix)))
-    return { key, value };
-  throw new UnknownIdentityRecord("The ledger holds a record no rename knows");
+  if (documentPrefix === null) return { key, value };
+  const documentKey = decodeURIComponent(key.slice(documentPrefix.length));
+  const renamed = renameDocument(documentKey);
+  if (renamed === null) return null;
+  return { key: `${documentPrefix}${encodeURIComponent(renamed ?? documentKey)}`, value };
 }

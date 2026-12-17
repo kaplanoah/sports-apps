@@ -1167,7 +1167,7 @@ test("a job keeps what it saves under keys the store's paths can't name, and wri
           await storage.put("story:b", { title: "B" });
           await storage.put("other", 1);
           const stories = await storage.list("story:");
-          await docs.write("news/feed", { count: stories.size, keys: [...stories.keys()] });
+          await docs.write("news/count", { count: stories.size, keys: [...stories.keys()] });
         },
       },
     },
@@ -1178,7 +1178,7 @@ test("a job keeps what it saves under keys the store's paths can't name, and wri
   await store.jobRuns.get("news");
 
   assert.deepEqual(await context.ctx.storage.get("job:news:story:a"), { title: "A" });
-  assert.deepEqual(await context.ctx.storage.get("news/feed"), {
+  assert.deepEqual(await context.ctx.storage.get("news/count"), {
     count: 2,
     keys: ["story:a", "story:b"],
   });

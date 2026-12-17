@@ -6,6 +6,7 @@ import {
   IDENTITY_MIGRATION_KEY,
   nameIdentityEntityPrefix,
   nameIdentityModeKey,
+  renameIdentityRecord,
 } from "../shared/worker/identity.js";
 import { nameProvenanceKey } from "../shared/worker/part-provenance.js";
 import { REMINDER_FACTS_KEY } from "../shared/worker/game-reminders.js";
@@ -263,9 +264,9 @@ test("a move a crash left unfinished waits a day rather than trying again at onc
 });
 
 /**
- * Each refusal leaves every record as it was, saying only what kind of record it met.
+ * Each refusal leaves every record as it was, saying only what kinds of record it met.
  * @param {ReturnType<typeof createDurableObjectContext>} context
- * @param {{ refusal: string, kind?: string }} expected
+ * @param {{ refusal: string, kinds?: string[] }} expected
  * @param {{ target?: "vendor" | "internal", rules?: object[] }} [options]
  */
 async function assertRefused(context, expected, options = {}) {
@@ -274,10 +275,10 @@ async function assertRefused(context, expected, options = {}) {
   const marker = await moveStore(context, options.target ?? "internal", options);
 
   assert.deepEqual(
-    { refusal: marker.refusal, kind: marker.kind, retryAt: marker.retryAt },
+    { refusal: marker.refusal, kinds: marker.kinds, retryAt: marker.retryAt },
     {
       refusal: expected.refusal,
-      kind: expected.kind,
+      kinds: expected.kinds,
       retryAt: new Date(NOW + 24 * HOUR_MS).toISOString(),
     },
   );
@@ -288,29 +289,87 @@ async function assertRefused(context, expected, options = {}) {
 test("a record no rule knows refuses the move, naming its kind without its IDs", async () => {
   await assertRefused(seedStore({ "lineups/2026-0123456789ab": {} }), {
     refusal: "unknown-record",
-    kind: "lineups/<n>-<h>",
+    kinds: ["lineups/<n>-<h>"],
   });
   await assertRefused(seedStore({ "identity:mystery:1": 1 }), {
     refusal: "unknown-record",
-    kind: "identity:mystery",
+    kinds: ["identity:mystery"],
+  });
+  await assertRefused(seedStore({ [`identity:candidate:${LEAGUE}:team:x`]: GAME }), {
+    refusal: "unknown-record",
+    kinds: ["identity:candidate"],
   });
 });
 
-test("a record naming a game the ledger lacks refuses the move", async () => {
+test("a ledger record no rename knows can't be renamed by itself either", () => {
+  const renames = { renameId: (_type, id) => id, renameDocument: () => undefined };
+  for (const key of ["identity:mystery:1", `identity:candidate:${LEAGUE}:team:x`])
+    assert.throws(() => renameIdentityRecord(key, GAME, renames), /no rename knows/);
+});
+
+test("a refusal for records no rule knows names every kind it met, each once, before any other refusal", async () => {
+  const context = seedStore({
+    [`games/${UNKNOWN_GAME}`]: { id: UNKNOWN_GAME },
+    "identity:mystery:1": 1,
+    "lineups/2026-0123456789ab": {},
+    "lineups/2025-ba9876543210": {},
+    "news/archive": {},
+  });
+  seedRecord(context.stored, "game", "g_0123456789ab", OTHER_GAME);
+
+  await assertRefused(context, {
+    refusal: "unknown-record",
+    kinds: ["identity:mystery", "lineups/<n>-<h>", "news/archive"],
+  });
+});
+
+test("a refusal names at most twenty kinds", async () => {
+  const records = Object.fromEntries(
+    Array.from({ length: 25 }, (_, index) => [`unknown-${String.fromCharCode(97 + index)}`, {}]),
+  );
+  const context = seedStore(records);
+
+  const marker = await moveStore(context, "internal");
+
+  assert.equal(marker.refusal, "unknown-record");
+  assert.deepEqual(marker.kinds, Object.keys(records).slice(0, 20));
+});
+
+test("documents only earlier releases kept go with the move", async () => {
+  const context = seedStore({ "news/feed": { stories: [] }, "news/topics": { topics: [] } });
+
+  assert.ok((await moveStore(context, "internal")).migratedAt);
+
+  assert.equal(context.stored.has("news/feed"), false);
+  assert.equal(context.stored.has("news/topics"), false);
+});
+
+test("a record naming a game the ledger lacks refuses the move, naming its kind", async () => {
+  const vendorOnly = seedStore();
+  vendorOnly.stored.set(nameVendorKey("game", OTHER_GAME), {
+    internalId: OTHER_GAME,
+    type: "game",
+    league: LEAGUE,
+    vendor: LEAGUE,
+    vendorId: OTHER_GAME,
+  });
+  await assertRefused(vendorOnly, { refusal: "unmapped-record", kinds: ["identity:vendor"] });
   await assertRefused(seedStore({ [`games/${UNKNOWN_GAME}`]: { id: UNKNOWN_GAME } }), {
     refusal: "unmapped-record",
-    kind: "games/<h>",
+    kinds: ["games/<h>"],
   });
   await assertRefused(seedStore({ [REMINDER_FACTS_KEY]: { games: [{ id: UNKNOWN_GAME }] } }), {
     refusal: "unmapped-record",
-    kind: "push:reminder-games",
+    kinds: ["push:reminder-games"],
   });
 });
 
-test("a ledger whose entities don't each hold one league ID refuses the move", async () => {
+const ENTITY_KINDS = ["identity:entity"];
+
+test("a ledger whose entities don't each hold one league ID refuses the move, naming the ledger's entities", async () => {
   const minted = seedStore();
   seedRecord(minted.stored, "game", "g_0123456789ab", OTHER_GAME);
-  await assertRefused(minted, { refusal: "unmapped-record" });
+  await assertRefused(minted, { refusal: "unmapped-record", kinds: ENTITY_KINDS });
 
   const unnamed = createDurableObjectContext();
   unnamed.stored.set(MODE_KEY, "internal");
@@ -320,22 +379,34 @@ test("a ledger whose entities don't each hold one league ID refuses the move", a
     type: "game",
     vendors: {},
   });
-  await assertRefused(unnamed, { refusal: "unmapped-record" }, { target: "vendor" });
+  await assertRefused(
+    unnamed,
+    { refusal: "unmapped-record", kinds: ENTITY_KINDS },
+    { target: "vendor" },
+  );
 
   const shared = createDurableObjectContext();
   shared.stored.set(MODE_KEY, "internal");
   seedRecord(shared.stored, "game", "g_0123456789ab", GAME);
   seedRecord(shared.stored, "game", "g_ba9876543210", GAME);
-  await assertRefused(shared, { refusal: "duplicate-record" }, { target: "vendor" });
+  await assertRefused(
+    shared,
+    { refusal: "duplicate-record", kinds: ENTITY_KINDS },
+    { target: "vendor" },
+  );
 
   const named = seedStore({ [MODE_KEY]: "internal" });
-  await assertRefused(named, { refusal: "unmapped-record" }, { target: "vendor" });
+  await assertRefused(
+    named,
+    { refusal: "unmapped-record", kinds: ENTITY_KINDS },
+    { target: "vendor" },
+  );
 });
 
-test("two records the move would keep under one key refuse it", async () => {
+test("two records the move would keep under one key refuse it, naming the second", async () => {
   const context = seedStore({ "games/a": { id: GAME }, "games/b": { id: GAME } });
 
-  await assertRefused(context, { refusal: "duplicate-record" });
+  await assertRefused(context, { refusal: "duplicate-record", kinds: ["games/b"] });
 });
 
 test("a document's provenance moves with it, and one a rule can't follow refuses the move", async () => {
@@ -355,7 +426,7 @@ test("a document's provenance moves with it, and one a rule can't follow refuses
       [`games/${GAME}`]: { id: GAME },
       [nameProvenanceKey(`games/${GAME}`)]: provenance,
     }),
-    { refusal: "unknown-document", kind: "games/<h>" },
+    { refusal: "unknown-document", kinds: ["games/<h>"] },
   );
   const inPlace = {
     matches: (key) => key === "seasons/2026",
@@ -369,7 +440,7 @@ test("a document's provenance moves with it, and one a rule can't follow refuses
       "seasons/2026": { games: [GAME] },
       [nameProvenanceKey("seasons/2026")]: provenance,
     }),
-    { refusal: "unknown-document", kind: "seasons/<n>" },
+    { refusal: "unknown-document", kinds: ["seasons/<n>"] },
     { rules: [inPlace] },
   );
 });
@@ -402,19 +473,72 @@ test("a store too large to move in one transaction refuses the move", async () =
   await assertRefused(seedStore(records), { refusal: "too-large" }, options);
 });
 
-test("a rule that fails refuses the move, and a failed write is saved and thrown", async () => {
+/**
+ * Asserts a move fails: it saves the failure, naming the record it stopped at, leaves every record
+ * as it was, and throws the error, which the store logs.
+ * @param {ReturnType<typeof seedStore>} context
+ * @param {{ kinds: string[], error: RegExp | Function }} expected
+ * @param {{ rules?: object[] }} [options]
+ */
+async function assertFailed(context, expected, options = {}) {
+  const records = listRecords(context.stored);
+
+  await assert.rejects(moveStore(context, "internal", options), expected.error);
+
+  const { refusal, kinds, retryAt } = readMarker(context);
+  assert.deepEqual(
+    { refusal, kinds, retryAt },
+    {
+      refusal: "failed",
+      kinds: expected.kinds,
+      retryAt: new Date(NOW + 24 * HOUR_MS).toISOString(),
+    },
+  );
+  assert.deepEqual(listRecords(context.stored), records);
+}
+
+test("a rename that fails saves the move as failed, naming its record, and throws its error", async () => {
   const failing = {
     matches: (key) => key === "live/current",
     rename: () => {
       throw new Error("a rule's bug");
     },
   };
-  await assertRefused(
+  await assertFailed(
     seedStore({ "live/current": { season: 2026 } }),
-    { refusal: "failed", kind: "live/current" },
+    { kinds: ["live/current"], error: /a rule's bug/ },
     { rules: [failing] },
   );
 
+  const untyped = seedStore();
+  const { type, ...vendorRecord } = untyped.stored.get(nameVendorKey("game", GAME));
+  untyped.stored.set(nameVendorKey(type, GAME), vendorRecord);
+  await assertFailed(untyped, { kinds: ["identity:vendor"], error: TypeError });
+
+  const unreadable = {
+    matches: (key) => key === "seasons/2026",
+    rename: (key, season, ids) => ({
+      key,
+      value: { ...season, games: season.games.map(ids.game) },
+    }),
+    parts: {
+      readParts: () => {
+        throw new Error("a part's bug");
+      },
+      renamePart: (name) => name,
+    },
+  };
+  await assertFailed(
+    seedStore({
+      "seasons/2026": { games: [GAME] },
+      [nameProvenanceKey("seasons/2026")]: { parts: {} },
+    }),
+    { kinds: ["seasons/<n>"], error: /a part's bug/ },
+    { rules: [unreadable] },
+  );
+});
+
+test("a failed write is saved and thrown", async () => {
   const context = seedStore();
   const records = listRecords(context.stored);
   const { storage } = context.ctx;

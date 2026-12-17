@@ -32,8 +32,8 @@ const NIGHT_DELAY_MS = 60 * MINUTE_MS;
 const LABEL_BATCH = 12;
 const MAX_CARDS = 60;
 export const NEWS_CARDS_KEY = "news/cards";
-// A document no page reads, removed from any store that still keeps it.
-const OLD_TOPICS_KEY = "news/topics";
+/** Documents earlier releases kept for the news, which a store removes. */
+export const RETIRED_NEWS_KEYS = ["news/topics", "news/feed"];
 const STATUS_KEY = "news/status";
 export const NEWS_RULES_KEY = "rules";
 export const NEWS_STORY_PREFIX = "story:";
@@ -419,7 +419,7 @@ async function saveCards(docs, shownCards, frames) {
   }));
   const stored = await docs.read(NEWS_CARDS_KEY);
   if (!isSameJson(stored?.cards, cards)) await docs.write(NEWS_CARDS_KEY, { cards });
-  if (await docs.read(OLD_TOPICS_KEY)) await docs.remove(OLD_TOPICS_KEY);
+  for (const key of RETIRED_NEWS_KEYS) if (await docs.read(key)) await docs.remove(key);
 }
 
 async function readRecentUsage(storage, now) {

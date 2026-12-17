@@ -292,13 +292,15 @@ test("when Claude's prompt changes, every story it judged is judged again", asyn
   assert.deepEqual(listAskedTitles(requests), listAskedTitles(firstRequests));
 });
 
-test("the topics a store kept before are removed", async () => {
+test("the documents earlier releases kept for the news are removed", async () => {
   const { docs, runJob } = createRun();
   await docs.write("news/topics", { topics: [] });
+  await docs.write("news/feed", { stories: [] });
 
   await runJob(createFetch());
 
   assert.equal(docs.stored.has("news/topics"), false);
+  assert.equal(docs.stored.has("news/feed"), false);
 });
 
 test("the status counts each day's calls and tokens and the run's requests, each call to the claude service too, and names the feeds that didn't answer", async () => {
