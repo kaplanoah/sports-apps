@@ -8,6 +8,40 @@ import { SEASONS_COLLECTION } from "../page/store-path.js";
 
 const PAST_RETRY_MS = 60 * 60 * 1000;
 
+// When the store's last update ran, how long it said to wait, and when the next is due, under a key
+// the store's paths can't name.
+export const SCHEDULE_KEY = "poll:schedule";
+
+/**
+ * When a job's next run is due.
+ * @param {string} name
+ */
+export const nameJobDueKey = (name) => `job-due:${name}`;
+
+/**
+ * Where the store marks a job's run as under way, until it ends.
+ * @param {string} name
+ */
+export const nameRunningKey = (name) => `job-running:${name}`;
+
+/**
+ * Where a job's storage keeps a detail service's count.
+ * @param {string} name
+ */
+export const nameCountKey = (name) => `count:${name}`;
+
+// Where a job keeps when it may next try to fill each past season.
+export const PAST_RETRY_PREFIX = "past-retry:";
+
+/** @param {number} season */
+const namePastRetryKey = (season) => `${PAST_RETRY_PREFIX}${season}`;
+
+/**
+ * The storage key a background job keeps one of its own values under.
+ * @param {string} job @param {string} key
+ */
+export const nameJobKey = (job, key) => `job:${job}:${key}`;
+
 /**
  * @param {Pick<JobContext, "storage" | "now">} context
  * @param {number} season
@@ -15,7 +49,7 @@ const PAST_RETRY_MS = 60 * 60 * 1000;
  * @returns {Promise<boolean>} whether a fill was attempted
  */
 export async function tryPastSeason({ storage, now }, season, fill) {
-  const key = `past-retry:${season}`;
+  const key = namePastRetryKey(season);
   if (((await storage.get(key)) ?? -Infinity) > now()) return false;
   try {
     if (await fill()) await storage.delete(key);

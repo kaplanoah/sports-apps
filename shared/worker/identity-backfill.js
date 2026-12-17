@@ -15,6 +15,7 @@ import {
   IDENTITY_PREFIX_END,
   IDENTITY_COVERAGE_KEY,
   IDENTITY_BACKFILL_KEY,
+  IDENTITY_WORK_KEY,
   saveIdentitySourceProblems,
   saveIdentityError,
   saveIdentitySourceRejections,
@@ -26,7 +27,6 @@ export const IDENTITY_WORK_PER_RUN = 20;
 export const IDENTITY_WORK_PER_DAY = 10_000;
 export const IDENTITY_WORK_INTERVAL_MS = 60_000;
 const DAY_MS = 24 * 60 * 60 * 1000;
-const WORK_KEY = `${IDENTITY_PREFIX}work`;
 const MAX_CANDIDATE_BYTES = 512 * 1024;
 const RETRY_DELAY_MS = 60_000;
 const MAX_RETRY_MS = 60 * 60 * 1000;
@@ -142,11 +142,11 @@ export function createIdentityBackfill(storage, options, now) {
     const at = now();
     return storage.transaction(async (transaction) => {
       if (!isActive()) return false;
-      const previous = await transaction.get(WORK_KEY);
+      const previous = await transaction.get(IDENTITY_WORK_KEY);
       const budget = chooseWorkAllowance(previous, at);
       if (budget.nextAt > at || budget.used + IDENTITY_WORK_PER_RUN > IDENTITY_WORK_PER_DAY)
         return false;
-      await transaction.put(WORK_KEY, {
+      await transaction.put(IDENTITY_WORK_KEY, {
         day: budget.day,
         used: budget.used + IDENTITY_WORK_PER_RUN,
         nextAt: at + IDENTITY_WORK_INTERVAL_MS,
@@ -489,7 +489,7 @@ export function createIdentityBackfill(storage, options, now) {
       progress?.version === IDENTITY_AUDIT_VERSION &&
       (progress?.coverageRevision ?? null) === coverageRevision;
     const complete = !!progress?.complete && current;
-    const allowance = await storage.get(WORK_KEY);
+    const allowance = await storage.get(IDENTITY_WORK_KEY);
     return {
       checks: {
         verified:

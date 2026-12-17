@@ -50,6 +50,27 @@ export async function describePartOrigins(parts, sources, at) {
 }
 
 /**
+ * The provenance of a document whose parts were renamed: each origin moves to its part's new name,
+ * kept only while it still names the value it named before the rename, with the digest of that
+ * value as the renamed document holds it.
+ * @param {DocumentProvenance} provenance
+ * @param {{ from: Record<string, unknown>, to: Record<string, unknown>, renamePart: (name: string) => string }} rename
+ *   the document's parts before and after the rename, and each part's new name
+ * @returns {Promise<DocumentProvenance>}
+ */
+export async function renamePartOrigins(provenance, { from, to, renamePart }) {
+  /** @type {DocumentProvenance["parts"]} */
+  const parts = {};
+  for (const [name, origin] of Object.entries(provenance.parts)) {
+    if (!(await readPartOrigin(provenance, name, from[name]))) continue;
+    const renamed = renamePart(name);
+    if (to[renamed] === undefined) continue;
+    parts[renamed] = { ...origin, digest: await digestPart(to[renamed]) };
+  }
+  return { parts };
+}
+
+/**
  * The provenance once a write's origins apply over the saved one. A part whose source and value
  * are unchanged keeps the time it first took them; a part set to undefined loses its origin.
  * @param {DocumentProvenance | null} provenance

@@ -6,6 +6,7 @@ import { respondError, respondJson } from "./responses.js";
 export const DETAIL_REUSE_MS = 5000;
 export const DETAIL_RETENTION_MS = 7 * 24 * 60 * 60 * 1000;
 export const MAX_DETAIL_ANSWERS = 100;
+export const DETAIL_READS_JOB = "details";
 export const DETAIL_ANSWER_PREFIX = "detail-answer:";
 
 /**

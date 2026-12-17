@@ -59,8 +59,18 @@ const STATUS_KEY = "highlights/status";
  * @property {number} [version] how the league reads a game's highlights, raised when that changes
  */
 
+export const HIGHLIGHT_READS_PREFIX = "highlight-reads:";
+export const HISTORY_READS_PREFIX = "history-highlight-reads:";
+export const HIGHLIGHTS_FILLED_PREFIX = "highlights-filled:";
+
 /** @param {number} season */
-const nameReadsKey = (season) => `highlight-reads:${season}`;
+const nameHighlightReadsKey = (season) => `${HIGHLIGHT_READS_PREFIX}${season}`;
+
+/** @param {number} season */
+const nameHistoryReadsKey = (season) => `${HISTORY_READS_PREFIX}${season}`;
+
+/** @param {number} season */
+const nameHighlightsFilledKey = (season) => `${HIGHLIGHTS_FILLED_PREFIX}${season}`;
 
 /**
  * When the game ended, in milliseconds.
@@ -165,7 +175,7 @@ export function createHighlightsJob(league) {
     const finals = await league.listFinals(context);
     if (!finals) return;
     await league.forgetOtherSeasons?.(context, finals.season);
-    const readsKey = nameReadsKey(finals.season);
+    const readsKey = nameHighlightReadsKey(finals.season);
     /** @type {Record<string, HighlightsRead>} */
     const stored = (await context.storage.get(readsKey)) ?? {};
     const reads = Object.fromEntries(
@@ -230,11 +240,11 @@ export function createHistoricalHighlightsJob(league) {
   }
 
   async function keepHistoricalSeason(context, season) {
-    const filledKey = `highlights-filled:${season}`;
+    const filledKey = nameHighlightsFilledKey(season);
     const revision = await league.readSeasonRevision(context, season);
     const completed = { version, revision };
     if (revision !== null && isSameJson(await context.storage.get(filledKey), completed)) return;
-    const readsKey = `history-highlight-reads:${season}`;
+    const readsKey = nameHistoryReadsKey(season);
     const stored = (await context.storage.get(readsKey)) ?? {};
     const reads = { ...stored };
     const games = await league.listSeasonFinals(context, season);

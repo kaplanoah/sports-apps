@@ -1,0 +1,179 @@
+// How each document the WNBA's store keeps names its games and players, so the store can move them
+// to the IDs another ID mode names them by. The shared catalog names what every store keeps.
+import {
+  renameRecordGames,
+  renameScheduleGames,
+  SEASON_RECORD_PARTS,
+  SEASON_SCHEDULE_PARTS,
+} from "../../../../shared/worker/basketball-documents.js";
+import { nameStoredFeedKey } from "../../../../shared/worker/feed-keeper.js";
+import {
+  keep,
+  readJobInnerKey,
+  readRecordKey,
+  renameKeys,
+} from "../../../../shared/worker/identity-migration.js";
+import { nameEspnMatchKey } from "./adapters/lead.js";
+import { nameHighlightsKey } from "./adapters/highlights.js";
+import { nameNumbersKey } from "./adapters/player.js";
+import { GAME_ENDS_KEY, renameGameEnds } from "./game-ends.js";
+import { ALL_FILLED_KEY, FILLED_PREFIX } from "./player-updater.js";
+import { nameGameDetailsKey } from "./store-docs.js";
+
+/** @typedef {import("../../../../shared/worker/identity-migration.js").StoreRecordRename} StoreRecordRename */
+/** @typedef {import("../../../../shared/worker/identity-migration.js").RecordIds} RecordIds */
+
+/**
+ * Whether a key matches a pattern, from its start to its end.
+ * @param {RegExp} pattern
+ */
+const matchesWhole = (pattern) => {
+  const whole = new RegExp(`^(?:${pattern.source})$`);
+  return (/** @type {string} */ key) => whole.test(key);
+};
+
+/**
+ * The season and player a player's numbers are kept under, or null for another key.
+ * @param {string} key
+ */
+function readPlayerNumbersKey(key) {
+  const match = /^players\/(\d{4})-(.+)$/s.exec(key);
+  return match && { season: Number(match[1]), playerId: match[2] };
+}
+
+/**
+ * Each record of a list under the ID it takes.
+ * @param {any[]} records
+ * @param {(id: string) => string | null} renameId
+ */
+const renameListIds = (records, renameId) =>
+  records.map((record) => ({ ...record, id: renameId(record.id) }));
+
+/**
+ * A document whose `players` list names players, with each under the ID she takes.
+ * @type {StoreRecordRename["rename"]}
+ */
+const renamePlayerList = (key, value, ids) => ({
+  key,
+  value: { ...value, players: renameListIds(value.players, ids.player) },
+});
+
+/** @type {StoreRecordRename["rename"]} */
+const renameSeason = (key, value, ids) => {
+  const record = renameRecordGames(value, ids);
+  return {
+    key,
+    value: record.leaders
+      ? { ...record, leaders: renameListIds(record.leaders, ids.player) }
+      : record,
+  };
+};
+
+/** @type {StoreRecordRename["rename"]} */
+const renameSchedule = (key, value, ids) => ({ key, value: renameScheduleGames(value, ids) });
+
+/** @type {StoreRecordRename["rename"]} */
+const renamePlayerNumbers = (key, value, ids) => {
+  const { season, playerId } = /** @type {{ season: number, playerId: string }} */ (
+    readPlayerNumbersKey(key)
+  );
+  return {
+    key: nameNumbersKey(season, /** @type {string} */ (ids.player(playerId))),
+    value: {
+      ...value,
+      lastGame: value.lastGame && { ...value.lastGame, gameId: ids.game(value.lastGame.gameId) },
+      playoffPoints: renameKeys(value.playoffPoints, ids.game),
+    },
+  };
+};
+
+/** @type {StoreRecordRename["rename"]} */
+const renameOvertimes = (key, value, ids) => ({
+  key,
+  value: { ...value, games: renameKeys(value.games, ids.game) },
+});
+
+// A box score's player the ledger doesn't know has no sheet to open, as one ESPN's box score names
+// whom the season's list of players doesn't.
+/** @param {any} side @param {RecordIds} ids */
+const renameBoxScoreSide = (side, ids) => ({
+  ...side,
+  players: side.players.map((/** @type {any} */ player) => ({
+    ...player,
+    id: player.id === null ? null : ids.find("player", String(player.id)),
+  })),
+});
+
+/** @type {StoreRecordRename["rename"]} */
+const renameGameDetails = (key, value, ids) => {
+  const id = /** @type {string} */ (ids.game(key.slice(nameGameDetailsKey("").length)));
+  const { boxScore } = value;
+  return {
+    key: nameGameDetailsKey(id),
+    value: {
+      ...value,
+      boxScore: boxScore && {
+        ...boxScore,
+        id,
+        away: renameBoxScoreSide(boxScore.away, ids),
+        home: renameBoxScoreSide(boxScore.home, ids),
+      },
+    },
+  };
+};
+
+/**
+ * A document kept under its game's ID that also names it in its own `id`.
+ * @param {(id: string) => string} nameKey
+ * @returns {StoreRecordRename["rename"]}
+ */
+const renameGameDocument = (nameKey) => (key, value, ids) => {
+  const id = /** @type {string} */ (ids.game(key.slice(nameKey("").length)));
+  return { key: nameKey(id), value: { ...value, id } };
+};
+
+/**
+ * Whether a key is a document of a collection kept under a game's ID.
+ * @param {(id: string) => string} nameKey
+ */
+const matchesGameKey = (nameKey) => {
+  const collection = nameKey("").slice(0, -1);
+  return (/** @type {string} */ key) => readRecordKey(collection, "game", key) !== null;
+};
+
+/** @type {StoreRecordRename["rename"]} */
+const renameKeptGameEnds = (key, value, ids) => ({
+  key,
+  value: renameGameEnds(value, (id) => ids.find("game", id)),
+});
+
+/**
+ * Every document the WNBA's store keeps beyond the shared catalog, and how it takes other IDs.
+ * @type {StoreRecordRename[]}
+ */
+export const WNBA_RECORD_RENAMES = [
+  { matches: matchesWhole(/seasons\/\d{4}/), rename: renameSeason, parts: SEASON_RECORD_PARTS },
+  {
+    matches: matchesWhole(/schedules\/\d{4}/),
+    rename: renameSchedule,
+    parts: SEASON_SCHEDULE_PARTS,
+  },
+  { matches: matchesWhole(/averages\/\d{4}/), rename: renamePlayerList },
+  { matches: matchesWhole(/player-index\/\d{4}/), rename: renamePlayerList },
+  { matches: matchesWhole(/rosters\/\d{4}-[A-Z]+/), rename: renamePlayerList },
+  { matches: (key) => readPlayerNumbersKey(key) !== null, rename: renamePlayerNumbers },
+  { matches: matchesWhole(/overtimes\/\d{4}/), rename: renameOvertimes },
+  { matches: matchesWhole(/ranks\/\d{4}/), rename: keep },
+  { matches: matchesWhole(/meetings\/\d{4}-[A-Z]+-[A-Z]+/), rename: keep },
+  { matches: matchesGameKey(nameGameDetailsKey), rename: renameGameDetails },
+  { matches: matchesGameKey(nameHighlightsKey), rename: renameGameDocument(nameHighlightsKey) },
+  { matches: matchesGameKey(nameEspnMatchKey), rename: renameGameDocument(nameEspnMatchKey) },
+  { matches: (key) => key === nameStoredFeedKey(GAME_ENDS_KEY), rename: renameKeptGameEnds },
+  {
+    matches: (key) => {
+      const inner = readJobInnerKey(key);
+      return inner !== null && (inner === ALL_FILLED_KEY || inner.startsWith(FILLED_PREFIX));
+    },
+    rename: keep,
+  },
+];

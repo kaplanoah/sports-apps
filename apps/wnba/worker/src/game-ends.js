@@ -1,5 +1,6 @@
 import { isSameJson } from "#shared/compare.js";
 import { createMemoryStorage } from "../../../../shared/worker/feed-keeper.js";
+import { renameKeys } from "../../../../shared/worker/identity-migration.js";
 
 // When each game ended, to the second. The league's feeds don't say, so a game seen live and then
 // final is looked up in ESPN's summary, which logs the time of its last play once ESPN has caught
@@ -10,9 +11,22 @@ const RETRY_MS = 2 * 60 * 1000;
 const GIVE_UP_MS = 30 * 60 * 1000;
 // An ending this old is long settled, so it's let go.
 const FORGET_MS = 24 * 60 * 60 * 1000;
-const STORAGE_KEY = "game-ends";
+export const GAME_ENDS_KEY = "game-ends";
 
 /** @typedef {{ finishedAt: number, triedAt: number, end: string | null }} Ending */
+/** @typedef {{ liveIds: string[], endings: Record<string, Ending> }} GameEndsState */
+
+/**
+ * The games watched for their ends under the IDs they take. One the ledger lacks is forgotten, so
+ * its end, if it hasn't one yet, is when the store found it final.
+ * @param {GameEndsState} state
+ * @param {(id: string) => string | null} renameGame
+ * @returns {GameEndsState}
+ */
+export const renameGameEnds = ({ liveIds, endings }, renameGame) => ({
+  liveIds: liveIds.flatMap((id) => renameGame(id) ?? []),
+  endings: renameKeys(endings, renameGame),
+});
 
 /**
  * @param {object} options
@@ -21,13 +35,13 @@ const STORAGE_KEY = "game-ends";
  * @param {import("../../../../shared/worker/feed-keeper.js").FeedStorage} [options.storage]
  */
 export function createGameEnds({ loadEndTime, now, storage = createMemoryStorage() }) {
-  /** @returns {Promise<{ liveIds: string[], endings: Record<string, Ending> }>} */
+  /** @returns {Promise<GameEndsState>} */
   async function readState() {
-    return (await storage.get(STORAGE_KEY)) ?? { liveIds: [], endings: {} };
+    return (await storage.get(GAME_ENDS_KEY)) ?? { liveIds: [], endings: {} };
   }
 
   /**
-   * @param {{ liveIds: string[], endings: Record<string, Ending> }} state
+   * @param {GameEndsState} state
    * @param {any[]} games
    */
   function noteFinishes({ liveIds, endings }, games) {
@@ -72,7 +86,7 @@ export function createGameEnds({ loadEndTime, now, storage = createMemoryStorage
       const state = noteFinishes(structuredClone(saved), games);
       const due = games.filter((game) => isDueForLookup(state.endings[game.id]));
       await Promise.all(due.map((game) => lookUpEnd(game, state.endings[game.id])));
-      if (!isSameJson(saved, state)) await storage.put(STORAGE_KEY, state);
+      if (!isSameJson(saved, state)) await storage.put(GAME_ENDS_KEY, state);
       return new Map(
         games.flatMap((game) => {
           const end = state.endings[game.id]?.end;

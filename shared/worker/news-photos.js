@@ -18,7 +18,7 @@ const CLAUDE_TIMEOUT_MS = 30e3;
 // The newest cards' photos come first, so a run after a long gap still frames what's on top.
 const PHOTOS_PER_RUN = 24;
 const MAX_TRIES = 3;
-const KEY_PREFIX = "photo:";
+export const PHOTO_KEY_PREFIX = "photo:";
 const PROMPT = `You frame news photos for a sports app, which shows each photo in a wide frame that cuts off some of its top and bottom. Find the photo's subject: the people the photo is about, from the top of the highest head to the bottom of what matters most, like the ball in play or a player's hands, leaving out the crowd, the floor, and anyone at the edges.
 
 Answer with subjectTop and subjectBottom, each a percentage of the photo's height down from its top edge, from 0 at the top to 100 at the bottom.`;
@@ -156,7 +156,7 @@ async function readSpots(context, frames) {
  * @returns {Promise<Map<string, { key: string, frame: PhotoFrame }>>}
  */
 async function readKeptFrames(storage) {
-  const stored = await storage.list(KEY_PREFIX);
+  const stored = await storage.list(PHOTO_KEY_PREFIX);
   return new Map([...stored].map(([key, frame]) => [frame.url, { key, frame }]));
 }
 
@@ -191,7 +191,7 @@ export async function frameNewsPhotos({ storage, ...context }, urls) {
   const unspotted = [...frames.values()].filter(needsSpot).slice(0, PHOTOS_PER_RUN);
   keepReads(await readSpots(context, unspotted));
   for (const { frame } of reads.values())
-    await storage.put(`${KEY_PREFIX}${await hashText(frame.url)}`, frame);
+    await storage.put(`${PHOTO_KEY_PREFIX}${await hashText(frame.url)}`, frame);
   const failed = [...reads.values()].filter((read) => read.failed).length;
   return { frames, framed: reads.size - failed, failed };
 }

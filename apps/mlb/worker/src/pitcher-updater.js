@@ -34,6 +34,7 @@ import {
   createSavedDocs,
   createVersionForgetter,
   listPastSeasons,
+  nameCountKey,
   nameVersionedKey,
 } from "../../../../shared/worker/background-job.js";
 import { createFeedKeeper, isPlayerReadDue } from "../../../../shared/worker/feed-keeper.js";
@@ -43,7 +44,7 @@ import {
   readJobFeed,
   runWithStatus,
 } from "../../../../shared/worker/job-status.js";
-import { nameCountKey, LEAGUE_READS_COUNT } from "../../../../shared/worker/season-store.js";
+import { LEAGUE_READS_COUNT } from "../../../../shared/worker/season-store.js";
 import { readCurrentSeason } from "../../../../shared/worker/store-reads.js";
 
 // Keeps what the matchup sheet shows, so a tap reads only the store and never waits on MLB. Each

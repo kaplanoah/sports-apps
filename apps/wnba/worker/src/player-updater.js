@@ -9,6 +9,7 @@ import {
   createPerStoreJob,
   createSavedDocs,
   listPastSeasons,
+  nameCountKey,
 } from "../../../../shared/worker/background-job.js";
 import { createFeedKeeper } from "../../../../shared/worker/feed-keeper.js";
 import {
@@ -17,7 +18,7 @@ import {
   readJobFeed,
   runWithStatus,
 } from "../../../../shared/worker/job-status.js";
-import { nameCountKey, LEAGUE_READS_COUNT } from "../../../../shared/worker/season-store.js";
+import { LEAGUE_READS_COUNT } from "../../../../shared/worker/season-store.js";
 import { isStillPlaying } from "../../page/js/series.js";
 import { TEAMS } from "../../page/js/teams.js";
 import {
@@ -165,8 +166,10 @@ const countFeedReads = (feeds, name, fetchImpl) => async (input, init) => {
   }
 };
 
+export const FILLED_PREFIX = "filled:";
+
 /** @param {number} season */
-const nameFilledKey = (season) => `filled:${season}`;
+const nameFilledKey = (season) => `${FILLED_PREFIX}${season}`;
 // What a filled season was kept with, its columns and the documents saved from them, so one
 // filled with fewer is filled again.
 const FILLED_WITH = [
@@ -176,7 +179,7 @@ const FILLED_WITH = [
 // Says every past season was filled with these, and has its list of players, while this one was
 // current, so a run lists the store's seasons again only once the store moves on, which makes the
 // current season a past one, or the sheets come to read more.
-const ALL_FILLED_KEY = "allFilled";
+export const ALL_FILLED_KEY = "allFilled";
 /** @param {number} current */
 const describeAllFilled = (current) => `${current} ${FILLED_WITH} player-index`;
 

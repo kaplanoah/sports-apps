@@ -1,0 +1,357 @@
+// Moving a store's records to another ID mode: every stored record that names a game or player by
+// the mode it leaves takes the ID the ledger gives it in the mode it enters, in one transaction with
+// the ledger's own entries and the store's ID mode, so readers, ingestion and preparation switch
+// together. Every stored key must match a rule, so a record no rule knows refuses the move rather
+// than keeping an ID no reader resolves.
+import { isSameJson } from "../page/compare.js";
+import { isMintedId, isRecordId, isStoreDocumentPath } from "../page/store-path.js";
+import { nameProvenanceKey, renamePartOrigins } from "./part-provenance.js";
+import {
+  IDENTITY_MIGRATION_KEY,
+  IDENTITY_PREFIX,
+  isIdentityEntityKey,
+  mintIdentityId,
+  nameIdentityModeKey,
+  renameIdentityRecord,
+  UnknownIdentityRecord,
+} from "./identity.js";
+
+/** The most keys a store may hold for its move to finish in one transaction. */
+export const MIGRATION_KEY_LIMIT = 50_000;
+const LIST_LIMIT = 1_000;
+const WRITE_BATCH = 128;
+const HOUR_MS = 60 * 60 * 1000;
+const COVERAGE_RETRY_MS = HOUR_MS;
+const REFUSAL_RETRY_MS = 24 * HOUR_MS;
+const PROVENANCE_PREFIX = nameProvenanceKey("");
+const RECORD_TYPES = /** @type {const} */ (["game", "player"]);
+
+/**
+ * Why a move can't finish, named without any stored value, since health shows it.
+ */
+class MigrationRefusal extends Error {
+  /** @param {string} reason @param {string | null} [kind] @param {ErrorOptions} [options] */
+  constructor(reason, kind = null, options = undefined) {
+    super(reason, options);
+    this.reason = reason;
+    this.kind = kind;
+  }
+}
+
+/**
+ * @typedef {object} RecordIds the ID each record takes in the mode a move enters
+ * @property {(id: string | null) => string | null} game a game's, refusing one the ledger lacks
+ * @property {(id: string | null) => string | null} player a player's, refusing one the ledger lacks
+ * @property {(type: "game" | "player", id: string) => string | null} find a record's, or null
+ *   for one the ledger lacks, for what the store can read again
+ */
+
+/**
+ * @typedef {object} RecordParts how a document's parts read and take new names, for its provenance
+ * @property {(document: any) => Record<string, unknown>} readParts
+ * @property {(name: string, ids: RecordIds) => string} renamePart
+ */
+
+/**
+ * @typedef {object} StoreRecordRename
+ * @property {(key: string) => boolean} matches
+ * @property {(key: string, value: any, ids: RecordIds) => { key: string, value: any } | null} rename
+ *   the record as the new mode keeps it, or null to drop it
+ * @property {RecordParts} [parts]
+ */
+
+/** @type {StoreRecordRename["rename"]} */
+export const keep = (key, value) => ({ key, value });
+
+/** @type {StoreRecordRename["rename"]} */
+export const drop = () => null;
+
+/**
+ * A record whose keys name records, with each key renamed, and an entry whose key renames to null
+ * left out.
+ * @param {Record<string, any>} record
+ * @param {(key: string) => string | null} renameKey
+ */
+export function renameKeys(record, renameKey) {
+  return Object.fromEntries(
+    Object.entries(record).flatMap(([key, value]) => {
+      const renamed = renameKey(key);
+      return renamed === null ? [] : [[renamed, value]];
+    }),
+  );
+}
+
+/**
+ * The ID a document in a collection is kept under, or null for a key that names no such record.
+ * @param {string} collection @param {"game" | "player"} type @param {string} key
+ */
+export function readRecordKey(collection, type, key) {
+  if (!isStoreDocumentPath(key)) return null;
+  const [keyCollection, id] = key.split("/");
+  return keyCollection === collection && isRecordId(type, id) ? id : null;
+}
+
+/**
+ * What a background job keeps under its own key, whatever the job is named, or null for a key no
+ * job keeps.
+ * @param {string} key
+ */
+export function readJobInnerKey(key) {
+  const match = /^job:[^:]+:(.*)$/s.exec(key);
+  return match ? match[1] : null;
+}
+
+/**
+ * A key with its hexadecimal runs and numbers masked, so a refusal names the kind of record it
+ * met without naming the record.
+ * @param {string} key
+ */
+const maskKey = (key) => key.replace(/[0-9a-f]{8,}/gi, "<h>").replace(/\d+/g, "<n>");
+
+const nameLedgerKind = (key) => `identity:${key.slice(IDENTITY_PREFIX.length).split(":")[0]}`;
+
+/**
+ * Each record's ID in the mode a move enters, by its ID in the mode it leaves, from the ledger's
+ * entities: a minted one for each record named by the league's ID, or the league's ID for each
+ * record named by a minted one.
+ * @param {[string, any][]} entities
+ * @param {object} move
+ * @param {string} move.vendor
+ * @param {"vendor" | "internal"} move.target
+ */
+function mapEntityIds(entities, { vendor, target }) {
+  const maps = { game: new Map(), player: new Map() };
+  const taken = new Set();
+  for (const [, entity] of entities) {
+    const vendorId = entity.vendors?.[vendor];
+    const map = maps[entity.type];
+    if (!map || typeof vendorId !== "string") throw new MigrationRefusal("unmapped-record");
+    if (target === "internal") {
+      if (entity.id !== vendorId || isMintedId(entity.type, entity.id))
+        throw new MigrationRefusal("unmapped-record");
+      map.set(entity.id, mintUnusedId(entity.type, taken));
+    } else {
+      if (!isMintedId(entity.type, entity.id)) throw new MigrationRefusal("unmapped-record");
+      map.set(entity.id, vendorId);
+    }
+  }
+  return maps;
+}
+
+/** @param {"game" | "player"} type @param {Set<string>} taken */
+function mintUnusedId(type, taken) {
+  let id = mintIdentityId(type);
+  while (taken.has(id)) id = mintIdentityId(type);
+  taken.add(id);
+  return id;
+}
+
+/**
+ * @param {{ game: Map<string, string>, player: Map<string, string> }} maps
+ * @returns {RecordIds & { rename: (type: "game" | "player", id: string) => string }}
+ */
+function createRecordIds(maps) {
+  const find = (type, id) => maps[type].get(id) ?? null;
+  const rename = (type, id) => {
+    const renamed = find(type, id);
+    if (renamed === null) throw new MigrationRefusal("unmapped-record");
+    return renamed;
+  };
+  return {
+    game: (id) => (id === null ? null : rename("game", id)),
+    player: (id) => (id === null ? null : rename("player", id)),
+    find,
+    rename,
+  };
+}
+
+/** @param {any} transaction */
+async function listAllEntries(transaction) {
+  /** @type {Map<string, any>} */
+  const entries = new Map();
+  let startAfter;
+  for (;;) {
+    const page = await transaction.list({ startAfter, limit: LIST_LIMIT });
+    for (const [key, value] of page) entries.set(key, value);
+    if (entries.size > MIGRATION_KEY_LIMIT) throw new MigrationRefusal("too-large");
+    if (page.size < LIST_LIMIT) return entries;
+    startAfter = [...page.keys()].at(-1);
+  }
+}
+
+/**
+ * @param {StoreRecordRename} rule @param {string} key @param {any} value @param {RecordIds} ids
+ */
+function applyRule(rule, key, value, ids) {
+  try {
+    return rule.rename(key, value, ids);
+  } catch (error) {
+    if (error instanceof MigrationRefusal) throw new MigrationRefusal(error.reason, maskKey(key));
+    throw new MigrationRefusal("failed", maskKey(key), { cause: error });
+  }
+}
+
+/**
+ * Every stored record as the mode a move enters keeps it, keyed by its key in that mode.
+ * @param {Map<string, any>} entries
+ * @param {StoreRecordRename[]} rules
+ * @param {ReturnType<typeof createRecordIds>} ids
+ */
+async function planRecords(entries, rules, ids) {
+  /** @type {Map<string, any>} */
+  const planned = new Map();
+  /** @type {Map<string, { key: string | null, value: any, rule: StoreRecordRename }>} */
+  const documents = new Map();
+  const place = (renamed) => {
+    if (!renamed) return;
+    if (planned.has(renamed.key)) throw new MigrationRefusal("duplicate-record");
+    planned.set(renamed.key, renamed.value);
+  };
+
+  for (const [key, value] of entries) {
+    if (key.startsWith(IDENTITY_PREFIX) || key.startsWith(PROVENANCE_PREFIX)) continue;
+    const rule = rules.find((candidate) => candidate.matches(key));
+    if (!rule) throw new MigrationRefusal("unknown-record", maskKey(key));
+    const renamed = applyRule(rule, key, value, ids);
+    documents.set(key, { key: renamed?.key ?? null, value: renamed?.value, rule });
+    place(renamed);
+  }
+
+  const renameDocument = (key) => (documents.has(key) ? documents.get(key).key : undefined);
+  for (const [key, value] of entries) {
+    if (!key.startsWith(IDENTITY_PREFIX)) continue;
+    place(renameLedgerRecord(key, value, ids, renameDocument));
+  }
+
+  for (const [key, provenance] of entries) {
+    if (!key.startsWith(PROVENANCE_PREFIX)) continue;
+    const documentKey = key.slice(PROVENANCE_PREFIX.length);
+    place(
+      await renameProvenance(provenance, documentKey, entries, documents.get(documentKey), ids),
+    );
+  }
+  return planned;
+}
+
+function renameLedgerRecord(key, value, ids, renameDocument) {
+  try {
+    return renameIdentityRecord(key, value, { renameId: ids.rename, renameDocument });
+  } catch (error) {
+    if (error instanceof UnknownIdentityRecord)
+      throw new MigrationRefusal("unknown-record", nameLedgerKind(key));
+    if (error instanceof MigrationRefusal)
+      throw new MigrationRefusal(error.reason, nameLedgerKind(key));
+    throw error;
+  }
+}
+
+/**
+ * A document's provenance under its new key, with each part's origin under its new name, or null
+ * once the document is gone.
+ */
+async function renameProvenance(provenance, documentKey, entries, document, ids) {
+  if (!document?.key) return null;
+  const before = entries.get(documentKey);
+  if (document.key === documentKey && isSameJson(document.value, before))
+    return { key: nameProvenanceKey(documentKey), value: provenance };
+  const { parts } = document.rule;
+  if (!parts) throw new MigrationRefusal("unknown-document", maskKey(documentKey));
+  return {
+    key: nameProvenanceKey(document.key),
+    value: await renamePartOrigins(provenance, {
+      from: parts.readParts(before),
+      to: parts.readParts(document.value),
+      renamePart: (name) => parts.renamePart(name, ids),
+    }),
+  };
+}
+
+/** @param {any} transaction @param {Map<string, any>} entries @param {Map<string, any>} planned */
+async function saveChanges(transaction, entries, planned) {
+  const removed = [...entries.keys()].filter((key) => !planned.has(key));
+  const changed = [...planned].filter(([key, value]) => !isSameJson(entries.get(key), value));
+  for (let start = 0; start < removed.length; start += WRITE_BATCH)
+    await transaction.delete(removed.slice(start, start + WRITE_BATCH));
+  for (let start = 0; start < changed.length; start += WRITE_BATCH)
+    await transaction.put(Object.fromEntries(changed.slice(start, start + WRITE_BATCH)));
+  return changed.length + removed.length;
+}
+
+/**
+ * @param {any} transaction
+ * @param {object} move
+ * @param {string} move.league
+ * @param {string} move.vendor
+ * @param {"vendor" | "internal"} move.target
+ * @param {StoreRecordRename[]} move.rules
+ * @param {object} move.marker
+ * @param {() => number} move.now
+ */
+async function moveRecords(transaction, { league, vendor, target, rules, marker, now }) {
+  const entries = await listAllEntries(transaction);
+  const entities = [...entries].filter(([key]) =>
+    RECORD_TYPES.some((type) => isIdentityEntityKey(key, league, type)),
+  );
+  const ids = createRecordIds(mapEntityIds(entities, { vendor, target }));
+  const planned = await planRecords(entries, rules, ids);
+  planned.set(nameIdentityModeKey(league), target);
+  planned.set(IDENTITY_MIGRATION_KEY, entries.get(IDENTITY_MIGRATION_KEY));
+  const changed = await saveChanges(transaction, entries, planned);
+  const finished = { ...marker, migratedAt: new Date(now()).toISOString(), changed };
+  await transaction.put(IDENTITY_MIGRATION_KEY, finished);
+  return finished;
+}
+
+/**
+ * Moves a store's records to the target ID mode, once, recording in the ledger how it went. A
+ * move to minted IDs waits for the ledger's coverage, and a refused one tries again later; each
+ * refusal leaves every record as it was.
+ * @param {any} storage
+ * @param {object} move
+ * @param {string} move.league
+ * @param {string} move.vendor the league's own vendor, whose IDs the store keeps in vendor mode
+ * @param {"vendor" | "internal"} move.target
+ * @param {StoreRecordRename[]} move.rules every stored record's rename, the first match taking it
+ * @param {() => Promise<boolean>} move.isCovered whether the ledger covers every stored record
+ * @param {() => number} move.now
+ */
+export async function migrateStoreIds(storage, { league, vendor, target, rules, isCovered, now }) {
+  const mode = (await storage.get(nameIdentityModeKey(league))) ?? "vendor";
+  if (mode === target) return null;
+  const marker = (await storage.get(IDENTITY_MIGRATION_KEY)) ?? null;
+  const at = now();
+  if (marker?.target === target && at < Date.parse(marker.retryAt ?? "")) return null;
+  if (marker?.target === target && !marker.migratedAt && !marker.refusal)
+    return saveRefusal(storage, target, new MigrationRefusal("unfinished"), at, REFUSAL_RETRY_MS);
+  if (target === "internal" && !(await isCovered()))
+    return saveRefusal(storage, target, new MigrationRefusal("coverage"), at, COVERAGE_RETRY_MS);
+
+  const started = { target, startedAt: new Date(at).toISOString() };
+  await storage.put(IDENTITY_MIGRATION_KEY, started);
+  try {
+    return await storage.transaction((transaction) =>
+      moveRecords(transaction, { league, vendor, target, rules, marker: started, now }),
+    );
+  } catch (error) {
+    if (error instanceof MigrationRefusal)
+      return saveRefusal(storage, target, error, at, REFUSAL_RETRY_MS);
+    await saveRefusal(storage, target, new MigrationRefusal("failed"), at, REFUSAL_RETRY_MS);
+    throw error;
+  }
+}
+
+/**
+ * @param {any} storage @param {string} target @param {MigrationRefusal} refusal
+ * @param {number} at @param {number} retryMs
+ */
+async function saveRefusal(storage, target, refusal, at, retryMs) {
+  const marker = {
+    target,
+    refusal: refusal.reason,
+    ...(refusal.kind ? { kind: refusal.kind } : {}),
+    at: new Date(at).toISOString(),
+    retryAt: new Date(at + retryMs).toISOString(),
+  };
+  await storage.put(IDENTITY_MIGRATION_KEY, marker);
+  return marker;
+}
