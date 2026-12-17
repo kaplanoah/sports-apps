@@ -263,9 +263,9 @@ test("a move a crash left unfinished waits a day rather than trying again at onc
 });
 
 /**
- * Each refusal leaves every record as it was, saying only what kind of record it met.
+ * Each refusal leaves every record as it was, saying only what kinds of record it met.
  * @param {ReturnType<typeof createDurableObjectContext>} context
- * @param {{ refusal: string, kind?: string }} expected
+ * @param {{ refusal: string, kinds?: string[] }} expected
  * @param {{ target?: "vendor" | "internal", rules?: object[] }} [options]
  */
 async function assertRefused(context, expected, options = {}) {
@@ -274,10 +274,10 @@ async function assertRefused(context, expected, options = {}) {
   const marker = await moveStore(context, options.target ?? "internal", options);
 
   assert.deepEqual(
-    { refusal: marker.refusal, kind: marker.kind, retryAt: marker.retryAt },
+    { refusal: marker.refusal, kinds: marker.kinds, retryAt: marker.retryAt },
     {
       refusal: expected.refusal,
-      kind: expected.kind,
+      kinds: expected.kinds,
       retryAt: new Date(NOW + 24 * HOUR_MS).toISOString(),
     },
   );
@@ -288,22 +288,59 @@ async function assertRefused(context, expected, options = {}) {
 test("a record no rule knows refuses the move, naming its kind without its IDs", async () => {
   await assertRefused(seedStore({ "lineups/2026-0123456789ab": {} }), {
     refusal: "unknown-record",
-    kind: "lineups/<n>-<h>",
+    kinds: ["lineups/<n>-<h>"],
   });
   await assertRefused(seedStore({ "identity:mystery:1": 1 }), {
     refusal: "unknown-record",
-    kind: "identity:mystery",
+    kinds: ["identity:mystery"],
   });
+});
+
+test("a refusal for records no rule knows names every kind it met, each once, before any other refusal", async () => {
+  await assertRefused(
+    seedStore({
+      [`games/${UNKNOWN_GAME}`]: { id: UNKNOWN_GAME },
+      "identity:mystery:1": 1,
+      "lineups/2026-0123456789ab": {},
+      "lineups/2025-ba9876543210": {},
+      "news/archive": {},
+    }),
+    {
+      refusal: "unknown-record",
+      kinds: ["identity:mystery", "lineups/<n>-<h>", "news/archive"],
+    },
+  );
+});
+
+test("a refusal names at most twenty kinds", async () => {
+  const records = Object.fromEntries(
+    Array.from({ length: 25 }, (_, index) => [`unknown-${String.fromCharCode(97 + index)}`, {}]),
+  );
+  const context = seedStore(records);
+
+  const marker = await moveStore(context, "internal");
+
+  assert.equal(marker.refusal, "unknown-record");
+  assert.deepEqual(marker.kinds, Object.keys(records).slice(0, 20));
+});
+
+test("documents only earlier releases kept go with the move", async () => {
+  const context = seedStore({ "news/feed": { stories: [] }, "news/topics": { topics: [] } });
+
+  assert.ok((await moveStore(context, "internal")).migratedAt);
+
+  assert.equal(context.stored.has("news/feed"), false);
+  assert.equal(context.stored.has("news/topics"), false);
 });
 
 test("a record naming a game the ledger lacks refuses the move", async () => {
   await assertRefused(seedStore({ [`games/${UNKNOWN_GAME}`]: { id: UNKNOWN_GAME } }), {
     refusal: "unmapped-record",
-    kind: "games/<h>",
+    kinds: ["games/<h>"],
   });
   await assertRefused(seedStore({ [REMINDER_FACTS_KEY]: { games: [{ id: UNKNOWN_GAME }] } }), {
     refusal: "unmapped-record",
-    kind: "push:reminder-games",
+    kinds: ["push:reminder-games"],
   });
 });
 
@@ -355,7 +392,7 @@ test("a document's provenance moves with it, and one a rule can't follow refuses
       [`games/${GAME}`]: { id: GAME },
       [nameProvenanceKey(`games/${GAME}`)]: provenance,
     }),
-    { refusal: "unknown-document", kind: "games/<h>" },
+    { refusal: "unknown-document", kinds: ["games/<h>"] },
   );
   const inPlace = {
     matches: (key) => key === "seasons/2026",
@@ -369,7 +406,7 @@ test("a document's provenance moves with it, and one a rule can't follow refuses
       "seasons/2026": { games: [GAME] },
       [nameProvenanceKey("seasons/2026")]: provenance,
     }),
-    { refusal: "unknown-document", kind: "seasons/<n>" },
+    { refusal: "unknown-document", kinds: ["seasons/<n>"] },
     { rules: [inPlace] },
   );
 });
@@ -411,7 +448,7 @@ test("a rule that fails refuses the move, and a failed write is saved and thrown
   };
   await assertRefused(
     seedStore({ "live/current": { season: 2026 } }),
-    { refusal: "failed", kind: "live/current" },
+    { refusal: "failed", kinds: ["live/current"] },
     { rules: [failing] },
   );
 

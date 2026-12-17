@@ -1,7 +1,8 @@
 // How each record every store keeps, whatever its league, moves to another ID mode: a record of
 // which games were read takes their new IDs and forgets one the ledger lacks, a raw feed keeps the
 // vendor's IDs ingestion maps through the ledger, and a cached detail answer goes, to be read
-// again under its new ID. A league's own records come first, from its identity policy.
+// again under its new ID. A document only an earlier release kept goes too. A league's own records
+// come first, from its identity policy.
 import { CURRENT_SEASON_PATH } from "../page/store-path.js";
 import {
   PAST_RETRY_PREFIX,
@@ -32,6 +33,7 @@ import {
   NEWS_RULES_KEY,
   NEWS_STORY_PREFIX,
   NEWS_USAGE_PREFIX,
+  RETIRED_NEWS_KEYS,
 } from "./news-updater.js";
 import { PUSH_RETIRED_PREFIX, PUSH_SIGNING_KEY, PUSH_SUBSCRIPTION_PREFIX } from "./push.js";
 
@@ -94,6 +96,7 @@ export const STORE_RECORD_RENAMES = [
   })),
   renameJobRecords(isKeptJobRecord, keep),
   renameJobRecords((inner) => inner.startsWith(DETAIL_ANSWER_PREFIX), drop),
+  { matches: (key) => RETIRED_NEWS_KEYS.includes(key), rename: drop },
   {
     matches: startsWithAny([PUSH_SUBSCRIPTION_PREFIX, PUSH_RETIRED_PREFIX]),
     rename: (key, device, ids) => ({

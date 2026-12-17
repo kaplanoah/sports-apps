@@ -2,7 +2,8 @@
 // the mode it leaves takes the ID the ledger gives it in the mode it enters, in one transaction with
 // the ledger's own entries and the store's ID mode, so readers, ingestion and preparation switch
 // together. Every stored key must match a rule, so a record no rule knows refuses the move rather
-// than keeping an ID no reader resolves.
+// than keeping an ID no reader resolves, and the refusal names every kind of record no rule knows,
+// so one change can name them all.
 import { isSameJson } from "../page/compare.js";
 import { isMintedId, isRecordId, isStoreDocumentPath } from "../page/store-path.js";
 import { nameProvenanceKey, renamePartOrigins } from "./part-provenance.js";
@@ -12,10 +13,10 @@ import {
   IDENTITY_MIGRATION_KEY,
   IDENTITY_PREFIX,
   isIdentityEntityKey,
+  isRenamableIdentityRecord,
   mintIdentityId,
   nameIdentityModeKey,
   renameIdentityRecord,
-  UnknownIdentityRecord,
 } from "./identity.js";
 
 /** The most keys a store may hold for its move to finish in one transaction. */
@@ -25,16 +26,18 @@ const HOUR_MS = 60 * 60 * 1000;
 const COVERAGE_RETRY_MS = HOUR_MS;
 const REFUSAL_RETRY_MS = 24 * HOUR_MS;
 const PROVENANCE_PREFIX = nameProvenanceKey("");
+/** The most kinds a refusal names, so health stays small however many a store holds. */
+const UNKNOWN_KIND_LIMIT = 20;
 
 /**
  * Why a move can't finish, named without any stored value, since health shows it.
  */
 class MigrationRefusal extends Error {
-  /** @param {string} reason @param {string | null} [kind] @param {ErrorOptions} [options] */
-  constructor(reason, kind = null, options = undefined) {
+  /** @param {string} reason @param {string[]} [kinds] @param {ErrorOptions} [options] */
+  constructor(reason, kinds = [], options = undefined) {
     super(reason, options);
     this.reason = reason;
-    this.kind = kind;
+    this.kinds = kinds;
   }
 }
 
@@ -177,13 +180,31 @@ function applyRule(rule, key, value, ids) {
   try {
     return rule.rename(key, value, ids);
   } catch (error) {
-    if (error instanceof MigrationRefusal) throw new MigrationRefusal(error.reason, maskKey(key));
-    throw new MigrationRefusal("failed", maskKey(key), { cause: error });
+    if (error instanceof MigrationRefusal) throw new MigrationRefusal(error.reason, [maskKey(key)]);
+    throw new MigrationRefusal("failed", [maskKey(key)], { cause: error });
   }
 }
 
 /**
- * Every stored record as the mode a move enters keeps it, keyed by its key in that mode.
+ * The kind of each stored record no rule knows, in key order, the first `UNKNOWN_KIND_LIMIT` of
+ * them.
+ * @param {Map<string, any>} entries
+ * @param {StoreRecordRename[]} rules
+ */
+function listUnknownKinds(entries, rules) {
+  const kinds = new Set();
+  for (const key of entries.keys()) {
+    if (key.startsWith(PROVENANCE_PREFIX)) continue;
+    if (key.startsWith(IDENTITY_PREFIX)) {
+      if (!isRenamableIdentityRecord(key)) kinds.add(nameLedgerKind(key));
+    } else if (!rules.some((rule) => rule.matches(key))) kinds.add(maskKey(key));
+  }
+  return [...kinds].slice(0, UNKNOWN_KIND_LIMIT);
+}
+
+/**
+ * Every stored record as the mode a move enters keeps it, keyed by its key in that mode, once
+ * every record matches a rule.
  * @param {Map<string, any>} entries
  * @param {StoreRecordRename[]} rules
  * @param {ReturnType<typeof createRecordIds>} ids
@@ -193,6 +214,8 @@ async function planRecords(entries, rules, ids) {
   const planned = new Map();
   /** @type {Map<string, { key: string | null, value: any, rule: StoreRecordRename }>} */
   const documents = new Map();
+  const unknownKinds = listUnknownKinds(entries, rules);
+  if (unknownKinds.length) throw new MigrationRefusal("unknown-record", unknownKinds);
   const place = (renamed) => {
     if (!renamed) return;
     if (planned.has(renamed.key)) throw new MigrationRefusal("duplicate-record");
@@ -201,8 +224,9 @@ async function planRecords(entries, rules, ids) {
 
   for (const [key, value] of entries) {
     if (key.startsWith(IDENTITY_PREFIX) || key.startsWith(PROVENANCE_PREFIX)) continue;
-    const rule = rules.find((candidate) => candidate.matches(key));
-    if (!rule) throw new MigrationRefusal("unknown-record", maskKey(key));
+    const rule = /** @type {StoreRecordRename} */ (
+      rules.find((candidate) => candidate.matches(key))
+    );
     const renamed = applyRule(rule, key, value, ids);
     documents.set(key, { key: renamed?.key ?? null, value: renamed?.value, rule });
     place(renamed);
@@ -228,10 +252,8 @@ function renameLedgerRecord(key, value, ids, renameDocument) {
   try {
     return renameIdentityRecord(key, value, { renameId: ids.rename, renameDocument });
   } catch (error) {
-    if (error instanceof UnknownIdentityRecord)
-      throw new MigrationRefusal("unknown-record", nameLedgerKind(key));
     if (error instanceof MigrationRefusal)
-      throw new MigrationRefusal(error.reason, nameLedgerKind(key));
+      throw new MigrationRefusal(error.reason, [nameLedgerKind(key)]);
     throw error;
   }
 }
@@ -246,7 +268,7 @@ async function renameProvenance(provenance, documentKey, entries, document, ids)
   if (document.key === documentKey && isSameJson(document.value, before))
     return { key: nameProvenanceKey(documentKey), value: provenance };
   const { parts } = document.rule;
-  if (!parts) throw new MigrationRefusal("unknown-document", maskKey(documentKey));
+  if (!parts) throw new MigrationRefusal("unknown-document", [maskKey(documentKey)]);
   return {
     key: nameProvenanceKey(document.key),
     value: await renamePartOrigins(provenance, {
@@ -337,7 +359,7 @@ async function saveRefusal(storage, target, refusal, at, retryMs) {
   const marker = {
     target,
     refusal: refusal.reason,
-    ...(refusal.kind ? { kind: refusal.kind } : {}),
+    ...(refusal.kinds.length ? { kinds: refusal.kinds } : {}),
     at: new Date(at).toISOString(),
     retryAt: new Date(at + retryMs).toISOString(),
   };
