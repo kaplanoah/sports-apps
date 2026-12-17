@@ -1,3 +1,4 @@
+import { LEAGUE_STORE_IDS } from "../../../shared/worker/basketball-season.js";
 import { LEAGUE_RECORD_IDS } from "../../../shared/worker/identity.js";
 import test from "node:test";
 import assert from "node:assert/strict";
@@ -61,7 +62,7 @@ function createLoader({
 test("a live game's details are its box score and its lead", async () => {
   const { loadWatchedGame } = createLoader();
   const details = await loadWatchedGame(ID, createSnapshot("live"), null, async () => null);
-  assert.deepEqual(details.boxScore, describeBoxScore(liveBoxScore));
+  assert.deepEqual(details.boxScore, describeBoxScore(liveBoxScore, LEAGUE_STORE_IDS));
   assert.equal(details.lead.periods, 5);
 });
 
@@ -69,7 +70,7 @@ test("a team's nearest game is watched like a playoff game", async () => {
   const { loadWatchedGame } = createLoader();
   const snapshot = { games: [], nearestGames: [createGame("live")] };
   const details = await loadWatchedGame(ID, snapshot, null, async () => null);
-  assert.deepEqual(details.boxScore, describeBoxScore(liveBoxScore));
+  assert.deepEqual(details.boxScore, describeBoxScore(liveBoxScore, LEAGUE_STORE_IDS));
 });
 
 test("a game that hasn't started, or whose final box score is saved, needs no reads", async () => {
@@ -97,7 +98,7 @@ test("while the league refuses a live game's box score, it comes from ESPN's, re
 
   const details = await loadWatchedGame(ID, createSnapshot("live"), null, readDoc);
 
-  const fromLeague = describeBoxScore(GAMES.boxScores[ID]);
+  const fromLeague = describeBoxScore(GAMES.boxScores[ID], LEAGUE_STORE_IDS);
   /** @param {any} box */
   const listIds = (box) => [...box.away.players, ...box.home.players].map(({ id }) => id).sort();
   assert.deepEqual(

@@ -11,6 +11,7 @@ import { createReusedLoader } from "../../../../../shared/worker/upstream.js";
 import { LEAGUE_STORE_IDS } from "../../../../../shared/worker/basketball-season.js";
 import { fetchInjuries, listOutPlayers } from "../injuries.js";
 import { splitName } from "../season-averages.js";
+import { nameStoreRecords } from "../store-ids.js";
 import { fetchWnbaJson, hasTable, isCurrentSeason, readRequiredTable, readTable } from "../wnba.js";
 
 const WNBA_STATS = "https://stats.wnba.com/stats";
@@ -262,10 +263,29 @@ export function readTeam(searchParams) {
   return Object.hasOwn(TEAMS, team) ? team : null;
 }
 
+/**
+ * Each player a team's roster names, by the league's id, with her name.
+ * @param {any} leagueRoster
+ * @returns {import("../store-ids.js").LeaguePlayer[]}
+ */
+const listRosterPlayers = (leagueRoster) =>
+  readRequiredTable(leagueRoster, "CommonTeamRoster").map((row) => ({
+    id: validateSportsData(PositiveId, row.PLAYER_ID),
+    ...(typeof row.PLAYER === "string" && { name: splitName(row.PLAYER) }),
+  }));
+
+/**
+ * @param {object} options
+ * @param {Pick<import("../../../../../shared/worker/identity.js").RecordIds, "nameStoreIds">} options.recordIds
+ *   how the store names the players a roster lists
+ * @param {(input: string, init: object) => Promise<Response>} [options.fetchImpl]
+ * @param {() => number} [options.now]
+ */
 export function createRosterReader({
+  recordIds,
   fetchImpl = (input, init) => fetch(input, init),
   now = () => Date.now(),
-} = {}) {
+}) {
   /** @param {string} team */
   const readOutPlayers = (team) =>
     fetchInjuries(fetchImpl, ROSTER_CACHE_SECONDS).then(
@@ -295,6 +315,10 @@ export function createRosterReader({
       ),
       isCurrent ? readOutPlayers(team) : [],
     ]);
+    const ids = await nameStoreRecords(recordIds, season, {
+      players: listRosterPlayers(leagueRoster),
+      games: [],
+    });
     return describeRoster({
       team,
       season,
@@ -302,7 +326,7 @@ export function createRosterReader({
       playerList,
       outPlayers,
       now: now(),
-      ids: LEAGUE_STORE_IDS,
+      ids,
       onPlayerFailure: (error, id) =>
         console.error(
           `Reading ${team}'s ${season} roster player ${id} failed: ${describeError(error)}`,

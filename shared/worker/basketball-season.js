@@ -218,7 +218,7 @@ const describeGameFacts = (policy, game, season) => ({
 /**
  * The id the store keeps each of a season's games under, by the league's, minted as the ledger
  * first sees a game while the store keeps minted IDs.
- * @param {ReturnType<typeof import("./identity.js").createIdentityLookup>} lookup
+ * @param {Pick<import("./identity.js").RecordIds, "nameStoreIds">} lookup
  * @param {Pick<import("./identity-documents.js").IdentityPolicy, "readGameFacts">} policy
  * @param {any[]} games the league's games as built
  * @param {number} season

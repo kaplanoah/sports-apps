@@ -2,6 +2,11 @@ import test from "node:test";
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import { LEAGUE_STORE_IDS } from "../../../shared/worker/basketball-season.js";
+import { LEAGUE_RECORD_IDS, nameIdentityModeKey } from "../../../shared/worker/identity.js";
+import { createIdentityDocuments } from "../../../shared/worker/identity-documents.js";
+import { isMintedId } from "../../../shared/page/store-path.js";
+import { identityPolicy } from "../worker/src/identity-policy.js";
+import { createDurableObjectContext } from "../../../tests/durable-object-context.js";
 import { nameInjuriesRequest } from "../worker/src/injuries.js";
 import { createRosterServer } from "../worker/src/roster.js";
 import {
@@ -50,9 +55,12 @@ function createFetch(answers) {
 /**
  * @param {Record<string, any>} answers
  * @param {string} query
+ * @param {import("../../../shared/worker/identity.js").RecordIds} [recordIds] how the store names
+ *   its records
  */
-async function askForRoster(answers, query) {
+async function askForRoster(answers, query, recordIds = LEAGUE_RECORD_IDS) {
   const response = await createRosterServer({
+    recordIds,
     fetchImpl: createFetch(answers).fetchImpl,
     now: () => NOW,
   }).serveRoster(new URL(`https://wnba.test/roster?${query}`), async () => null);
@@ -123,10 +131,11 @@ test("a player who skipped college has her country, as the league lists every pl
 
 test("a past season's roster is that season's, with each player's age then, and no one out, since who is out is today's news", async () => {
   const { fetchImpl, asked } = createFetch(listAnswers("NYL", 2025));
-  const response = await createRosterServer({ fetchImpl, now: () => NOW }).serveRoster(
-    new URL("https://wnba.test/roster?team=NYL&season=2025"),
-    async () => null,
-  );
+  const response = await createRosterServer({
+    recordIds: LEAGUE_RECORD_IDS,
+    fetchImpl,
+    now: () => NOW,
+  }).serveRoster(new URL("https://wnba.test/roster?team=NYL&season=2025"), async () => null);
   const body = await response.json();
 
   assert.equal(body.season, 2025);
@@ -167,7 +176,7 @@ test("a roster asked for no team or no real season, or one the league doesn't an
 
 test("a roster read again soon reuses the one just read", async () => {
   const { fetchImpl, asked } = createFetch(listAnswers("NYL", 2026));
-  const server = createRosterServer({ fetchImpl, now: () => NOW });
+  const server = createRosterServer({ recordIds: LEAGUE_RECORD_IDS, fetchImpl, now: () => NOW });
   await server.loadRoster("NYL:2026");
   const reads = asked.length;
   await server.loadRoster("NYL:2026");
@@ -192,4 +201,48 @@ test("a player the list doesn't have yet keeps her roster name, with no college,
     [stewart.firstName, stewart.college, stewart.country, stewart.debut],
     ["Breanna", null, null, null],
   );
+});
+
+test("a store keeping minted IDs lists each player by hers, the one the ledger already has for her, on every read", async () => {
+  const { ctx } = createDurableObjectContext();
+  const identities = createIdentityDocuments(ctx.storage, identityPolicy);
+  const mintedStewart = "p_3c81d9e04a7b";
+  await identities.lookup.save([
+    {
+      type: "player",
+      vendor: "wnba",
+      vendorId: "1627668",
+      internalId: mintedStewart,
+      facts: { id: mintedStewart, firstName: "Breanna", lastName: "Stewart", team: "NYL" },
+      evidence: { method: "existing-id" },
+    },
+  ]);
+  await ctx.storage.put(nameIdentityModeKey(identityPolicy.league), "internal");
+  const query = "team=NYL&season=2026";
+  const byLeague = await askForRoster(listAnswers("NYL", 2026), query);
+  const minted = await askForRoster(listAnswers("NYL", 2026), query, identities.recordIds);
+  const again = await askForRoster(listAnswers("NYL", 2026), query, identities.recordIds);
+
+  assert.equal(minted.status, 200);
+  assert.equal(findPlayer(minted.body, "Stewart").id, mintedStewart);
+  const ids = minted.body.players.map((/** @type {any} */ player) => player.id);
+  assert.ok(
+    ids.every((/** @type {string} */ id) => isMintedId("player", id)),
+    String(ids),
+  );
+  const leagueIds = await Promise.all(
+    ids.map((/** @type {string} */ id) => identities.recordIds.nameLeagueId("player", id)),
+  );
+  assert.deepEqual(
+    leagueIds,
+    byLeague.body.players.map((/** @type {any} */ player) => player.id),
+  );
+  const players = minted.body.players.map(
+    (/** @type {any} */ player, /** @type {number} */ index) => ({
+      ...player,
+      id: leagueIds[index],
+    }),
+  );
+  assert.deepEqual({ ...minted.body, players }, byLeague.body);
+  assert.deepEqual(again.body, minted.body);
 });

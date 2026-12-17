@@ -677,8 +677,9 @@ export function createIdentityLookup(
 const nameUnlistedLeagueId = (type, id) => (isMintedId(type, id) ? null : id);
 
 /**
- * How readers name a record: an asked ID becomes the ledger's internal ID for it, and a read of the
- * league names the record by the league's own ID.
+ * How readers name a record: an asked ID becomes the ledger's internal ID for it, a read of the
+ * league asks for the record by the league's own ID, and the records a read of the league answers
+ * with take the IDs the store keeps them under.
  * @param {ReturnType<typeof createIdentityLookup>} lookup
  * @param {string} leagueVendor the league's own vendor
  */
@@ -693,6 +694,7 @@ export const createRecordIds = (lookup, leagueVendor) => ({
     const vendorId = await lookup.readVendorId(type, leagueVendor, id);
     return vendorId === undefined ? nameUnlistedLeagueId(type, id) : vendorId;
   },
+  nameStoreIds: lookup.nameStoreIds,
 });
 
 /** @typedef {ReturnType<typeof createRecordIds>} RecordIds */
@@ -704,4 +706,6 @@ export const createRecordIds = (lookup, leagueVendor) => ({
 export const LEAGUE_RECORD_IDS = {
   resolve: async (type, id) => id,
   nameLeagueId: async (type, id) => nameUnlistedLeagueId(type, id),
+  nameStoreIds: async (type, records) =>
+    new Map(records.map(({ vendorId }) => [vendorId, vendorId])),
 };

@@ -1,3 +1,4 @@
+import { LEAGUE_STORE_IDS } from "../shared/worker/basketball-season.js";
 import { LEAGUE_RECORD_IDS } from "../shared/worker/identity.js";
 import { readIdentityGames } from "../shared/worker/espn-adapter.js";
 import { findTeamCodeByEspnId } from "../apps/wnba/page/js/teams.js";
@@ -51,7 +52,7 @@ test("native basketball box scores reject malformed team, player, shooting and g
   ]) {
     const feed = structuredClone(BASKETBALL);
     corrupt(feed);
-    assert.throws(() => describeBasketball(feed), /Invalid sports data/);
+    assert.throws(() => describeBasketball(feed, LEAGUE_STORE_IDS), /Invalid sports data/);
   }
 });
 
@@ -98,7 +99,7 @@ const LEAGUES = [
     id: "1042600122",
     feed: BASKETBALL,
     query: "id=1042600122&away=LVA&home=IND&start=2026-09-29T22%3A30%3A00Z&season=2026",
-    describe: (feed) => describeBasketball(feed),
+    describe: (feed) => describeBasketball(feed, LEAGUE_STORE_IDS),
     corrupt: (feed) => {
       feed.game.homeTeam.statistics.fieldGoalsMade = -1;
     },
@@ -239,7 +240,7 @@ test("malformed WNBA native details use a valid ESPN stand-in, preserve a league
       createLoadSnapshot: () => async () => null,
     });
   };
-  const valid = describeBasketball(league.feed);
+  const valid = describeBasketball(league.feed, LEAGUE_STORE_IDS);
   await store.docs.write(`games/${league.id}`, { boxScore: valid, lead: null });
   await fillArchive();
   assert.deepEqual((await store.docs.read(`games/${league.id}`)).boxScore, valid);

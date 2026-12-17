@@ -1,4 +1,5 @@
-import { LEAGUE_RECORD_IDS } from "../../../shared/worker/identity.js";
+import { LEAGUE_STORE_IDS } from "../../../shared/worker/basketball-season.js";
+import { LEAGUE_RECORD_IDS, nameIdentityModeKey } from "../../../shared/worker/identity.js";
 import test from "node:test";
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
@@ -16,10 +17,11 @@ import {
 } from "../worker/src/adapters/preview.js";
 import { assertErrorAnswer } from "../../../tests/error-answer.js";
 import { readPlayerIndex } from "./player-fixtures.js";
-import { nameSchedulePath } from "../../../shared/page/store-path.js";
+import { isMintedId, nameSchedulePath } from "../../../shared/page/store-path.js";
 import { createIdentityDocuments } from "../../../shared/worker/identity-documents.js";
 import { identityPolicy } from "../worker/src/identity-policy.js";
 import { createDurableObjectContext } from "../../../tests/durable-object-context.js";
+import { createJobStorage } from "../../../tests/job-context.js";
 
 const GAMES = JSON.parse(
   readFileSync(`${import.meta.dirname}/fixtures/2026-10-01-games.json`, "utf8"),
@@ -120,7 +122,7 @@ const askPreview = (server, query) =>
   server.servePreview(new URL(`https://app.example/k3y/preview?${query}`), async () => null);
 
 test("a box score gives each team's points by quarter, its stats, and the players who got in", () => {
-  const box = describeBoxScore(GAMES.boxScores[ACES_AT_FEVER]);
+  const box = describeBoxScore(GAMES.boxScores[ACES_AT_FEVER], LEAGUE_STORE_IDS);
 
   assert.equal(box.state, "final");
   assert.deepEqual(
@@ -137,7 +139,7 @@ test("a box score gives each team's points by quarter, its stats, and the player
   assert.equal(box.home.players.length, played.length);
   const hull = box.home.players.find((player) => player.lastName === "Hull");
   assert.deepEqual(hull, {
-    id: 1631086,
+    id: "1631086",
     firstName: "Lexie",
     lastName: "Hull",
     minutes: 26,
@@ -149,7 +151,7 @@ test("a box score gives each team's points by quarter, its stats, and the player
 });
 
 test("a box score keeps a fifth period for overtime", () => {
-  const box = describeBoxScore(GAMES.boxScores[VALKYRIES_AT_WINGS]);
+  const box = describeBoxScore(GAMES.boxScores[VALKYRIES_AT_WINGS], LEAGUE_STORE_IDS);
   assert.deepEqual(box.away.periods, [26, 19, 29, 19, 7]);
   assert.equal(box.period, 5);
 });
@@ -323,7 +325,7 @@ async function listStoredStandInIds(kept, named) {
 
 test("while the league refuses a game's box score, it comes from ESPN's, with the league's ids for each player the store's list names", async () => {
   const url = nameBoxScoreRequest(VALKYRIES_AT_WINGS);
-  const fromLeague = describeBoxScore(GAMES.boxScores[VALKYRIES_AT_WINGS]);
+  const fromLeague = describeBoxScore(GAMES.boxScores[VALKYRIES_AT_WINGS], LEAGUE_STORE_IDS);
   const leagueIds = listBoxIds(fromLeague);
   for (const refusal of /** @type {(number | "page" | "empty")[]} */ ([
     403,
@@ -359,14 +361,18 @@ test("while the league refuses a game's box score, it comes from ESPN's, with th
 });
 
 test("ESPN's stand-in finds the league's ids in the list of players of the season the store keeps the game in, whatever the game's id says", async () => {
-  const leagueIds = listBoxIds(describeBoxScore(GAMES.boxScores[VALKYRIES_AT_WINGS]));
+  const leagueIds = listBoxIds(
+    describeBoxScore(GAMES.boxScores[VALKYRIES_AT_WINGS], LEAGUE_STORE_IDS),
+  );
   assert.deepEqual(await listStandInIds(2025, 2025), leagueIds);
   assert.notDeepEqual(await listStandInIds(2026, 2025), leagueIds);
   assert.deepEqual(await listStoredStandInIds(2025, 2025), leagueIds);
 });
 
 test("a box score read that names no season finds the game in the store's current season, whatever the calendar's year", async () => {
-  const leagueIds = listBoxIds(describeBoxScore(GAMES.boxScores[VALKYRIES_AT_WINGS]));
+  const leagueIds = listBoxIds(
+    describeBoxScore(GAMES.boxScores[VALKYRIES_AT_WINGS], LEAGUE_STORE_IDS),
+  );
   const league = createLeague({
     refuse: { [nameBoxScoreRequest(VALKYRIES_AT_WINGS)]: 403 },
     espn: listEspnAnswers(),
@@ -733,8 +739,8 @@ test("a missing preview is read through the adapter, and failed storage stops th
 const MINTED_ACES_AT_FEVER = "g_5f2a9c41d07e";
 
 /**
- * The ids the store reads by once its ledger names each game by a minted ID, the league's ID kept
- * as one vendor's, and its storage.
+ * The ids a store naming its records by minted IDs reads by, its ledger naming each game by one with
+ * a vendor's ID kept as one more, and the ledger.
  * @param {{ game: string, vendor: string, vendorId: string, internalId: string }[]} names each
  *   fixture game, by the league's ID, and how a vendor names it
  */
@@ -754,7 +760,8 @@ async function mintGameIds(names) {
       };
     }),
   );
-  return { recordIds: identities.recordIds, storage: ctx.storage };
+  await ctx.storage.put(nameIdentityModeKey(identityPolicy.league), "internal");
+  return { recordIds: identities.recordIds, lookup: identities.lookup };
 }
 
 /**
@@ -788,7 +795,7 @@ const nameMintedQuery = (vendorId, internalId) => {
 };
 
 test("an old link's league ID opens the game the store keeps under its minted ID, without reading the league", async () => {
-  const { recordIds, storage } = await mintGameIds([
+  const { recordIds } = await mintGameIds([
     {
       game: ACES_AT_FEVER,
       vendor: "wnba",
@@ -796,7 +803,10 @@ test("an old link's league ID opens the game the store keeps under its minted ID
       internalId: MINTED_ACES_AT_FEVER,
     },
   ]);
-  const kept = { ...describeBoxScore(GAMES.boxScores[ACES_AT_FEVER]), id: MINTED_ACES_AT_FEVER };
+  const kept = {
+    ...describeBoxScore(GAMES.boxScores[ACES_AT_FEVER], LEAGUE_STORE_IDS),
+    id: MINTED_ACES_AT_FEVER,
+  };
   const saved = new Map([[`games/${MINTED_ACES_AT_FEVER}`, { boxScore: kept, lead: null }]]);
   const readOther = async (/** @type {string} */ key) => saved.get(key) ?? null;
   const docs = {
@@ -809,7 +819,7 @@ test("an old link's league ID opens the game the store keeps under its minted ID
       docs,
       fetchImpl: league.fetchImpl,
       now: () => NOW,
-      storage,
+      storage: createJobStorage(),
       recordIds,
       countLeagueRead: async () => {},
     }),
@@ -824,8 +834,28 @@ test("an old link's league ID opens the game the store keeps under its minted ID
   assert.equal(league.reads.length, 0);
 });
 
-test("a game asked by its minted ID reads the league by the league's own ID", async () => {
-  const { recordIds } = await mintGameIds([
+// A'ja Wilson, by the league's ID and the one the ledger mints for her.
+const WILSON = "1628932";
+const MINTED_WILSON = "p_7d14b2e9c650";
+
+/**
+ * A side of a box score with each player it names by the store's minted ID named by the
+ * league's, from the ledger.
+ * @param {any} side
+ * @param {import("../../../shared/worker/identity.js").RecordIds} recordIds
+ */
+async function nameLeaguePlayers(side, recordIds) {
+  const players = await Promise.all(
+    side.players.map(async (/** @type {any} */ player) => {
+      assert.ok(isMintedId("player", player.id), player.id);
+      return { ...player, id: await recordIds.nameLeagueId("player", player.id) };
+    }),
+  );
+  return { ...side, players };
+}
+
+test("a game asked by its minted ID reads the league by the league's own ID, naming each player by the ledger's ID for her", async () => {
+  const { recordIds, lookup } = await mintGameIds([
     {
       game: ACES_AT_FEVER,
       vendor: "wnba",
@@ -833,24 +863,45 @@ test("a game asked by its minted ID reads the league by the league's own ID", as
       internalId: MINTED_ACES_AT_FEVER,
     },
   ]);
+  await lookup.save([
+    {
+      type: "player",
+      vendor: "wnba",
+      vendorId: WILSON,
+      internalId: MINTED_WILSON,
+      facts: { id: MINTED_WILSON, firstName: "A'ja", lastName: "Wilson", team: "LVA" },
+      evidence: { method: "existing-id" },
+    },
+  ]);
   const league = createLeague();
-  const server = createBoxScoreServer({ recordIds, fetchImpl: league.fetchImpl });
+  const query = nameMintedQuery(ACES_AT_FEVER, MINTED_ACES_AT_FEVER);
+  const readBoxScore = async () => {
+    const response = await createBoxScoreServer({
+      recordIds,
+      fetchImpl: league.fetchImpl,
+    }).serveBoxScore(
+      new URL(`https://app.example/k3y/box-score?${query}`),
+      keepMintedSchedule(ACES_AT_FEVER, MINTED_ACES_AT_FEVER),
+    );
+    assert.equal(response.status, 200);
+    return response.json();
+  };
 
-  const response = await server.serveBoxScore(
-    new URL(
-      `https://app.example/k3y/box-score?${nameMintedQuery(ACES_AT_FEVER, MINTED_ACES_AT_FEVER)}`,
-    ),
-    keepMintedSchedule(ACES_AT_FEVER, MINTED_ACES_AT_FEVER),
-  );
-
-  assert.equal(response.status, 200);
-  const box = await response.json();
-  const fromLeague = describeBoxScore(GAMES.boxScores[ACES_AT_FEVER]);
+  const box = await readBoxScore();
+  const fromLeague = describeBoxScore(GAMES.boxScores[ACES_AT_FEVER], LEAGUE_STORE_IDS);
   assert.equal(box.id, MINTED_ACES_AT_FEVER);
-  assert.deepEqual([box.away, box.home], [fromLeague.away, fromLeague.home]);
+  assert.equal(
+    box.away.players.find((/** @type {any} */ player) => player.lastName === "Wilson").id,
+    MINTED_WILSON,
+  );
+  assert.deepEqual(
+    [await nameLeaguePlayers(box.away, recordIds), await nameLeaguePlayers(box.home, recordIds)],
+    [fromLeague.away, fromLeague.home],
+  );
+  assert.deepEqual(await readBoxScore(), box);
   assert.deepEqual(
     league.reads.map((read) => read.url),
-    [nameBoxScoreRequest(ACES_AT_FEVER)],
+    [nameBoxScoreRequest(ACES_AT_FEVER), nameBoxScoreRequest(ACES_AT_FEVER)],
   );
 });
 
@@ -876,7 +927,7 @@ test("a game the league doesn't name never asks the league, and comes from ESPN"
 
   assert.equal(response.status, 200);
   const box = await response.json();
-  const fromLeague = describeBoxScore(GAMES.boxScores[VALKYRIES_AT_WINGS]);
+  const fromLeague = describeBoxScore(GAMES.boxScores[VALKYRIES_AT_WINGS], LEAGUE_STORE_IDS);
   assert.deepEqual(
     [box.away.score, box.home.score, box.away.periods],
     [fromLeague.away.score, fromLeague.home.score, fromLeague.away.periods],

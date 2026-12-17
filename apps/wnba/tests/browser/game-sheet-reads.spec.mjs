@@ -1,3 +1,4 @@
+import { LEAGUE_STORE_IDS } from "../../../../shared/worker/basketball-season.js";
 import { test, expect, openApp, openGameSheet, findGameButton, matchPath } from "./harness.mjs";
 import { holdRequests } from "../../../../tests/browser/hold-requests.mjs";
 import { listLowContrastText } from "../../../../tests/browser/contrast.mjs";
@@ -46,7 +47,7 @@ test("a live game's sheet reads its box score and lead once, then takes what the
   await page.clock.runFor(POLL_LIVE_MS * 2);
   expect([boxScoreReads.count, leadReads.count]).toEqual([1, 1]);
 
-  const boxScore = describeBoxScore(liveBoxScore);
+  const boxScore = describeBoxScore(liveBoxScore, LEAGUE_STORE_IDS);
   boxScore.away.players[0].points = 41;
   boxScore.away.score += 2;
   await app.saveGameDetails("1042600112", { boxScore, lead: null });
@@ -59,7 +60,7 @@ test("details saved before the sheet's own read don't take a live box score back
 }) => {
   const app = await openApp(page, { league: { boxScores: { 1042600112: liveBoxScore } } });
   await app.changeSeason(startValkyriesAtWings);
-  const earlier = describeBoxScore(liveBoxScore);
+  const earlier = describeBoxScore(liveBoxScore, LEAGUE_STORE_IDS);
   earlier.away.players[0].points = 41;
   earlier.away.score -= 10;
   await app.saveGameDetails("1042600112", { boxScore: earlier, lead: null });

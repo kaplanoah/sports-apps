@@ -1,3 +1,4 @@
+import { LEAGUE_STORE_IDS } from "../../../shared/worker/basketball-season.js";
 import test from "node:test";
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
@@ -40,7 +41,7 @@ const mapMinutes = (box) =>
 
 test("ESPN's box score of a game reads as the league's, but for timeouts left and minutes, which round", () => {
   for (const [id, { summary }] of Object.entries(ESPN.games)) {
-    const league = describeBoxScore(GAMES.boxScores[id]);
+    const league = describeBoxScore(GAMES.boxScores[id], LEAGUE_STORE_IDS);
     const espn = describeEspnBoxScore(summary, { id, season: 2026, isCupFinal: false }, INDEX);
 
     assert.deepEqual(describeComparable(espn), describeComparable(league), id);
@@ -102,7 +103,7 @@ test("every player on a team's roster on ESPN takes her id and name from the lea
         unnamed.push(`${team} ${player.firstName} ${player.lastName}`);
         continue;
       }
-      const listed = INDEX.players.find((entry) => Number(entry.id) === player.id);
+      const listed = INDEX.players.find((entry) => entry.id === player.id);
       assert.deepEqual(
         [listed.team, listed.firstName, listed.lastName],
         [team, player.firstName, player.lastName],
@@ -128,8 +129,8 @@ test("a player ESPN writes with an accent, punctuation, or case the league's lis
   assert.deepEqual(
     box.away.players.map(({ id, firstName, lastName }) => [id, firstName, lastName]),
     [
-      [1, "Marine", "Johannes"],
-      [2, "A'ja", "Wilson"],
+      ["1", "Marine", "Johannes"],
+      ["2", "A'ja", "Wilson"],
     ],
   );
 });
@@ -161,10 +162,13 @@ test("the league's box score reads its Cup Final from its id, and ESPN's takes t
   const native = structuredClone(GAMES.boxScores[id]);
   native.game.gameId = "1052600001";
   assert.deepEqual(
-    [describeBoxScore(native).season, describeBoxScore(native).isCupFinal],
+    [
+      describeBoxScore(native, LEAGUE_STORE_IDS).season,
+      describeBoxScore(native, LEAGUE_STORE_IDS).isCupFinal,
+    ],
     [2026, true],
   );
-  assert.equal(describeBoxScore(GAMES.boxScores[id]).isCupFinal, false);
+  assert.equal(describeBoxScore(GAMES.boxScores[id], LEAGUE_STORE_IDS).isCupFinal, false);
   for (const isCupFinal of [true, false])
     for (const espnId of [id, "1052600001"])
       assert.equal(

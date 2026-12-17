@@ -9,10 +9,10 @@ import {
   validateSportsData,
 } from "../../../../../shared/worker/sports-schema.js";
 import { createReusedLoader } from "../../../../../shared/worker/upstream.js";
-import { LEAGUE_STORE_IDS } from "../../../../../shared/worker/basketball-season.js";
 import { isRecordId } from "../../../../../shared/page/store-path.js";
 
 import { averageTotals, readPerGame, readShare, splitName } from "../season-averages.js";
+import { nameStoreRecords } from "../store-ids.js";
 import { fetchWnbaJson, hasTable, isCurrentSeason, readRequiredTable, readTable } from "../wnba.js";
 
 const WNBA_STATS = "https://stats.wnba.com/stats";
@@ -526,15 +526,14 @@ export function describeSeasonPlayers(
  * null when neither her roster nor the feeds have her.
  * @param {object} saved
  * @param {string} saved.id
- * @param {string} saved.rosterId the ID her roster's row names her by
  * @param {string} saved.team
  * @param {number} saved.season
  * @param {PlayerNumbers | null} saved.numbers
  * @param {{ players: any[] } | null} saved.roster
  * @param {Ranks} saved.ranks
  */
-export function composePlayer({ id, rosterId, team, season, numbers, roster, ranks }) {
-  const facts = roster?.players.find((player) => player.id === rosterId) ?? null;
+export function composePlayer({ id, team, season, numbers, roster, ranks }) {
+  const facts = roster?.players.find((player) => player.id === id) ?? null;
   const names = facts ? { firstName: facts.firstName, lastName: facts.lastName } : numbers?.name;
   if (!names) return null;
   return {
@@ -557,12 +556,15 @@ export function readId(searchParams) {
 
 /**
  * @param {object} options
+ * @param {Pick<import("../../../../../shared/worker/identity.js").RecordIds, "nameStoreIds">} options.recordIds
+ *   how the store names the games her logs list
  * @param {(key: string) => Promise<{ players: any[] }>} options.loadRoster a team's roster for a
- *   season, keyed as NYL:2026
+ *   season, keyed as NYL:2026, naming each player by the store's id
  * @param {(input: string, init: object) => Promise<Response>} [options.fetchImpl]
  * @param {() => number} [options.now]
  */
 export function createPlayerReader({
+  recordIds,
   loadRoster,
   fetchImpl = (input, init) => fetch(input, init),
   now = () => Date.now(),
@@ -628,13 +630,17 @@ export function createPlayerReader({
     const her = readTable(totals, "LeagueDashPlayerStats").find(
       (row) => String(row.PLAYER_ID) === leagueId,
     );
+    const ids = await nameStoreRecords(recordIds, season, {
+      players: [{ id: leagueId }],
+      games: [...regularGames, ...playoffGames].map((game) => String(game.GAME_ID)),
+    });
     const numbers = describePlayerNumbers(
       { totals: her ?? null, regularGames, playoffGames },
       () => readTable(teamGames, "LeagueGameLog"),
-      LEAGUE_STORE_IDS,
+      ids,
     );
     const ranks = describeRanks(totals, teamRegularGames);
-    return composePlayer({ id, rosterId: leagueId, team, season, numbers, roster, ranks });
+    return composePlayer({ id, team, season, numbers, roster, ranks });
   }
 
   return readPlayerFromLeague;
