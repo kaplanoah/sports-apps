@@ -5,6 +5,7 @@ import test from "node:test";
 import assert from "node:assert/strict";
 import worker from "../worker/src/index.js";
 import { BACKGROUND_JOBS } from "../page/js/background-jobs.js";
+import { describeBoxScore, nameFeedRequest } from "../worker/src/adapters/box-score.js";
 import { SeasonStore } from "../worker/src/store.js";
 import { createSnapshotLoader } from "../worker/src/snapshot.js";
 import { createMemoryStorage, FAILED_FEED_WAIT_MS } from "../../../shared/worker/feed-keeper.js";
@@ -247,6 +248,68 @@ test("the real league store saves confirmed playoff reminder facts from its snap
       networks: [],
     },
   );
+});
+
+const WATCHED_GAME_ID = "849833";
+
+/** @param {import("node:test").TestContext} context @param {(feed: unknown) => Response} answer */
+function createWatchingStore(context, answer) {
+  const evening = JSON.parse(
+    readFileSync(new URL("./fixtures/2026-10-07-evening.json", import.meta.url), "utf8"),
+  );
+  const { feeds } = JSON.parse(
+    readFileSync(new URL("./fixtures/2026-10-07-games.json", import.meta.url), "utf8"),
+  );
+  const now = Date.parse(evening.now);
+  const snapshot = buildSnapshot(evening.responses, { season: evening.season, now });
+  const globalFetch = context.mock.method(globalThis, "fetch", async () => {
+    throw new Error("the global fetch was used");
+  });
+  /** @type {string[]} */
+  const requests = [];
+  const { ctx } = createDurableObjectContext();
+  const store = new SeasonStore(
+    ctx,
+    {},
+    {
+      now: () => now,
+      fetchImpl: async (url) => {
+        requests.push(url.slice(new URL(url).origin.length));
+        return answer(feeds[WATCHED_GAME_ID]);
+      },
+    },
+  );
+  ctx.acceptWebSocket({
+    deserializeAttachment: () => ({ watching: [`games/${WATCHED_GAME_ID}`] }),
+  });
+  return { store, snapshot, requests, globalFetch, feed: feeds[WATCHED_GAME_ID] };
+}
+
+test("the real league store reads a watched game's details through the fetch it was given", async (context) => {
+  const { store, snapshot, requests, globalFetch, feed } = createWatchingStore(
+    context,
+    (body) => new Response(JSON.stringify(body)),
+  );
+  await store.refreshWatchedDetails(snapshot);
+  assert.deepEqual(requests, [nameFeedRequest(WATCHED_GAME_ID)]);
+  assert.equal(globalFetch.mock.callCount(), 0);
+  assert.deepEqual(
+    await store.docs.read(`games/${WATCHED_GAME_ID}`),
+    describeBoxScore(WATCHED_GAME_ID, feed),
+  );
+});
+
+test("the real league store keeps a watched game's saved details when the fetch it was given fails", async (context) => {
+  const { store, snapshot, requests, globalFetch } = createWatchingStore(
+    context,
+    () => new Response("", { status: 503 }),
+  );
+  const saved = { state: "live" };
+  await store.updateDoc(`games/${WATCHED_GAME_ID}`, () => saved);
+  await store.refreshWatchedDetails(snapshot);
+  assert.deepEqual(requests, [nameFeedRequest(WATCHED_GAME_ID)]);
+  assert.equal(globalFetch.mock.callCount(), 0);
+  assert.deepEqual(await store.docs.read(`games/${WATCHED_GAME_ID}`), saved);
 });
 
 test("the real league store keeps what its last update saved when a reminder verification's postseason read fails", async () => {

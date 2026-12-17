@@ -3,6 +3,8 @@ import { buildSnapshot, ESPN_STANDINGS_REQUEST, REQUESTS } from "../worker/src/a
 import test from "node:test";
 import assert from "node:assert/strict";
 import { BACKGROUND_JOBS } from "../page/js/background-jobs.js";
+import { describeBoxScore, nameBoxScoreRequest } from "../worker/src/adapters/box-score.js";
+import { LEAGUE_STORE_IDS } from "../../../shared/worker/basketball-season.js";
 import { createSnapshotLoader } from "../worker/src/snapshot.js";
 import { SeasonStore } from "../worker/src/store.js";
 import { createDeferred } from "../../../tests/deferred.js";
@@ -441,6 +443,84 @@ test("feed deadlines preserve faster live polling and do not turn unrelated fail
     );
     assert.equal(await store.updateSeason(), delay);
   }
+});
+
+/**
+ * The real league store with a page watching a live game, whose feeds answer through the store's
+ * injected fetch while the global fetch fails the test that uses it.
+ * @param {import("node:test").TestContext} context
+ * @param {(url: string, liveBoxScore: any) => Response} answer
+ */
+function createWatchingStore(context, answer) {
+  const gameId = "1042600112";
+  const fixture = JSON.parse(
+    readFileSync(new URL("./fixtures/2026-10-01-games.json", import.meta.url), "utf8"),
+  );
+  const liveBoxScore = structuredClone(fixture.boxScores[gameId]);
+  Object.assign(liveBoxScore.game, { gameStatus: 2, period: 3 });
+  const snapshot = /** @type {any} */ ({
+    games: [
+      {
+        id: gameId,
+        season: 2026,
+        isCupFinal: false,
+        state: "live",
+        away: { team: "GSV" },
+        home: { team: "DAL" },
+        start: liveBoxScore.game.gameTimeUTC,
+      },
+    ],
+    nearestGames: [],
+  });
+  const globalFetch = context.mock.method(globalThis, "fetch", async () => {
+    throw new Error("the global fetch was used");
+  });
+  /** @type {string[]} */
+  const requests = [];
+  const { ctx } = createDurableObjectContext();
+  const store = new SeasonStore(
+    ctx,
+    {},
+    {
+      fetchImpl: async (url) => {
+        requests.push(url);
+        return answer(url, liveBoxScore);
+      },
+    },
+  );
+  ctx.acceptWebSocket({ deserializeAttachment: () => ({ watching: [`games/${gameId}`] }) });
+  return { store, snapshot, requests, globalFetch, gameId, liveBoxScore };
+}
+
+test("the real league store reads a watched game's details through the fetch it was given", async (context) => {
+  const { store, snapshot, requests, globalFetch, gameId, liveBoxScore } = createWatchingStore(
+    context,
+    (url, boxScore) =>
+      url === nameBoxScoreRequest(gameId)
+        ? new Response(JSON.stringify(boxScore))
+        : new Response("", { status: 503 }),
+  );
+  await store.refreshWatchedDetails(snapshot);
+  assert.ok(requests.includes(nameBoxScoreRequest(gameId)));
+  assert.equal(globalFetch.mock.callCount(), 0);
+  assert.deepEqual(
+    (await store.docs.read(`games/${gameId}`)).boxScore,
+    describeBoxScore(liveBoxScore, LEAGUE_STORE_IDS),
+  );
+});
+
+test("the real league store keeps a watched game's saved details when the fetch it was given fails", async (context) => {
+  const { store, snapshot, requests, globalFetch, gameId } = createWatchingStore(
+    context,
+    () => new Response("", { status: 503 }),
+  );
+  const saved = { boxScore: { state: "live" }, lead: { periods: 1 } };
+  await store.updateDoc(`games/${gameId}`, () => saved);
+  await store.refreshWatchedDetails(snapshot);
+  assert.ok(requests.includes(nameBoxScoreRequest(gameId)));
+  assert.equal(globalFetch.mock.callCount(), 0);
+  const { boxScore, lead } = await store.docs.read(`games/${gameId}`);
+  assert.deepEqual({ boxScore, lead }, saved);
 });
 
 test("a watched game's slow read keeps the box score it read and a lead saved while it ran", async () => {
