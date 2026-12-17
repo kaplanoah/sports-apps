@@ -17,11 +17,18 @@ const hasGameDates = (answer) => Array.isArray(answer?.leagueSchedule?.gameDates
 
 const describeMeetingSide = (side) => ({ team: side.teamTricode, score: side.score });
 
-const describeMeeting = (game) => ({
-  start: game.gameDateTimeUTC ?? game.gameTimeUTC ?? null,
-  away: describeMeetingSide(game.awayTeam),
-  home: describeMeetingSide(game.homeTeam),
-});
+// Each field a preview serves of a meeting, read from the schedule's game.
+const MEETING_FIELDS = {
+  start: (game) => game.gameDateTimeUTC ?? game.gameTimeUTC ?? null,
+  away: (game) => describeMeetingSide(game.awayTeam),
+  home: (game) => describeMeetingSide(game.homeTeam),
+};
+
+const describeMeeting = (game) =>
+  Object.fromEntries(Object.entries(MEETING_FIELDS).map(([field, read]) => [field, read(game)]));
+
+const trimMeeting = (meeting) =>
+  Object.fromEntries(Object.keys(MEETING_FIELDS).map((field) => [field, meeting[field]]));
 
 // The schedule only ever holds the current season, so another season's meetings aren't in it.
 function listMeetings(schedule, season, teams) {
@@ -52,8 +59,7 @@ export const describePreview = (schedule, { season, away, home }) => ({
  * A kept pair's meetings as a preview serves them, without whatever else a meeting was kept with.
  * @param {{ meetings: any[] }} kept
  */
-export const listKeptMeetings = (kept) =>
-  kept.meetings.map(({ start, away, home }) => ({ start, away, home }));
+export const listKeptMeetings = (kept) => kept.meetings.map(trimMeeting);
 
 /**
  * Where the store keeps a season's meetings of two teams, whichever is home.
