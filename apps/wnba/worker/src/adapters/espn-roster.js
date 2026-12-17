@@ -64,6 +64,31 @@ function findIdByName(player, byName, keptIds) {
 }
 
 /**
+ * The league's id for each player the team's saved roster holds, which names her by the store's.
+ * @param {any} kept the team's roster the store keeps, or null
+ * @param {import("../../../../../shared/worker/identity.js").RecordIds} recordIds
+ */
+async function listKeptLeagueIds(kept, recordIds) {
+  const ids = await Promise.all(
+    (kept?.players ?? []).map((/** @type {any} */ player) =>
+      recordIds.nameLeagueId("player", String(player.id)),
+    ),
+  );
+  return new Set(ids.filter((id) => id !== null));
+}
+
+/**
+ * The league's id for the player ESPN's association with her guards, or null without one.
+ * @param {EspnRoster["players"][number]} player
+ * @param {any} lookup the store's identity lookup, or null
+ * @param {import("../../../../../shared/worker/identity.js").RecordIds} recordIds
+ */
+async function readGuardedLeagueId(player, lookup, recordIds) {
+  const guard = await lookup?.readEligible("player", ESPN_VENDOR, player.id);
+  return guard ? recordIds.nameLeagueId("player", guard.internalId) : null;
+}
+
+/**
  * The league's id for each of ESPN's players, in ESPN's order: the one ESPN's association with her
  * guards, when the league lists it, and otherwise the one her name finds. Throws, saying which,
  * when a player has none or two players would share one.
@@ -72,18 +97,21 @@ function findIdByName(player, byName, keptIds) {
  * @param {any} reads.playerList every player the league has had, as the league answers it
  * @param {any} reads.kept the team's roster the store keeps, or null
  * @param {any} reads.lookup the store's identity lookup, or null
+ * @param {import("../../../../../shared/worker/identity.js").RecordIds} reads.recordIds how the
+ * store names a player the league names
  */
-export async function mapEspnPlayers(roster, { playerList, kept, lookup }) {
+export async function mapEspnPlayers(roster, { playerList, kept, lookup, recordIds }) {
   const listed = readRequiredTable(playerList, "PlayerIndex");
   const listedIds = new Set(listed.map((row) => String(row.PERSON_ID)));
   const byName = groupByName(listed);
-  const keptIds = new Set((kept?.players ?? []).map((/** @type {any} */ player) => player.id));
+  const keptIds = await listKeptLeagueIds(kept, recordIds);
   const ids = [];
   for (const player of roster.players) {
-    const guard = await lookup?.readEligible("player", ESPN_VENDOR, player.id);
-    const id = listedIds.has(guard?.internalId)
-      ? guard.internalId
-      : findIdByName(player, byName, keptIds);
+    const guardedId = await readGuardedLeagueId(player, lookup, recordIds);
+    const id =
+      guardedId !== null && listedIds.has(guardedId)
+        ? guardedId
+        : findIdByName(player, byName, keptIds);
     if (!id) throw new Error("A player has no league id");
     ids.push(id);
   }

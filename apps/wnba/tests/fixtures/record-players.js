@@ -3,7 +3,7 @@ import path from "node:path";
 import {
   GAME_LOG_COLUMNS,
   TEAM_GAME_COLUMNS,
-  TOTALS_COLUMNS,
+  TOTALS_FEED_COLUMNS,
   nameGameLogRequest,
   nameTeamGameLogRequest,
   nameTotalsRequest,
@@ -15,7 +15,7 @@ import { FEED_HEADERS, trimColumns } from "../../worker/src/wnba.js";
 // logs, each trimmed to the columns the sheet reads. Run with NODE_USE_ENV_PROXY=1 behind a proxy.
 
 const SEASON_TYPES = ["Regular Season", "Playoffs"];
-const COLUMNS = [...new Set([...TOTALS_COLUMNS, ...GAME_LOG_COLUMNS, ...TEAM_GAME_COLUMNS])];
+const COLUMNS = [...new Set([...TOTALS_FEED_COLUMNS, ...GAME_LOG_COLUMNS, ...TEAM_GAME_COLUMNS])];
 
 async function fetchJson(url) {
   const response = await fetch(url, { headers: FEED_HEADERS });

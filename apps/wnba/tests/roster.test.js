@@ -1,6 +1,7 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
+import { LEAGUE_STORE_IDS } from "../../../shared/worker/basketball-season.js";
 import { nameInjuriesRequest } from "../worker/src/injuries.js";
 import { createRosterServer } from "../worker/src/roster.js";
 import {
@@ -175,6 +176,7 @@ test("a roster read again soon reuses the one just read", async () => {
 
 test("a player the list doesn't have yet keeps her roster name, with no college, country, or first season", () => {
   const described = describeRoster({
+    ids: LEAGUE_STORE_IDS,
     onPlayerFailure: (error) => {
       throw error;
     },

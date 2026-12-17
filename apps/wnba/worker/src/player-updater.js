@@ -38,9 +38,15 @@ import { fetchInjuries, listOutPlayers } from "./injuries.js";
 import { namePlayerIndexKey } from "#shared/page-search.js";
 import { nameOvertimesKey } from "../../page/js/search-pages.js";
 import { describeOvertimes } from "./overtimes.js";
-import { describeAveragesDoc, listLeaders, nameAveragesKey } from "./season-averages.js";
+import { describeAveragesDoc, listLeaders, nameAveragesKey, splitName } from "./season-averages.js";
 import { indexRosters } from "./player-index.js";
-import { nameSchedulePath, nameSeasonPath } from "../../../../shared/page/store-path.js";
+import { VENDOR_ID, nameSchedulePath, nameSeasonPath } from "../../../../shared/page/store-path.js";
+import {
+  LEAGUE_STORE_IDS,
+  createStoreIds,
+  nameStoreGameIds,
+} from "../../../../shared/worker/basketball-season.js";
+import { identityPolicy } from "./identity-policy.js";
 import { readCurrentSeason } from "../../../../shared/worker/store-reads.js";
 import {
   describeRoster,
@@ -49,7 +55,7 @@ import {
   namePlayerListRequest,
   nameRosterKey,
 } from "./adapters/roster.js";
-import { fetchWnbaJson, hasTable, trimColumns } from "./wnba.js";
+import { fetchWnbaJson, hasTable, readTable, trimColumns } from "./wnba.js";
 import {
   describeEspnLeagueRoster,
   fetchEspnRoster,
@@ -202,6 +208,63 @@ const nameStatsFeedKey = (url, columns) => `${url} ${columns.join(" ")}`;
 /** @param {number} season */
 const nameOldTotalsRequest = (season) =>
   `https://stats.wnba.com/stats/leaguedashplayerstats?College=&Conference=&Country=&DateFrom=&DateTo=&Division=&DraftPick=&DraftYear=&GameScope=&GameSegment=&Height=&LastNGames=0&LeagueID=10&Location=&MeasureType=Base&Month=0&OpponentTeamID=0&Outcome=&PORound=0&PaceAdjust=N&PerMode=Totals&Period=0&PlayerExperience=&PlayerPosition=&PlusMinus=N&Rank=N&Season=${season}&SeasonSegment=&SeasonType=Regular+Season&ShotClockRange=&StarterBench=&TeamID=0&VsConference=&VsDivision=&Weight= PLAYER_ID PLAYER_NAME GP MIN PTS REB AST STL BLK TOV FGM FGA FG3M FG3A FTM FTA`;
+
+/** @param {unknown} id */
+const isLeagueId = (id) => VENDOR_ID.test(String(id));
+
+/**
+ * Each player a season's feeds name, by the league's id, with her name.
+ * @param {{ stats: any[] | null, rosterAnswers: (RosterAnswer | null)[] }} answers
+ */
+function listSeasonPlayers({ stats, rosterAnswers }) {
+  const [totals, regularGames, playoffGames] = stats ?? [];
+  const statRows = [
+    ...readTable(totals, "LeagueDashPlayerStats"),
+    ...readTable(regularGames, "PlayerGameLogs"),
+    ...readTable(playoffGames, "PlayerGameLogs"),
+  ].map((row) => ({ id: row.PLAYER_ID, name: row.PLAYER_NAME }));
+  const rosterRows = rosterAnswers
+    .flatMap((roster) => (roster ? readTable(roster.answer, "CommonTeamRoster") : []))
+    .map((row) => ({ id: row.PLAYER_ID, name: row.PLAYER }));
+  return [...statRows, ...rosterRows].filter((player) => isLeagueId(player.id));
+}
+
+/**
+ * Each game a season's game logs name, by the league's id.
+ * @param {any[] | null} stats
+ */
+function listSeasonGames(stats) {
+  const [, regularGames, playoffGames, teamRegularGames, teamPlayoffGames] = stats ?? [];
+  const rows = [
+    ...readTable(regularGames, "PlayerGameLogs"),
+    ...readTable(playoffGames, "PlayerGameLogs"),
+    ...readTable(teamRegularGames, "LeagueGameLog"),
+    ...readTable(teamPlayoffGames, "LeagueGameLog"),
+  ];
+  return rows.map((row) => String(row.GAME_ID)).filter(isLeagueId);
+}
+
+/**
+ * The store's id for each player and game a season's feeds name: the league's while the store
+ * names its records by the league's ids, and otherwise the ledger's, minted for each it first sees.
+ * @param {ReturnType<typeof import("../../../../shared/worker/identity.js").createIdentityLookup> | null} lookup
+ * @param {number} season
+ * @param {{ stats: any[] | null, rosterAnswers: (RosterAnswer | null)[] }} answers
+ * @returns {Promise<import("../../../../shared/worker/basketball-season.js").StoreIds>}
+ */
+async function nameSeasonRecords(lookup, season, answers) {
+  if (!lookup) return LEAGUE_STORE_IDS;
+  const player = await lookup.nameStoreIds(
+    "player",
+    listSeasonPlayers(answers).map(({ id, name }) => ({
+      vendorId: String(id),
+      facts: { ...(typeof name === "string" && splitName(name)), season },
+    })),
+  );
+  const games = listSeasonGames(answers.stats).map((id) => ({ id }));
+  const game = await nameStoreGameIds(lookup, identityPolicy, games, season);
+  return createStoreIds({ player, game });
+}
 
 /** One store's update, with what it keeps between runs while it stays in memory. */
 function createStoreUpdate(historyOnly = false) {
@@ -405,6 +468,7 @@ function createStoreUpdate(historyOnly = false) {
         playerList,
         kept: await savedDocs.readDoc(context.docs, nameRosterKey(season, team)),
         lookup: context.identityLookup ?? null,
+        recordIds: context.recordIds,
       });
     } catch (error) {
       noteFailure(context.failures, what, error);
@@ -478,9 +542,10 @@ function createStoreUpdate(historyOnly = false) {
    * @param {RunContext} context
    * @param {number} season
    * @param {{ rosterAnswers: (RosterAnswer | null)[], outPlayers: import("./injuries.js").OutPlayer[][], playerList: any }} answers
+   * @param {import("../../../../shared/worker/basketball-season.js").StoreIds} ids
    * @returns {Promise<{ rosters: ReturnType<typeof describeRoster>[], isWhole: boolean }>}
    */
-  async function saveRosters(context, season, { rosterAnswers, outPlayers, playerList }) {
+  async function saveRosters(context, season, { rosterAnswers, outPlayers, playerList }, ids) {
     const rosters = [];
     let isWhole = true;
     for (const [index, team] of TEAM_KEYS.entries()) {
@@ -499,6 +564,7 @@ function createStoreUpdate(historyOnly = false) {
           outPlayers: outPlayers[index],
           now: context.now(),
           kept: await savedDocs.readDoc(context.docs, key),
+          ids,
           onPlayerFailure: (error, id) => {
             isWhole = false;
             noteFailure(context.failures, `Keeping ${team}'s ${season} roster player ${id}`, error);
@@ -541,26 +607,24 @@ function createStoreUpdate(historyOnly = false) {
    * @param {RunContext} context
    * @param {number} season
    * @param {any[]} answers
+   * @param {import("../../../../shared/worker/basketball-season.js").StoreIds} ids
    */
-  async function savePlayers(context, season, answers) {
+  async function savePlayers(context, season, answers, ids) {
     const [totals, regularGames, playoffGames, teamRegularGames, teamPlayoffGames] = answers;
-    const { ranks, players } = describeSeasonPlayers({
-      totals,
-      regularGames,
-      playoffGames,
-      teamRegularGames,
-      teamPlayoffGames,
-    });
+    const { ranks, players } = describeSeasonPlayers(
+      { totals, regularGames, playoffGames, teamRegularGames, teamPlayoffGames },
+      ids,
+    );
     for (const [id, numbers] of players)
       await saveDoc(context, nameNumbersKey(season, id), numbers);
     await saveDoc(context, nameRanksKey(season), ranks);
-    const averages = describeAveragesDoc(season, totals);
+    const averages = describeAveragesDoc(season, totals, ids);
     await saveDoc(context, nameAveragesKey(season), averages);
     await saveLeaders(context, season, averages.players);
     await saveDoc(
       context,
       nameOvertimesKey(season),
-      describeOvertimes(season, [teamRegularGames, teamPlayoffGames]),
+      describeOvertimes(season, [teamRegularGames, teamPlayoffGames], ids),
     );
   }
 
@@ -602,12 +666,17 @@ function createStoreUpdate(historyOnly = false) {
       readOutFeeds(reads, series),
       playerListRead,
     ]);
-    const { rosters, isWhole } = await saveRosters(reads, season, {
+    const ids = await nameSeasonRecords(context.identityLookup ?? null, season, {
+      stats,
       rosterAnswers,
-      outPlayers,
-      playerList,
     });
-    if (stats) await savePlayers(reads, season, stats);
+    const { rosters, isWhole } = await saveRosters(
+      reads,
+      season,
+      { rosterAnswers, outPlayers, playerList },
+      ids,
+    );
+    if (stats) await savePlayers(reads, season, stats, ids);
     if (rosters.length === TEAM_KEYS.length)
       await saveDoc(context, namePlayerIndexKey(season), indexRosters(season, rosters));
     const isComplete = !!stats && isWhole;

@@ -8,6 +8,7 @@ import { describeError } from "../../../../../shared/worker/responses.js";
 import { readNameLetters } from "../../../../../shared/worker/player-name.js";
 import { TEAMS } from "../../../page/js/teams.js";
 import { createReusedLoader } from "../../../../../shared/worker/upstream.js";
+import { LEAGUE_STORE_IDS } from "../../../../../shared/worker/basketball-season.js";
 import { fetchInjuries, listOutPlayers } from "../injuries.js";
 import { splitName } from "../season-averages.js";
 import { fetchWnbaJson, hasTable, isCurrentSeason, readRequiredTable, readTable } from "../wnba.js";
@@ -31,7 +32,11 @@ const MIDSEASON_MONTH = 6;
 export function validateRosterFeed(answer, table, { season, now }) {
   const rows = readRequiredTable(answer, table);
   if (table === "CommonTeamRoster") {
-    const context = { outByName: new Map(), ageDay: chooseAgeDay(season, now) };
+    const context = {
+      outByName: new Map(),
+      ageDay: chooseAgeDay(season, now),
+      ids: LEAGUE_STORE_IDS,
+    };
     for (const row of rows) {
       validateSportsData(PositiveId, row.PLAYER_ID);
       validateSportsData(BasketballRosterFacts, describePlayer(row, new Map(), context));
@@ -162,16 +167,18 @@ function readListFacts(player) {
   return { firstName, lastName, college, country, debut };
 }
 
+/** @typedef {import("../../../../../shared/worker/basketball-season.js").StoreIds} StoreIds */
+
 /**
  * @param {any} row the league roster's row for a player
  * @param {Map<number, any>} listed every player the league has had, by id
- * @param {{ outByName: Map<string, import("../injuries.js").OutReason>, ageDay: { year: number, month: number, day: number } }} context
+ * @param {{ outByName: Map<string, import("../injuries.js").OutReason>, ageDay: { year: number, month: number, day: number }, ids: StoreIds }} context
  */
-function describePlayer(row, listed, { outByName, ageDay }) {
+function describePlayer(row, listed, { outByName, ageDay, ids }) {
   const entry = listed.get(row.PLAYER_ID);
   const names = readNames(row, entry);
   return {
-    id: String(row.PLAYER_ID),
+    id: ids.player(row.PLAYER_ID),
     number: readText(row.NUM),
     ...names,
     position: readText(row.POSITION),
@@ -193,8 +200,9 @@ function describeRosterPlayer(row, listed, context) {
     );
   } catch (error) {
     if (!listed.has(row.PLAYER_ID)) throw error;
-    context.onPlayerFailure(error, String(row.PLAYER_ID));
-    const kept = context.kept?.players.find((player) => player.id === String(row.PLAYER_ID));
+    const id = context.ids.player(row.PLAYER_ID);
+    context.onPlayerFailure(error, id);
+    const kept = context.kept?.players.find((player) => player.id === id);
     const current = describePlayer(row, new Map(), context);
     const player = { ...current, ...readListFacts(kept ?? current) };
     return validateSportsData(BasketballRoster.shape.players.element, {
@@ -211,8 +219,9 @@ function nameHeadCoach(leagueRoster) {
 }
 
 /**
- * @param {{ team: string, season: number, leagueRoster: any, playerList: any, outPlayers: import("../injuries.js").OutPlayer[], now: number, kept?: any, onPlayerFailure: (error: unknown, id: string) => void }} reads
- *   `outPlayers` are the team's players ESPN lists as out
+ * @param {{ team: string, season: number, leagueRoster: any, playerList: any, outPlayers: import("../injuries.js").OutPlayer[], now: number, kept?: any, onPlayerFailure: (error: unknown, id: string) => void, ids: StoreIds }} reads
+ *   `outPlayers` are the team's players ESPN lists as out, and `ids` name each player as the store
+ *   does
  */
 export function describeRoster({
   team,
@@ -223,6 +232,7 @@ export function describeRoster({
   now,
   kept,
   onPlayerFailure,
+  ids,
 }) {
   const rosterRows = readRequiredTable(leagueRoster, "CommonTeamRoster");
   for (const row of rosterRows) validateSportsData(PositiveId, row.PLAYER_ID);
@@ -234,7 +244,7 @@ export function describeRoster({
     ]),
   );
   const outByName = new Map(outPlayers.map(({ name, ...out }) => [name, out]));
-  const context = { outByName, ageDay: chooseAgeDay(season, now), kept, onPlayerFailure };
+  const context = { outByName, ageDay: chooseAgeDay(season, now), kept, onPlayerFailure, ids };
   return validateSportsData(BasketballRoster, {
     team,
     season,
@@ -292,6 +302,7 @@ export function createRosterReader({
       playerList,
       outPlayers,
       now: now(),
+      ids: LEAGUE_STORE_IDS,
       onPlayerFailure: (error, id) =>
         console.error(
           `Reading ${team}'s ${season} roster player ${id} failed: ${describeError(error)}`,
