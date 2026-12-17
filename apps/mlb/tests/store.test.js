@@ -5,6 +5,7 @@ import test from "node:test";
 import assert from "node:assert/strict";
 import worker from "../worker/src/index.js";
 import { BACKGROUND_JOBS } from "../page/js/background-jobs.js";
+import { describeBoxScore, nameFeedRequest } from "../worker/src/adapters/box-score.js";
 import { SeasonStore } from "../worker/src/store.js";
 import { createSnapshotLoader } from "../worker/src/snapshot.js";
 import { createMemoryStorage, FAILED_FEED_WAIT_MS } from "../../../shared/worker/feed-keeper.js";
@@ -246,6 +247,43 @@ test("the real league store saves confirmed playoff reminder facts from its snap
       home: "White Sox",
       networks: [],
     },
+  );
+});
+
+test("the real league store reads a watched game's details through the fetch it was given", async (context) => {
+  const evening = JSON.parse(
+    readFileSync(new URL("./fixtures/2026-10-07-evening.json", import.meta.url), "utf8"),
+  );
+  const { feeds } = JSON.parse(
+    readFileSync(new URL("./fixtures/2026-10-07-games.json", import.meta.url), "utf8"),
+  );
+  const now = Date.parse(evening.now);
+  const snapshot = buildSnapshot(evening.responses, { season: evening.season, now });
+  const gameId = "849833";
+  const globalFetch = context.mock.method(globalThis, "fetch", async () => {
+    throw new Error("the global fetch was used");
+  });
+  /** @type {string[]} */
+  const requests = [];
+  const { ctx } = createDurableObjectContext();
+  const store = new SeasonStore(
+    ctx,
+    {},
+    {
+      now: () => now,
+      fetchImpl: async (url) => {
+        requests.push(url.slice(new URL(url).origin.length));
+        return new Response(JSON.stringify(feeds[gameId]));
+      },
+    },
+  );
+  ctx.acceptWebSocket({ deserializeAttachment: () => ({ watching: [`games/${gameId}`] }) });
+  await store.refreshWatchedDetails(snapshot);
+  assert.deepEqual(requests, [nameFeedRequest(gameId)]);
+  assert.equal(globalFetch.mock.callCount(), 0);
+  assert.deepEqual(
+    await store.docs.read(`games/${gameId}`),
+    describeBoxScore(gameId, feeds[gameId]),
   );
 });
 
