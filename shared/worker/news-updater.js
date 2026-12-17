@@ -32,7 +32,6 @@ const NIGHT_DELAY_MS = 60 * MINUTE_MS;
 const LABEL_BATCH = 12;
 const MAX_CARDS = 60;
 export const NEWS_CARDS_KEY = "news/cards";
-// A document no page reads, removed from any store that still keeps it.
 /** Documents earlier releases kept for the news, which a store removes. */
 export const RETIRED_NEWS_KEYS = ["news/topics", "news/feed"];
 const STATUS_KEY = "news/status";

@@ -2,8 +2,8 @@
 // the mode it leaves takes the ID the ledger gives it in the mode it enters, in one transaction with
 // the ledger's own entries and the store's ID mode, so readers, ingestion and preparation switch
 // together. Every stored key must match a rule, so a record no rule knows refuses the move rather
-// than keeping an ID no reader resolves, and the refusal names every kind of record no rule knows,
-// so one change can name them all.
+// than keeping an ID no reader resolves, and the refusal names each kind of record no rule knows, up
+// to a limit, so one change can name them all.
 import { isSameJson } from "../page/compare.js";
 import { isMintedId, isRecordId, isStoreDocumentPath } from "../page/store-path.js";
 import { nameProvenanceKey, renamePartOrigins } from "./part-provenance.js";
@@ -202,6 +202,12 @@ function listUnknownKinds(entries, rules) {
   return [...kinds].slice(0, UNKNOWN_KIND_LIMIT);
 }
 
+/** @param {Map<string, any>} entries @param {StoreRecordRename[]} rules */
+function refuseUnknownRecords(entries, rules) {
+  const kinds = listUnknownKinds(entries, rules);
+  if (kinds.length) throw new MigrationRefusal("unknown-record", kinds);
+}
+
 /**
  * Every stored record as the mode a move enters keeps it, keyed by its key in that mode, once
  * every record matches a rule.
@@ -214,8 +220,6 @@ async function planRecords(entries, rules, ids) {
   const planned = new Map();
   /** @type {Map<string, { key: string | null, value: any, rule: StoreRecordRename }>} */
   const documents = new Map();
-  const unknownKinds = listUnknownKinds(entries, rules);
-  if (unknownKinds.length) throw new MigrationRefusal("unknown-record", unknownKinds);
   const place = (renamed) => {
     if (!renamed) return;
     if (planned.has(renamed.key)) throw new MigrationRefusal("duplicate-record");
@@ -300,6 +304,7 @@ async function saveChanges(transaction, entries, planned) {
  */
 async function moveRecords(transaction, { league, vendor, target, rules, marker, now }) {
   const entries = await listAllEntries(transaction);
+  refuseUnknownRecords(entries, rules);
   const entities = [...entries].filter(([key]) =>
     IDENTITY_TYPES.some((type) => isIdentityEntityKey(key, league, type)),
   );

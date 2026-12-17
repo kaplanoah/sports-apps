@@ -297,19 +297,19 @@ test("a record no rule knows refuses the move, naming its kind without its IDs",
 });
 
 test("a refusal for records no rule knows names every kind it met, each once, before any other refusal", async () => {
-  await assertRefused(
-    seedStore({
-      [`games/${UNKNOWN_GAME}`]: { id: UNKNOWN_GAME },
-      "identity:mystery:1": 1,
-      "lineups/2026-0123456789ab": {},
-      "lineups/2025-ba9876543210": {},
-      "news/archive": {},
-    }),
-    {
-      refusal: "unknown-record",
-      kinds: ["identity:mystery", "lineups/<n>-<h>", "news/archive"],
-    },
-  );
+  const context = seedStore({
+    [`games/${UNKNOWN_GAME}`]: { id: UNKNOWN_GAME },
+    "identity:mystery:1": 1,
+    "lineups/2026-0123456789ab": {},
+    "lineups/2025-ba9876543210": {},
+    "news/archive": {},
+  });
+  seedRecord(context.stored, "game", "g_0123456789ab", OTHER_GAME);
+
+  await assertRefused(context, {
+    refusal: "unknown-record",
+    kinds: ["identity:mystery", "lineups/<n>-<h>", "news/archive"],
+  });
 });
 
 test("a refusal names at most twenty kinds", async () => {
