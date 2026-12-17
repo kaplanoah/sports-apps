@@ -66,9 +66,10 @@ const fetchFeed = async (url) =>
  * @param {"vendor" | "internal"} mode
  */
 async function buildStore(mode) {
-  const { ctx, stored } = createDurableObjectContext();
+  const { ctx, stored, blocked } = createDurableObjectContext();
   stored.set(nameIdentityModeKey("wnba"), mode);
   const store = new SeasonStore(ctx, {}, { now: () => NOW, fetchImpl: fetchFeed });
+  await Promise.all(blocked);
   await store.updateSeason();
   await store.startDueJobs(NOW);
   await Promise.all(store.jobRuns.values());
@@ -86,16 +87,22 @@ const listGameIdsByDetails = (stored) =>
       Number(stored.has(nameGameDetailsKey(first))),
   );
 
-/** @param {any} storage */
-const moveToMintedIds = (storage) =>
-  migrateStoreIds(storage, {
+/**
+ * A store on the league's IDs moved as it starts once its backfill is done, after the retry time of
+ * the refusal it met as it was built.
+ * @param {any} storage
+ */
+async function moveToMintedIds(storage) {
+  const { retryAt } = await storage.get(IDENTITY_MIGRATION_KEY);
+  return migrateStoreIds(storage, {
     league: "wnba",
     vendor: "wnba",
     target: "internal",
     rules: RULES,
     isCovered: async () => true,
-    now: () => NOW,
+    now: () => Date.parse(retryAt),
   });
+}
 
 /**
  * Text with each minted ID swapped for the league's ID the ledger keeps it for, so two stores that
