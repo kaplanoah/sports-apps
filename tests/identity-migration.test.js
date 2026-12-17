@@ -344,7 +344,16 @@ test("documents only earlier releases kept go with the move", async () => {
   assert.equal(context.stored.has("news/topics"), false);
 });
 
-test("a record naming a game the ledger lacks refuses the move", async () => {
+test("a record naming a game the ledger lacks refuses the move, naming its kind", async () => {
+  const vendorOnly = seedStore();
+  vendorOnly.stored.set(nameVendorKey("game", OTHER_GAME), {
+    internalId: OTHER_GAME,
+    type: "game",
+    league: LEAGUE,
+    vendor: LEAGUE,
+    vendorId: OTHER_GAME,
+  });
+  await assertRefused(vendorOnly, { refusal: "unmapped-record", kinds: ["identity:vendor"] });
   await assertRefused(seedStore({ [`games/${UNKNOWN_GAME}`]: { id: UNKNOWN_GAME } }), {
     refusal: "unmapped-record",
     kinds: ["games/<h>"],
@@ -464,19 +473,72 @@ test("a store too large to move in one transaction refuses the move", async () =
   await assertRefused(seedStore(records), { refusal: "too-large" }, options);
 });
 
-test("a rule that fails refuses the move, and a failed write is saved and thrown", async () => {
+/**
+ * Asserts a move fails: it saves the failure, naming the record it stopped at, leaves every record
+ * as it was, and throws the error, which the store logs.
+ * @param {ReturnType<typeof seedStore>} context
+ * @param {{ kinds: string[], error: RegExp | Function }} expected
+ * @param {{ rules?: object[] }} [options]
+ */
+async function assertFailed(context, expected, options = {}) {
+  const records = listRecords(context.stored);
+
+  await assert.rejects(moveStore(context, "internal", options), expected.error);
+
+  const { refusal, kinds, retryAt } = readMarker(context);
+  assert.deepEqual(
+    { refusal, kinds, retryAt },
+    {
+      refusal: "failed",
+      kinds: expected.kinds,
+      retryAt: new Date(NOW + 24 * HOUR_MS).toISOString(),
+    },
+  );
+  assert.deepEqual(listRecords(context.stored), records);
+}
+
+test("a rename that fails saves the move as failed, naming its record, and throws its error", async () => {
   const failing = {
     matches: (key) => key === "live/current",
     rename: () => {
       throw new Error("a rule's bug");
     },
   };
-  await assertRefused(
+  await assertFailed(
     seedStore({ "live/current": { season: 2026 } }),
-    { refusal: "failed", kinds: ["live/current"] },
+    { kinds: ["live/current"], error: /a rule's bug/ },
     { rules: [failing] },
   );
 
+  const untyped = seedStore();
+  const { type, ...vendorRecord } = untyped.stored.get(nameVendorKey("game", GAME));
+  untyped.stored.set(nameVendorKey(type, GAME), vendorRecord);
+  await assertFailed(untyped, { kinds: ["identity:vendor"], error: TypeError });
+
+  const unreadable = {
+    matches: (key) => key === "seasons/2026",
+    rename: (key, season, ids) => ({
+      key,
+      value: { ...season, games: season.games.map(ids.game) },
+    }),
+    parts: {
+      readParts: () => {
+        throw new Error("a part's bug");
+      },
+      renamePart: (name) => name,
+    },
+  };
+  await assertFailed(
+    seedStore({
+      "seasons/2026": { games: [GAME] },
+      [nameProvenanceKey("seasons/2026")]: { parts: {} },
+    }),
+    { kinds: ["seasons/<n>"], error: /a part's bug/ },
+    { rules: [unreadable] },
+  );
+});
+
+test("a failed write is saved and thrown", async () => {
   const context = seedStore();
   const records = listRecords(context.stored);
   const { storage } = context.ctx;

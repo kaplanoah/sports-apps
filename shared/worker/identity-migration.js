@@ -122,7 +122,8 @@ const nameRecordKind = (key) =>
  * @param {"vendor" | "internal"} move.target
  */
 function mapEntityIds(entities, { vendor, target }) {
-  const maps = { game: new Map(), player: new Map() };
+  /** @type {Record<string, Map<string, string>>} */
+  const maps = Object.fromEntries(IDENTITY_TYPES.map((type) => [type, new Map()]));
   const taken = new Set();
   for (const [key, entity] of entities) {
     const id = mapEntityId(entity, { vendor, target, taken });
@@ -157,7 +158,7 @@ function mintUnusedId(type, taken) {
 }
 
 /**
- * @param {{ game: Map<string, string>, player: Map<string, string> }} maps
+ * @param {Record<string, Map<string, string>>} maps
  * @returns {RecordIds & { rename: (type: "game" | "player", id: string) => string }}
  */
 function createRecordIds(maps) {
@@ -348,7 +349,8 @@ async function moveRecords(transaction, { league, vendor, target, rules, marker,
 /**
  * Moves a store's records to the target ID mode, once, recording in the ledger how it went. A
  * move to minted IDs waits for the ledger's coverage, and a refused one tries again later; each
- * refusal leaves every record as it was.
+ * refusal leaves every record as it was. A failure, a rename's bug or storage's, is saved as a
+ * refusal and its error thrown, so the store logs it.
  * @param {any} storage
  * @param {object} move
  * @param {string} move.league
@@ -376,10 +378,10 @@ export async function migrateStoreIds(storage, { league, vendor, target, rules, 
       moveRecords(transaction, { league, vendor, target, rules, marker: started, now }),
     );
   } catch (error) {
-    if (error instanceof MigrationRefusal)
-      return saveRefusal(storage, target, error, at, REFUSAL_RETRY_MS);
-    await saveRefusal(storage, target, new MigrationRefusal("failed"), at, REFUSAL_RETRY_MS);
-    throw error;
+    const refusal = error instanceof MigrationRefusal ? error : new MigrationRefusal("failed");
+    const marker = await saveRefusal(storage, target, refusal, at, REFUSAL_RETRY_MS);
+    if (refusal.reason !== "failed") return marker;
+    throw refusal.cause ?? error;
   }
 }
 
