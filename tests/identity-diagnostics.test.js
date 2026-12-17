@@ -30,7 +30,7 @@ const createEvent = (id, { start = "2026-10-01T18:00:00Z", away = "20", home = "
 });
 const createMonth = (events) => ({ edition: 1, data: { events } });
 
-function createHarness(app = "wnba") {
+async function createHarness(app = "wnba") {
   const context = createDurableObjectContext();
   const { ctx } = context;
   const calls = {
@@ -55,6 +55,7 @@ function createHarness(app = "wnba") {
       },
     },
   );
+  await Promise.all(context.blocked);
   // The normal alarm was initialized before this health read; diagnosis must not rearm it.
   store.hasAlarm = true;
   for (const method of ["put", "delete", "setAlarm", "transaction"])
@@ -128,7 +129,7 @@ function assertReadOnly(harness, before) {
 
 for (const app of ["mlb", "wnba"]) {
   test(`${app}: public health diagnoses only aggregate fixed labels and leaves actual storage and vendor budgets untouched`, async () => {
-    const harness = createHarness(app);
+    const harness = await createHarness(app);
     const { stored } = harness;
     stored.set(nameProblem(app, "game", "private-event"), "unmatched");
     stored.set(nameProblem(app, "player", "private-player"), "unmatched");
@@ -186,7 +187,7 @@ for (const app of ["mlb", "wnba"]) {
 }
 
 test("the problem sample is capped with honest truncation and query parameters cannot raise its budget", async () => {
-  const harness = createHarness();
+  const harness = await createHarness();
   for (let number = 0; number < 61; number += 1)
     harness.stored.set(nameProblem("wnba", "player", String(number)), "unmatched");
   const before = structuredClone([...harness.stored]);
@@ -225,7 +226,7 @@ test("diagnosis takes the native vendor label from its trusted league policy", a
 });
 
 test("a capped problem sample follows descending keys toward evidence retained for newer game IDs", async () => {
-  const harness = createHarness();
+  const harness = await createHarness();
   const events = [];
   for (let number = 1; number <= 60; number += 1) {
     const id = String(number).padStart(6, "0");
@@ -251,7 +252,7 @@ test("a capped problem sample follows descending keys toward evidence retained f
 });
 
 test("bounded vendor and entity samples preserve games beside more than fifty player and native problems", async () => {
-  const harness = createHarness();
+  const harness = await createHarness();
   for (const [vendor, type] of [
     ["espn", "player"],
     ["wnba", "game"],
@@ -289,7 +290,7 @@ test("bounded vendor and entity samples preserve games beside more than fifty pl
 });
 
 test("fallback ranges retain malformed and unknown problems when native categories exceed the sample", async () => {
-  const harness = createHarness();
+  const harness = await createHarness();
   for (let number = 0; number < 60; number += 1)
     harness.stored.set(nameProblem("wnba", "player", String(number), "wnba"), "unmatched");
   harness.stored.set("identity:problem:identity:vendor:%ZZ", "private-malformed");
@@ -340,7 +341,7 @@ test("storage range fixtures use inclusive starts and exclusive ends in either o
 });
 
 test("unrecognized game-problem states retain evidence while their public state stays unknown", async () => {
-  const harness = createHarness();
+  const harness = await createHarness();
   harness.stored.set(nameProblem("wnba", "game", "private-event"), "private-state");
   harness.stored.set(
     "feed:networks:202610",
@@ -356,7 +357,7 @@ test("unrecognized game-problem states retain evidence while their public state 
 });
 
 test("an empty problem window skips all category and retained-source reads", async () => {
-  const harness = createHarness();
+  const harness = await createHarness();
   const before = structuredClone([...harness.stored]);
   assert.deepEqual((await harness.read()).identity.diagnosis, {
     available: true,
@@ -374,7 +375,7 @@ test("an empty problem window skips all category and retained-source reads", asy
 });
 
 test("retained game evidence distinguishes missing teams, dates, conflicts, usable evidence and unavailable records", async () => {
-  const harness = createHarness();
+  const harness = await createHarness();
   for (const id of ["teams", "date", "usable", "conflict", "absent"])
     harness.stored.set(nameProblem("wnba", "game", id), "unmatched");
   harness.stored.set(
@@ -408,7 +409,7 @@ test("retained game evidence distinguishes missing teams, dates, conflicts, usab
 });
 
 test("later retained evidence changes diagnosis after the existing one-minute health reuse without changing associations", async () => {
-  const harness = createHarness();
+  const harness = await createHarness();
   const key = nameProblem("wnba", "game", "event");
   harness.stored.set(key, "unmatched");
   assert.equal((await harness.read()).identity.diagnosis.groups[0].reason, "evidence_unavailable");
@@ -533,7 +534,7 @@ test("malformed retained answers remain unavailable evidence without failing spo
     { events: "private-malformed" },
     { events: [null, { id: "event", date: "bad-date" }] },
   ]) {
-    const harness = createHarness();
+    const harness = await createHarness();
     harness.stored.set(nameProblem("wnba", "game", "event"), "unmatched");
     harness.stored.set("feed:networks:202610", { data });
     const before = structuredClone([...harness.stored]);
@@ -547,7 +548,7 @@ test("malformed retained answers remain unavailable evidence without failing spo
 });
 
 test("diagnostic storage failures expose no error payload and leave sports health and coverage unchanged", async () => {
-  const harness = createHarness();
+  const harness = await createHarness();
   harness.stored.set("identity:backfill", { version: IDENTITY_AUDIT_VERSION, complete: true });
   const list = harness.ctx.storage.list;
   harness.ctx.storage.list = async (options) => {

@@ -12,6 +12,7 @@ const NETWORK_PREFIX = nameStoredFeedKey(nameEspnMonthKey(""));
 export const identityPolicy = {
   league: "wnba",
   vendor: "wnba",
+  storeIdMode: "internal",
   gameFactFields: ["season", "isCupFinal"],
   nameMatchKey: nameEspnMatchKey,
   readGameFacts: (game, season) => ({ ...(season && { season }), ...readGameFacts(game.id) }),

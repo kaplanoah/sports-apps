@@ -20,7 +20,6 @@ import {
   IDENTITY_MIGRATION_KEY,
 } from "../shared/worker/identity.js";
 import { isMintedId } from "../shared/page/store-path.js";
-import { WNBA_RECORD_RENAMES } from "../apps/wnba/worker/src/record-renames.js";
 import { createDurableObjectContext } from "./durable-object-context.js";
 import { createGame, nameStoredGameId } from "./identity-fixtures.js";
 
@@ -300,7 +299,7 @@ test("the durable optional-work allowance survives eviction, simultaneous calls 
 
 test("unrelated releases preserve current coverage while an older identity writer version cannot verify", async () => {
   const harness = createMeasuredContext();
-  const createStore = (release) => {
+  const createStore = async (release) => {
     const Store = createSeasonStore({
       identity: identityPolicy,
       release,
@@ -312,13 +311,15 @@ test("unrelated releases preserve current coverage while an older identity write
       choosePollDelay: () => 60_000,
       listNotifications: () => [],
     });
-    return new Store(harness.ctx, {}, { ...harness.options, now: () => 0 });
+    const store = new Store(harness.ctx, {}, { ...harness.options, now: () => 0 });
+    await Promise.all(harness.blocked.splice(0));
+    return store;
   };
-  const first = createStore("first");
+  const first = await createStore("first");
   await finishBackfill(first);
   const progress = structuredClone(harness.stored.get("identity:backfill"));
   harness.stored.set("poll:schedule", { release: "first", dueAt: 10000 });
-  const second = createStore("unrelated-release");
+  const second = await createStore("unrelated-release");
   await second.startUpdating();
   assert.deepEqual(harness.stored.get("identity:backfill"), progress);
   assert.equal((await second.identities.readStatus()).checks.verified, true);
@@ -1273,7 +1274,8 @@ for (const live of [false, true]) {
 }
 
 /**
- * A WNBA store over a season, built to move its records to minted IDs.
+ * A WNBA store over a season, which starts before its backfill and again once the refusal it met then
+ * lets it retry.
  * @param {object[]} problems what the ledger has observed besides the season's own records
  * @param {boolean} [isBackfilled] whether the backfill has checked the season first
  */
@@ -1282,20 +1284,11 @@ async function createMovingStore(problems, isBackfilled = true) {
   const ids = [0, 1].map((index) => nameStoredGameId("wnba", index));
   harness.stored.set("seasons/2026", { year: 2026, games: ids.map(createGame) });
   const backfilled = new WnbaStore(harness.ctx, {}, harness.options);
+  await Promise.all(harness.blocked.splice(0));
   if (isBackfilled) await finishBackfill(backfilled);
   await backfilled.identities.lookup.save(problems);
-  const Store = createSeasonStore({
-    identity: { ...identityPolicy, storeIdMode: "internal" },
-    recordRenames: WNBA_RECORD_RENAMES,
-    createLoadSnapshot: () => async () => ({ season: 2026 }),
-    loadCurrentSnapshot: async () => ({ season: 2026 }),
-    readUpdates: async () => null,
-    saveSnapshot: async () => {},
-    describeSnapshotStatus: () => ({}),
-    choosePollDelay: () => 60_000,
-    listNotifications: () => [],
-  });
-  new Store(harness.ctx, {}, harness.options);
+  const retryAt = Date.parse(harness.stored.get(IDENTITY_MIGRATION_KEY).retryAt);
+  new WnbaStore(harness.ctx, {}, { ...harness.options, now: () => retryAt });
   await Promise.all(harness.blocked);
   return { harness, ids };
 }
