@@ -53,7 +53,7 @@ export function testNotificationAlignment(test, expect, app) {
               } else if (state === "on" || state === "off-again") await reminders.click();
               await expect(page.locator("html")).toHaveAttribute("data-theme", theme);
               await expect(reminders).toHaveAttribute("aria-checked", String(state === "on"));
-              await expect(reminders).toBeEnabled();
+              await expect(reminders).toHaveAttribute("aria-busy", "false");
               const alignment = await page
                 .getByRole("group", { name: "Notifications", exact: true })
                 .evaluate((group) => {

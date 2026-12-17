@@ -1,5 +1,6 @@
 import { testGameReminderSettings } from "../../../../tests/browser/game-reminders.mjs";
 import { IPHONE_AGENT, takeAwayPush } from "../../../../tests/browser/devices.mjs";
+import { holdRequests } from "../../../../tests/browser/hold-requests.mjs";
 import { PUSH_STUB, stubPushManager } from "../../../../tests/browser/push-stub.mjs";
 import { test, expect, matchPath, openApp, openLockedApp, openSettings } from "./harness.mjs";
 
@@ -7,6 +8,28 @@ import { test, expect, matchPath, openApp, openLockedApp, openSettings } from ".
 test.use({ serviceWorkers: "allow" });
 
 const NEXT_ENDPOINT = "https://fcm.googleapis.com/fcm/send/test-device-next";
+
+/**
+ * Taps the switch while its save's first request is held, as on a slow network, since the switch
+ * shows a tap's choice at once and saves it after. Settles once the save has, when the switch is
+ * no longer busy.
+ * @param {import("@playwright/test").Page} page
+ * @param {RegExp} firstRequest
+ * @param {boolean} isTurningOn
+ */
+async function switchUpdates(page, firstRequest, isTurningOn) {
+  const toggle = page.getByRole("switch", { name: "Game updates" });
+  const release = await holdRequests(page, firstRequest, { times: 1 });
+  await toggle.click();
+  await expect(toggle).toHaveAttribute("aria-checked", String(isTurningOn));
+  await expect(toggle).toHaveAttribute("aria-busy", "true");
+  release();
+  await expect(toggle).toHaveAttribute("aria-busy", "false");
+  await expect(toggle).toHaveAttribute("aria-checked", String(isTurningOn));
+}
+
+/** @param {import("@playwright/test").Page} page */
+const turnOnUpdates = (page) => switchUpdates(page, matchPath("/push/key"), true);
 
 test("notifications can be turned on and off, with no note while the switch works", async ({
   page,
@@ -20,16 +43,12 @@ test("notifications can be turned on and off, with no note while the switch work
   await expect(toggle).toHaveAttribute("aria-checked", "false");
   await expect(note).toBeHidden();
 
-  await toggle.click();
-  await expect(toggle).toHaveAttribute("aria-checked", "true");
-  await expect(toggle).toBeEnabled();
+  await turnOnUpdates(page);
   expect(app.countSubscriptions()).toBe(1);
   await expect(note).toBeHidden();
   await expect(page.getByRole("button", { name: /test/i })).toHaveCount(0);
 
-  await toggle.click();
-  await expect(toggle).toHaveAttribute("aria-checked", "false");
-  await expect(toggle).toBeEnabled();
+  await switchUpdates(page, matchPath("/push/preferences"), false);
   expect(app.countSubscriptions()).toBe(0);
 });
 
@@ -39,10 +58,7 @@ test("a device subscribed under the Worker's old signing key subscribes again, a
   await page.addInitScript(stubPushManager, PUSH_STUB);
   const app = await openApp(page);
   await openSettings(page);
-  const toggle = page.getByRole("switch", { name: "Game updates" });
-  await toggle.click();
-  await expect(toggle).toHaveAttribute("aria-checked", "true");
-  await expect(toggle).toBeEnabled();
+  await turnOnUpdates(page);
   await page.evaluate(([{ keptKey, nextEndpointKey }, nextEndpoint]) => {
     const kept = JSON.parse(/** @type {string} */ (sessionStorage.getItem(keptKey)));
     sessionStorage.setItem(keptKey, JSON.stringify({ ...kept, serverKey: [1, 2, 3] }));
@@ -99,9 +115,7 @@ test("a device the Worker no longer has room for on a later visit is turned off"
   await openApp(page);
   await openSettings(page);
   const toggle = page.getByRole("switch", { name: "Game updates" });
-  await toggle.click();
-  await expect(toggle).toHaveAttribute("aria-checked", "true");
-  await expect(toggle).toBeEnabled();
+  await turnOnUpdates(page);
   await page.route(matchPath("/push/subscription"), (route) =>
     route.request().method() === "PUT"
       ? route.fulfill({
@@ -134,9 +148,7 @@ test("a new signing key whose save fails for a moment keeps the subscription, wh
   await openApp(page);
   await openSettings(page);
   const toggle = page.getByRole("switch", { name: "Game updates" });
-  await toggle.click();
-  await expect(toggle).toHaveAttribute("aria-checked", "true");
-  await expect(toggle).toBeEnabled();
+  await turnOnUpdates(page);
   const newKey = Buffer.from(new Uint8Array(65).fill(4)).toString("base64url");
   await page.route(matchPath("/push/key"), (route) =>
     route.fulfill({ json: { publicKey: newKey } }),
