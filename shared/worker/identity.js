@@ -764,8 +764,8 @@ export function isRenamableIdentityRecord(key) {
  * A ledger record as it is once a store's records take other IDs, or null to drop it. An entity
  * and the associations and candidate index naming it take its new internal ID, and a count or retry
  * evidence kept for a stored document follows that document's key. The audit's progress names
- * documents by their old keys, so it goes, and coverage is checked again. It takes only a record
- * `isRenamableIdentityRecord` accepts.
+ * documents by their old keys, so it goes, and coverage is checked again. A record
+ * `isRenamableIdentityRecord` refuses throws, so none keeps IDs no reader resolves.
  * @param {string} key
  * @param {any} value
  * @param {object} renames
@@ -775,6 +775,7 @@ export function isRenamableIdentityRecord(key) {
  * @returns {{ key: string, value: any } | null}
  */
 export function renameIdentityRecord(key, value, { renameId, renameDocument }) {
+  if (!isRenamableIdentityRecord(key)) throw new Error("The ledger holds a record no rename knows");
   if (key.startsWith(ENTITY_PREFIX)) {
     const id = renameId(value.type, value.id);
     return { key: nameEntityKey(value.league, value.type, id), value: { ...value, id } };

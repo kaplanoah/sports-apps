@@ -6,6 +6,7 @@ import {
   IDENTITY_MIGRATION_KEY,
   nameIdentityEntityPrefix,
   nameIdentityModeKey,
+  renameIdentityRecord,
 } from "../shared/worker/identity.js";
 import { nameProvenanceKey } from "../shared/worker/part-provenance.js";
 import { REMINDER_FACTS_KEY } from "../shared/worker/game-reminders.js";
@@ -294,6 +295,16 @@ test("a record no rule knows refuses the move, naming its kind without its IDs",
     refusal: "unknown-record",
     kinds: ["identity:mystery"],
   });
+  await assertRefused(seedStore({ [`identity:candidate:${LEAGUE}:team:x`]: GAME }), {
+    refusal: "unknown-record",
+    kinds: ["identity:candidate"],
+  });
+});
+
+test("a ledger record no rename knows can't be renamed by itself either", () => {
+  const renames = { renameId: (_type, id) => id, renameDocument: () => undefined };
+  for (const key of ["identity:mystery:1", `identity:candidate:${LEAGUE}:team:x`])
+    assert.throws(() => renameIdentityRecord(key, GAME, renames), /no rename knows/);
 });
 
 test("a refusal for records no rule knows names every kind it met, each once, before any other refusal", async () => {
