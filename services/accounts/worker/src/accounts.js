@@ -7,6 +7,7 @@ import {
   verifyRegistrationResponse,
 } from "@simplewebauthn/server";
 import { decodeClientDataJSON, isoBase64URL } from "@simplewebauthn/server/helpers";
+import { deleteInBatches } from "../../../../shared/worker/storage-batches.js";
 import { mergeChoices } from "./choices.js";
 import { hashEmail } from "./email-hash.js";
 import { listMissingSecrets } from "./secrets.js";
@@ -27,6 +28,9 @@ const RELYING_PARTY_NAME = "Sports Apps";
  *   get: (key: string) => Promise<any>,
  *   put: (entries: Record<string, unknown>) => Promise<void>,
  *   delete: (keys: string[]) => Promise<number>,
+ *   transaction: (
+ *     closure: (transaction: { delete: (keys: string[]) => Promise<number> }) => Promise<void>,
+ *   ) => Promise<void>,
  *   list: (options: { prefix: string }) => Promise<Map<string, any>>,
  *   getAlarm: () => Promise<number | null>,
  *   setAlarm: (at: number) => Promise<void>,
@@ -274,11 +278,12 @@ export function createAccounts({ storage, secrets, now = Date.now }) {
   async function deleteAccount({ accountId }) {
     const account = await readAccount(accountId);
     if (!account) return { problem: "no-account" };
-    await storage.delete([
+    const keys = [
       accountKey(accountId),
       ...listPasskeyKeys(account),
       ...account.emails.map(emailKey),
-    ]);
+    ];
+    await storage.transaction((transaction) => deleteInBatches(transaction, keys));
     return { deleted: accountId };
   }
 
@@ -286,7 +291,10 @@ export function createAccounts({ storage, secrets, now = Date.now }) {
   async function sweepChallenges() {
     const challenges = await storage.list({ prefix: "challenge/" });
     const expired = [...challenges].filter(([, record]) => record.expiresAt <= now());
-    if (expired.length) await storage.delete(expired.map(([key]) => key));
+    await deleteInBatches(
+      storage,
+      expired.map(([key]) => key),
+    );
     const next = Math.min(
       ...[...challenges.values()].map(({ expiresAt }) => expiresAt).filter((at) => at > now()),
     );
