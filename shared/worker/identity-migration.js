@@ -105,6 +105,14 @@ const nameLedgerKind = (key) =>
   `${IDENTITY_PREFIX}${key.slice(IDENTITY_PREFIX.length).split(":")[0]}`;
 
 /**
+ * The kind of a stored record a refusal names: a ledger record's kind, or any other record's key
+ * masked.
+ * @param {string} key
+ */
+const nameRecordKind = (key) =>
+  key.startsWith(IDENTITY_PREFIX) ? nameLedgerKind(key) : maskKey(key);
+
+/**
  * Each record's ID in the mode a move enters, by its ID in the mode it leaves, from the ledger's
  * entities: a minted one for each record named by the league's ID, or the league's ID for each
  * record named by a minted one.
@@ -116,20 +124,28 @@ const nameLedgerKind = (key) =>
 function mapEntityIds(entities, { vendor, target }) {
   const maps = { game: new Map(), player: new Map() };
   const taken = new Set();
-  for (const [, entity] of entities) {
-    const vendorId = entity.vendors?.[vendor];
-    const map = maps[entity.type];
-    if (!map || typeof vendorId !== "string") throw new MigrationRefusal("unmapped-record");
-    if (target === "internal") {
-      if (entity.id !== vendorId || isMintedId(entity.type, entity.id))
-        throw new MigrationRefusal("unmapped-record");
-      map.set(entity.id, mintUnusedId(entity.type, taken));
-    } else {
-      if (!isMintedId(entity.type, entity.id)) throw new MigrationRefusal("unmapped-record");
-      map.set(entity.id, vendorId);
-    }
+  for (const [key, entity] of entities) {
+    const id = mapEntityId(entity, { vendor, target, taken });
+    if (id === null) throw new MigrationRefusal("unmapped-record", [nameRecordKind(key)]);
+    maps[entity.type].set(entity.id, id);
   }
   return maps;
+}
+
+/**
+ * An entity's ID in the mode a move enters, or null when the ledger can't give it one.
+ * @param {any} entity
+ * @param {object} move
+ * @param {string} move.vendor
+ * @param {"vendor" | "internal"} move.target
+ * @param {Set<string>} move.taken
+ */
+function mapEntityId(entity, { vendor, target, taken }) {
+  const vendorId = entity.vendors?.[vendor];
+  if (!IDENTITY_TYPES.includes(entity.type) || typeof vendorId !== "string") return null;
+  if (target === "vendor") return isMintedId(entity.type, entity.id) ? vendorId : null;
+  if (entity.id !== vendorId || isMintedId(entity.type, entity.id)) return null;
+  return mintUnusedId(entity.type, taken);
 }
 
 /** @param {"game" | "player"} type @param {Set<string>} taken */
@@ -174,14 +190,20 @@ async function listAllEntries(transaction) {
 }
 
 /**
- * @param {StoreRecordRename} rule @param {string} key @param {any} value @param {RecordIds} ids
+ * A stored record's rename, whose refusal or failure names the record's kind, so health says which
+ * record the move stopped at.
+ * @template T
+ * @param {string} key the record's key, or its document's for a document's provenance
+ * @param {() => T | Promise<T>} rename
+ * @returns {Promise<T>}
  */
-function applyRule(rule, key, value, ids) {
+async function renameRecord(key, rename) {
   try {
-    return rule.rename(key, value, ids);
+    return await rename();
   } catch (error) {
-    if (error instanceof MigrationRefusal) throw new MigrationRefusal(error.reason, [maskKey(key)]);
-    throw new MigrationRefusal("failed", [maskKey(key)], { cause: error });
+    const kinds = [nameRecordKind(key)];
+    if (error instanceof MigrationRefusal) throw new MigrationRefusal(error.reason, kinds);
+    throw new MigrationRefusal("failed", kinds, { cause: error });
   }
 }
 
@@ -194,12 +216,20 @@ function applyRule(rule, key, value, ids) {
 function listUnknownKinds(entries, rules) {
   const kinds = new Set();
   for (const key of entries.keys()) {
-    if (key.startsWith(PROVENANCE_PREFIX)) continue;
-    if (key.startsWith(IDENTITY_PREFIX)) {
-      if (!isRenamableIdentityRecord(key)) kinds.add(nameLedgerKind(key));
-    } else if (!rules.some((rule) => rule.matches(key))) kinds.add(maskKey(key));
+    if (!isKnownRecord(key, rules)) kinds.add(nameRecordKind(key));
   }
   return [...kinds].slice(0, UNKNOWN_KIND_LIMIT);
+}
+
+/**
+ * Whether a rule renames a stored record. A document's provenance follows its document.
+ * @param {string} key
+ * @param {StoreRecordRename[]} rules
+ */
+function isKnownRecord(key, rules) {
+  if (key.startsWith(PROVENANCE_PREFIX)) return true;
+  if (key.startsWith(IDENTITY_PREFIX)) return isRenamableIdentityRecord(key);
+  return rules.some((rule) => rule.matches(key));
 }
 
 /** @param {Map<string, any>} entries @param {StoreRecordRename[]} rules */
@@ -220,9 +250,11 @@ async function planRecords(entries, rules, ids) {
   const planned = new Map();
   /** @type {Map<string, { key: string | null, value: any, rule: StoreRecordRename }>} */
   const documents = new Map();
-  const place = (renamed) => {
+  /** @param {string} key @param {{ key: string, value: any } | null} renamed */
+  const place = (key, renamed) => {
     if (!renamed) return;
-    if (planned.has(renamed.key)) throw new MigrationRefusal("duplicate-record");
+    if (planned.has(renamed.key))
+      throw new MigrationRefusal("duplicate-record", [nameRecordKind(key)]);
     planned.set(renamed.key, renamed.value);
   };
 
@@ -231,35 +263,30 @@ async function planRecords(entries, rules, ids) {
     const rule = /** @type {StoreRecordRename} */ (
       rules.find((candidate) => candidate.matches(key))
     );
-    const renamed = applyRule(rule, key, value, ids);
+    const renamed = await renameRecord(key, () => rule.rename(key, value, ids));
     documents.set(key, { key: renamed?.key ?? null, value: renamed?.value, rule });
-    place(renamed);
+    place(key, renamed);
   }
 
   const renameDocument = (key) => (documents.has(key) ? documents.get(key).key : undefined);
   for (const [key, value] of entries) {
     if (!key.startsWith(IDENTITY_PREFIX)) continue;
-    place(renameLedgerRecord(key, value, ids, renameDocument));
+    const renamed = await renameRecord(key, () =>
+      renameIdentityRecord(key, value, { renameId: ids.rename, renameDocument }),
+    );
+    place(key, renamed);
   }
 
   for (const [key, provenance] of entries) {
     if (!key.startsWith(PROVENANCE_PREFIX)) continue;
     const documentKey = key.slice(PROVENANCE_PREFIX.length);
-    place(
-      await renameProvenance(provenance, documentKey, entries, documents.get(documentKey), ids),
+    const document = documents.get(documentKey);
+    const renamed = await renameRecord(documentKey, () =>
+      renameProvenance(provenance, documentKey, entries, document, ids),
     );
+    place(documentKey, renamed);
   }
   return planned;
-}
-
-function renameLedgerRecord(key, value, ids, renameDocument) {
-  try {
-    return renameIdentityRecord(key, value, { renameId: ids.rename, renameDocument });
-  } catch (error) {
-    if (error instanceof MigrationRefusal)
-      throw new MigrationRefusal(error.reason, [nameLedgerKind(key)]);
-    throw error;
-  }
 }
 
 /**
@@ -272,7 +299,7 @@ async function renameProvenance(provenance, documentKey, entries, document, ids)
   if (document.key === documentKey && isSameJson(document.value, before))
     return { key: nameProvenanceKey(documentKey), value: provenance };
   const { parts } = document.rule;
-  if (!parts) throw new MigrationRefusal("unknown-document", [maskKey(documentKey)]);
+  if (!parts) throw new MigrationRefusal("unknown-document");
   return {
     key: nameProvenanceKey(document.key),
     value: await renamePartOrigins(provenance, {

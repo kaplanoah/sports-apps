@@ -355,10 +355,12 @@ test("a record naming a game the ledger lacks refuses the move", async () => {
   });
 });
 
-test("a ledger whose entities don't each hold one league ID refuses the move", async () => {
+const ENTITY_KINDS = ["identity:entity"];
+
+test("a ledger whose entities don't each hold one league ID refuses the move, naming the ledger's entities", async () => {
   const minted = seedStore();
   seedRecord(minted.stored, "game", "g_0123456789ab", OTHER_GAME);
-  await assertRefused(minted, { refusal: "unmapped-record" });
+  await assertRefused(minted, { refusal: "unmapped-record", kinds: ENTITY_KINDS });
 
   const unnamed = createDurableObjectContext();
   unnamed.stored.set(MODE_KEY, "internal");
@@ -368,22 +370,34 @@ test("a ledger whose entities don't each hold one league ID refuses the move", a
     type: "game",
     vendors: {},
   });
-  await assertRefused(unnamed, { refusal: "unmapped-record" }, { target: "vendor" });
+  await assertRefused(
+    unnamed,
+    { refusal: "unmapped-record", kinds: ENTITY_KINDS },
+    { target: "vendor" },
+  );
 
   const shared = createDurableObjectContext();
   shared.stored.set(MODE_KEY, "internal");
   seedRecord(shared.stored, "game", "g_0123456789ab", GAME);
   seedRecord(shared.stored, "game", "g_ba9876543210", GAME);
-  await assertRefused(shared, { refusal: "duplicate-record" }, { target: "vendor" });
+  await assertRefused(
+    shared,
+    { refusal: "duplicate-record", kinds: ENTITY_KINDS },
+    { target: "vendor" },
+  );
 
   const named = seedStore({ [MODE_KEY]: "internal" });
-  await assertRefused(named, { refusal: "unmapped-record" }, { target: "vendor" });
+  await assertRefused(
+    named,
+    { refusal: "unmapped-record", kinds: ENTITY_KINDS },
+    { target: "vendor" },
+  );
 });
 
-test("two records the move would keep under one key refuse it", async () => {
+test("two records the move would keep under one key refuse it, naming the second", async () => {
   const context = seedStore({ "games/a": { id: GAME }, "games/b": { id: GAME } });
 
-  await assertRefused(context, { refusal: "duplicate-record" });
+  await assertRefused(context, { refusal: "duplicate-record", kinds: ["games/b"] });
 });
 
 test("a document's provenance moves with it, and one a rule can't follow refuses the move", async () => {
