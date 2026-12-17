@@ -1,5 +1,7 @@
 // A stand-in for a Durable Object's ctx: its key-value storage, one key or many at a time, its
 // alarm, its accepted WebSockets, and the work it blocks every event behind.
+import { STORAGE_BATCH_KEYS } from "../shared/worker/storage-batches.js";
+
 function listStoredEntries(
   entries,
   {
@@ -27,12 +29,9 @@ function listStoredEntries(
   );
 }
 
-// Cloudflare refuses a put or delete of more than 128 keys at once, so the fake does too.
-const BATCH_KEY_LIMIT = 128;
-
 function assertBatchSize(keys) {
-  if (keys.length > BATCH_KEY_LIMIT) {
-    throw new RangeError(`A batch names ${keys.length} keys, more than ${BATCH_KEY_LIMIT}.`);
+  if (keys.length > STORAGE_BATCH_KEYS) {
+    throw new RangeError(`A batch names ${keys.length} keys, more than ${STORAGE_BATCH_KEYS}.`);
   }
 }
 

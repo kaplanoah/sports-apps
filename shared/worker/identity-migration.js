@@ -7,6 +7,7 @@ import { isSameJson } from "../page/compare.js";
 import { isMintedId, isRecordId, isStoreDocumentPath } from "../page/store-path.js";
 import { nameProvenanceKey, renamePartOrigins } from "./part-provenance.js";
 import { IDENTITY_TYPES } from "./sports-schema.js";
+import { deleteInBatches, putInBatches } from "./storage-batches.js";
 import {
   IDENTITY_MIGRATION_KEY,
   IDENTITY_PREFIX,
@@ -20,7 +21,6 @@ import {
 /** The most keys a store may hold for its move to finish in one transaction. */
 export const MIGRATION_KEY_LIMIT = 50_000;
 const LIST_LIMIT = 1_000;
-const WRITE_BATCH = 128;
 const HOUR_MS = 60 * 60 * 1000;
 const COVERAGE_RETRY_MS = HOUR_MS;
 const REFUSAL_RETRY_MS = 24 * HOUR_MS;
@@ -261,10 +261,8 @@ async function renameProvenance(provenance, documentKey, entries, document, ids)
 async function saveChanges(transaction, entries, planned) {
   const removed = [...entries.keys()].filter((key) => !planned.has(key));
   const changed = [...planned].filter(([key, value]) => !isSameJson(entries.get(key), value));
-  for (let start = 0; start < removed.length; start += WRITE_BATCH)
-    await transaction.delete(removed.slice(start, start + WRITE_BATCH));
-  for (let start = 0; start < changed.length; start += WRITE_BATCH)
-    await transaction.put(Object.fromEntries(changed.slice(start, start + WRITE_BATCH)));
+  await deleteInBatches(transaction, removed);
+  await putInBatches(transaction, changed);
   return changed.length + removed.length;
 }
 
