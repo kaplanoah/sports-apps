@@ -45,14 +45,17 @@ const STATUS_KEY = "games/status";
  * @property {number} [version] how much of a game the league keeps, raised when that grows
  */
 
+export const FINAL_READS_PREFIX = "final-reads:";
+export const FINALS_KEPT_PREFIX = "finals-kept:";
+
 /**
  * Where the job keeps when each of a season's finals was read.
  * @param {number} season
  */
-export const nameReadsKey = (season) => `final-reads:${season}`;
+export const nameReadsKey = (season) => `${FINAL_READS_PREFIX}${season}`;
 
 /** @param {number} season */
-const nameKeptKey = (season) => `finals-kept:${season}`;
+const nameKeptKey = (season) => `${FINALS_KEPT_PREFIX}${season}`;
 
 /**
  * A game's last read, unless it was made before its details kept what they keep now.

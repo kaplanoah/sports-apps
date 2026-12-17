@@ -6,6 +6,11 @@ import { describeError } from "./responses.js";
 // failed reads in a row, and only once that's FEED_FAILURE_MS old, so a moment's blip, which the
 // next read clears, never reaches the health.
 
+/** The document saying which of the league's feeds are failing, as of the last update. */
+export const LIVE_FEEDS_KEY = "live/feeds";
+/** Where a background job keeps which of its feeds are failing, as of its last run. */
+export const JOB_FEEDS_KEY = "feeds";
+
 export const FEED_FAILURE_MS = 15 * 60 * 1000;
 
 // Collects the read status that both leagues hand their store after an update.

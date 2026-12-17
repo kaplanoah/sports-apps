@@ -1,4 +1,5 @@
 import assert from "node:assert/strict";
+import { STORAGE_BATCH_KEYS } from "../../../shared/worker/storage-batches.js";
 import { EmailOutbox } from "../worker/src/outbox.js";
 
 /** @param {any} submission */
@@ -18,7 +19,8 @@ export function createTestOutbox(submission) {
       values.set(key, structuredClone(value));
     },
     delete: async (keys) => {
-      if (Array.isArray(keys)) assert.ok(keys.length <= 128, "a delete takes at most 128 keys");
+      if (Array.isArray(keys))
+        assert.ok(keys.length <= STORAGE_BATCH_KEYS, "a delete takes at most a batch of keys");
       for (const key of Array.isArray(keys) ? keys : [keys]) values.delete(key);
     },
     list: async ({ prefix }) =>

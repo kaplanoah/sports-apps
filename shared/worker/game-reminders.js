@@ -7,15 +7,46 @@ import {
 } from "./push.js";
 import { isSameJson } from "../page/compare.js";
 import { isGuardFor } from "./identity.js";
+import { renameKeys } from "./identity-migration.js";
 import { readNotificationPreferences } from "../page/notification-preferences.js";
 import { formatReminderTime } from "../page/days.js";
 
-const FACTS_KEY = "push:reminder-games";
+export const REMINDER_FACTS_KEY = "push:reminder-games";
 const VERIFY_AHEAD_MS = 30_000;
 const FRESH_FOR_MS = 60_000;
 const RETRY_MS = 15_000;
 const MAX_ATTEMPTS = 3;
 const RECEIPT_RETENTION_MS = 90 * 24 * 60 * 60 * 1000;
+
+/**
+ * Reminder facts with each game, and each guard naming it, under the game's new ID.
+ * @param {{ games: any[] }} facts
+ * @param {(id: string) => string} renameGame
+ */
+export const renameReminderGames = (facts, renameGame) => ({
+  ...facts,
+  games: facts.games.map((game) => ({
+    ...game,
+    id: renameGame(game.id),
+    ...(game.identityGuards && {
+      identityGuards: game.identityGuards.map((guard) => ({
+        ...guard,
+        internalId: renameGame(guard.internalId),
+      })),
+    }),
+  })),
+});
+
+/**
+ * A push device with each reminder receipt under its game's new ID, and a receipt for a game no
+ * longer known left out.
+ * @param {{ reminderReceipts?: Record<string, unknown> }} device
+ * @param {(id: string) => string | null} renameGame
+ */
+export const renameReminderReceipts = (device, renameGame) =>
+  device.reminderReceipts
+    ? { ...device, reminderReceipts: renameKeys(device.reminderReceipts, renameGame) }
+    : device;
 
 /** @param {any} game @param {any} preferences */
 export function describeGameReminder(game, preferences) {
@@ -100,11 +131,11 @@ export function createGameReminders({ storage, push, now, verify, validateIdenti
 
   async function saveGames(games, verified = false) {
     if (games === null) {
-      const previous = await storage.get(FACTS_KEY);
-      if (previous) await storage.put(FACTS_KEY, { ...previous, verifiedAt: null });
+      const previous = await storage.get(REMINDER_FACTS_KEY);
+      if (previous) await storage.put(REMINDER_FACTS_KEY, { ...previous, verifiedAt: null });
       return;
     }
-    await storage.put(FACTS_KEY, { games, verifiedAt: verified ? now() : null });
+    await storage.put(REMINDER_FACTS_KEY, { games, verifiedAt: verified ? now() : null });
     await planDevices(games);
   }
 
@@ -118,12 +149,12 @@ export function createGameReminders({ storage, push, now, verify, validateIdenti
   }
 
   async function refreshDevices() {
-    const facts = await storage.get(FACTS_KEY);
+    const facts = await storage.get(REMINDER_FACTS_KEY);
     if (facts) await planDevices(facts.games);
   }
 
   async function findNextDeadline() {
-    const facts = await storage.get(FACTS_KEY);
+    const facts = await storage.get(REMINDER_FACTS_KEY);
     const devices = await push.listSubscriptions();
     let nextAt = Infinity;
     for (const device of devices.values()) {
@@ -139,7 +170,7 @@ export function createGameReminders({ storage, push, now, verify, validateIdenti
   }
 
   async function deliverDue() {
-    let facts = await storage.get(FACTS_KEY);
+    let facts = await storage.get(REMINDER_FACTS_KEY);
     if (!facts || (await findNextDeadline()) > now()) return;
     if (!isFreshFacts(facts, now())) {
       try {
@@ -147,7 +178,7 @@ export function createGameReminders({ storage, push, now, verify, validateIdenti
       } catch {
         await saveGames(null);
       }
-      facts = await storage.get(FACTS_KEY);
+      facts = await storage.get(REMINDER_FACTS_KEY);
     }
     if (!isFreshFacts(facts, now())) return;
     const games = new Map(facts.games.map((game) => [game.id, game]));
@@ -162,7 +193,7 @@ export function createGameReminders({ storage, push, now, verify, validateIdenti
   }
 
   async function validateGameClaim(transaction, game) {
-    const facts = await transaction.get(FACTS_KEY);
+    const facts = await transaction.get(REMINDER_FACTS_KEY);
     if (
       !game ||
       !isFreshFacts(facts, now()) ||

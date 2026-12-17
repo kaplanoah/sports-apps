@@ -8,6 +8,7 @@ import * as SeasonUpdater from "./season-updater.js";
 import { createWnbaGameDetailsJob } from "./game-details-updater.js";
 import { createHighlightsUpdater } from "./highlights-updater.js";
 import { createWnbaNewsJob } from "./news-updater.js";
+import { WNBA_RECORD_RENAMES } from "./record-renames.js";
 import { PLAYER_JOB, createPlayerJob } from "./player-updater.js";
 import { createSnapshotLoader } from "./snapshot.js";
 import { GAME_DETAIL_FIELDS, GAME_DETAILS_COLLECTION } from "./store-docs.js";
@@ -23,6 +24,7 @@ export { forwardToStore, readStoreHealth } from "../../../../shared/worker/seaso
  */
 const league = {
   identity: identityPolicy,
+  recordRenames: WNBA_RECORD_RENAMES,
   release: readReleaseCommit(PAGE_FILES),
   createLoadSnapshot: (storage, fetchImpl, readDoc, identityLookup) =>
     createSnapshotLoader({ storage, fetchImpl, readDoc, identityLookup }).loadSnapshot,

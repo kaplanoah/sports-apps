@@ -31,11 +31,13 @@ const DAY_DELAY_MS = 15 * MINUTE_MS;
 const NIGHT_DELAY_MS = 60 * MINUTE_MS;
 const LABEL_BATCH = 12;
 const MAX_CARDS = 60;
-const CARDS_KEY = "news/cards";
+export const NEWS_CARDS_KEY = "news/cards";
 // A document no page reads, removed from any store that still keeps it.
 const OLD_TOPICS_KEY = "news/topics";
 const STATUS_KEY = "news/status";
-const RULES_KEY = "rules";
+export const NEWS_RULES_KEY = "rules";
+export const NEWS_STORY_PREFIX = "story:";
+export const NEWS_USAGE_PREFIX = "usage:";
 
 /**
  * A story the news has seen, as it's kept.
@@ -76,7 +78,7 @@ function chooseNewsDelay(now) {
  * @returns {Promise<Map<string, NewsStory>>}
  */
 async function readStories(storage) {
-  const stored = await storage.list("story:");
+  const stored = await storage.list(NEWS_STORY_PREFIX);
   return new Map([...stored.values()].map((story) => [story.id, story]));
 }
 
@@ -88,7 +90,7 @@ async function readStories(storage) {
 async function saveStories(storage, stories, changed) {
   for (const story of changed) {
     stories.set(story.id, story);
-    await storage.put(`story:${story.id}`, story);
+    await storage.put(`${NEWS_STORY_PREFIX}${story.id}`, story);
   }
 }
 
@@ -154,7 +156,7 @@ async function forgetOldStories(storage, stories, now) {
   for (const story of [...stories.values()]) {
     if (now - Date.parse(story.publishedAt) <= KEPT_MS) continue;
     stories.delete(story.id);
-    await storage.delete(`story:${story.id}`);
+    await storage.delete(`${NEWS_STORY_PREFIX}${story.id}`);
   }
 }
 
@@ -206,10 +208,10 @@ const clearJudgment = ({ state, why, teams, reason, under, ...story }) => ({
 // asked by.
 async function judgeAgainOnNewRules(storage, stories, prompt) {
   const rules = await hashText(prompt);
-  if ((await storage.get(RULES_KEY)) === rules) return;
+  if ((await storage.get(NEWS_RULES_KEY)) === rules) return;
   const judged = [...stories.values()].filter((story) => story.reason !== undefined);
   await saveStories(storage, stories, judged.map(clearJudgment));
-  await storage.put(RULES_KEY, rules);
+  await storage.put(NEWS_RULES_KEY, rules);
 }
 
 /**
@@ -338,7 +340,7 @@ const addUsage = (total, usage) => ({
 function createClaudeAsker({ claude, storage, now }) {
   return async (prompt, content) => {
     const { answers, usage } = await askClaude(claude, { prompt, content });
-    const key = `usage:${readEasternDay(now).date}`;
+    const key = `${NEWS_USAGE_PREFIX}${readEasternDay(now).date}`;
     await storage.put(key, addUsage(await storage.get(key), usage));
     return answers;
   };
@@ -415,15 +417,15 @@ async function saveCards(docs, shownCards, frames) {
     lead: describeShownStory(lead, frames),
     more: more.map((story) => describeShownStory(story, frames)),
   }));
-  const stored = await docs.read(CARDS_KEY);
-  if (!isSameJson(stored?.cards, cards)) await docs.write(CARDS_KEY, { cards });
+  const stored = await docs.read(NEWS_CARDS_KEY);
+  if (!isSameJson(stored?.cards, cards)) await docs.write(NEWS_CARDS_KEY, { cards });
   if (await docs.read(OLD_TOPICS_KEY)) await docs.remove(OLD_TOPICS_KEY);
 }
 
 async function readRecentUsage(storage, now) {
   const usage = {};
-  for (const [key, counts] of await storage.list("usage:")) {
-    const date = key.slice("usage:".length);
+  for (const [key, counts] of await storage.list(NEWS_USAGE_PREFIX)) {
+    const date = key.slice(NEWS_USAGE_PREFIX.length);
     if (now - Date.parse(`${date}T12:00:00Z`) > USAGE_DAYS * DAY_MS) await storage.delete(key);
     else usage[date] = counts;
   }

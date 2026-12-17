@@ -1,16 +1,30 @@
 import { countClaudeCalls } from "./claude.js";
 import { mergeReadDetails } from "./detail-merge.js";
-import { DETAIL_ANSWER_PREFIX } from "./detail-reads.js";
+import {
+  SCHEDULE_KEY,
+  nameCountKey,
+  nameJobDueKey,
+  nameJobKey,
+  nameRunningKey,
+} from "./background-job.js";
+import { DETAIL_ANSWER_PREFIX, DETAIL_READS_JOB } from "./detail-reads.js";
 import { nameStoredFeedKey } from "./feed-keeper.js";
 import { createIdentityDocuments } from "./identity-documents.js";
 import { LEAGUE_RECORD_IDS } from "./identity.js";
+import { STORE_RECORD_RENAMES } from "./store-record-renames.js";
 import {
   createRequestBudget,
   RequestBudgetExhausted,
   ALARM_REQUEST_ALLOWANCE,
   HISTORY_REQUESTS_PER_RUN,
 } from "./request-budget.js";
-import { listFailureReasons, nameJobFeeds, noteFeedFailures } from "./feed-failures.js";
+import {
+  JOB_FEEDS_KEY,
+  LIVE_FEEDS_KEY,
+  listFailureReasons,
+  nameJobFeeds,
+  noteFeedFailures,
+} from "./feed-failures.js";
 import { createGameReminders } from "./game-reminders.js";
 import { describePartOrigins, nameProvenanceKey, recordPartOrigins } from "./part-provenance.js";
 import { mergeDocument } from "./source-merge.js";
@@ -136,6 +150,8 @@ import { describeError, respondError, respondJson, respondMethodNotAllowed } fro
  * @property {(context: DetailContext) => (url: URL) => Promise<Response | null>} [createReadDetail]
  * @property {Record<string, BackgroundJob>} [backgroundJobs]
  * @property {import("./identity-documents.js").IdentityPolicy} [identity]
+ * @property {import("./identity-migration.js").StoreRecordRename[]} [recordRenames] how each of
+ *   the league's own stored records takes the IDs its store moves to, ahead of the shared ones
  * @property {string | null} [release] the commit the Worker was built from, or null outside a
  *   build
  */
@@ -147,8 +163,6 @@ const MERGE_ATTEMPTS = 3;
 // mistake steps back to the one its league names.
 const isPossiblyCurrent = (/** @type {number} */ season, /** @type {number} */ now) =>
   season <= readEasternDay(now).year + 1;
-const FEEDS_KEY = "live/feeds";
-const JOB_FEEDS_KEY = "feeds";
 // The whole league failing to load counts as a feed of its own beside the ones a snapshot names.
 const LEAGUE_FEED = "league";
 const BLANK_STATUS = { error: "", detail: "", write: "" };
@@ -156,22 +170,7 @@ const RETRY_MS = [30e3, 60e3, 2 * 60e3, 5 * 60e3, 10 * 60e3];
 const UNWATCHED_DELAY_MS = 50e3;
 // A page that opens on a season this old has the update it would have had if it had been open.
 const STALE_MS = 15 * 60e3;
-// When the last update ran, how long it said to wait, and when the next is due, under a key the
-// store's paths can't name.
-const SCHEDULE_KEY = "poll:schedule";
 const MAX_WATCHED = 50;
-
-/**
- * Where the store marks a job's run as under way, until it ends.
- * @param {string} name
- */
-const nameRunningKey = (name) => `job-running:${name}`;
-
-/**
- * Where a job's storage keeps a detail service's count.
- * @param {string} name
- */
-export const nameCountKey = (name) => `count:${name}`;
 
 const isPlainObject = (value) => !!value && typeof value === "object" && !Array.isArray(value);
 
@@ -315,6 +314,8 @@ export function createSeasonStore(league) {
       this.identities = league.identity
         ? createIdentityDocuments(ctx.storage, league.identity, now)
         : null;
+      const storeIdMode = league.identity?.storeIdMode;
+      if (this.identities && storeIdMode) this.moveStoreIds(storeIdMode, league.recordRenames);
       this.recordIds = this.identities?.recordIds ?? LEAGUE_RECORD_IDS;
       this.env = env;
       this.requestCount = 0;
@@ -368,7 +369,7 @@ export function createSeasonStore(league) {
       };
       this.readDetail = league.createReadDetail?.({
         docs: this.docs,
-        storage: this.createJobStorage("details"),
+        storage: this.createJobStorage(DETAIL_READS_JOB),
         countLeagueRead: async (job) => {
           await this.incrementJobCount(job, LEAGUE_READS_COUNT);
         },
@@ -380,6 +381,22 @@ export function createSeasonStore(league) {
         fetchImpl: this.fetchImpl,
         now,
       });
+    }
+
+    /**
+     * Moves the store's records to the league's ID mode before any event reaches the store, so
+     * no write names or registers a record under one mode and publishes it under the other. A
+     * move that fails leaves every record as it was, and the store keeps serving them.
+     * @param {"vendor" | "internal"} target
+     * @param {import("./identity-migration.js").StoreRecordRename[]} [leagueRenames]
+     */
+    moveStoreIds(target, leagueRenames = []) {
+      const rules = [...leagueRenames, ...STORE_RECORD_RENAMES];
+      this.ctx.blockConcurrencyWhile(() =>
+        this.identities
+          .migrateStoreIds(target, rules)
+          .catch((error) => console.error("The store's records kept their IDs", error)),
+      );
     }
 
     async fetch(request) {
@@ -682,7 +699,7 @@ export function createSeasonStore(league) {
     async hasUnstartedJob() {
       const names = Object.keys(league.backgroundJobs ?? {});
       const dueTimes = await Promise.all(
-        names.map((name) => this.ctx.storage.get(`job-due:${name}`)),
+        names.map((name) => this.ctx.storage.get(nameJobDueKey(name))),
       );
       return dueTimes.some((dueAt) => dueAt === undefined);
     }
@@ -843,7 +860,7 @@ export function createSeasonStore(league) {
     // a deploy restarts it, so it runs again at once rather than at its next turn, but only once,
     // so a run that takes the object down each time waits for its turns.
     async startJobWhenDue(name, job, now) {
-      const dueKey = `job-due:${name}`;
+      const dueKey = nameJobDueKey(name);
       const dueAt = (await this.ctx.storage.get(dueKey)) ?? now;
       const isLost = await this.isRunLost(name);
       if (dueAt > now && !isLost) return dueAt;
@@ -887,12 +904,16 @@ export function createSeasonStore(league) {
     }
 
     createJobStorage(name) {
-      const prefix = `job:${name}:`;
+      const prefix = nameJobKey(name, "");
       const { storage } = this.ctx;
       return {
         get: (key) => storage.get(prefix + key),
         put: async (key, value) => {
-          if (name === "details" && key.startsWith(DETAIL_ANSWER_PREFIX) && this.identities) {
+          if (
+            name === DETAIL_READS_JOB &&
+            key.startsWith(DETAIL_ANSWER_PREFIX) &&
+            this.identities
+          ) {
             const prepared = await this.identities.prepareDetailWrite(prefix + key, value);
             await this.identities.publishDocument(
               prefix + key,
@@ -991,10 +1012,11 @@ export function createSeasonStore(league) {
     // `listFailures` answers why each feed failing now does, from the feeds failing before.
     /** @param {(failing: Record<string, import("./feed-failures.js").FeedFailure>) => Record<string, string>} listFailures */
     async saveFeedFailures(listFailures) {
-      const stored = await this.docs.read(FEEDS_KEY);
+      const stored = await this.docs.read(LIVE_FEEDS_KEY);
       const failing = stored?.failing ?? {};
       const current = noteFeedFailures(failing, listFailures(failing), this.now());
-      if (!isSameJson(failing, current)) await this.docs.write(FEEDS_KEY, { failing: current });
+      if (!isSameJson(failing, current))
+        await this.docs.write(LIVE_FEEDS_KEY, { failing: current });
     }
 
     // A job's failing feeds replace those its last live run left, so a feed it no longer reads drops.
@@ -1016,7 +1038,7 @@ export function createSeasonStore(league) {
           nameJobFeeds(name, (await this.createJobStorage(name).get(JOB_FEEDS_KEY)) ?? {}),
         ),
       );
-      return Object.assign({}, (await this.ctx.storage.get(FEEDS_KEY))?.failing, ...jobs);
+      return Object.assign({}, (await this.ctx.storage.get(LIVE_FEEDS_KEY))?.failing, ...jobs);
     }
 
     // Returns how long to wait before the next update.

@@ -14,9 +14,7 @@ import { TEAMS } from "../page/js/teams.js";
 import { createPlayerServer } from "../worker/src/player.js";
 import {
   PLAYOFFS,
-  REGULAR_SEASON,
   TOTALS_FEED_COLUMNS,
-  nameGameLogRequest,
   nameRanksKey,
   nameNumbersKey,
   nameTeamGameLogRequest,
@@ -24,7 +22,7 @@ import {
 } from "../worker/src/adapters/player.js";
 import { namePlayerIndexKey } from "#shared/page-search.js";
 import { createPlayerJob, ESPN_ROSTER_READS_PER_RUN, FEEDS } from "../worker/src/player-updater.js";
-import { addTurnovers, joinGameLogs } from "./player-fixtures.js";
+import { listPlayerAnswers, withSeasonColumns } from "./player-fixtures.js";
 import { nameInjuriesRequest } from "../worker/src/injuries.js";
 import { createRosterServer } from "../worker/src/roster.js";
 import {
@@ -46,17 +44,9 @@ import { isMintedId } from "../../../shared/page/store-path.js";
 import { nameEspnRosterRequest } from "../worker/src/adapters/espn-roster.js";
 import { ESPN_VENDOR } from "../../../shared/worker/espn-adapter.js";
 
-// Every player's totals and every team's games as the league answered the morning after the
-// Liberty's last game, with the game logs of a few players standing in for every player's, beside
-// the rosters recorded that morning and ESPN's injury report of a few days later.
-const PLAYERS = JSON.parse(
-  readFileSync(`${import.meta.dirname}/fixtures/2026-10-06-players.json`, "utf8"),
-);
+// The rosters the league answered the morning after the Liberty's last game.
 const ROSTERS = JSON.parse(
   readFileSync(`${import.meta.dirname}/fixtures/2026-10-06-league-rosters.json`, "utf8"),
-);
-const INJURIES = JSON.parse(
-  readFileSync(`${import.meta.dirname}/fixtures/2026-10-11-espn-injuries.json`, "utf8"),
 );
 // Every team's roster as ESPN answered it on December 16.
 const ESPN_ROSTERS = JSON.parse(
@@ -118,54 +108,6 @@ test("historical players and rosters fill incrementally across restarts within t
   assert.equal(new Set(league.requests).size, league.requests.length);
 });
 
-// The current season's feeds carry turnovers, and the past season's are as the fixture recorded
-// them, without.
-/**
- * @param {number} season
- * @param {any} answer
- */
-const withSeasonColumns = (season, answer) => (season === 2026 ? addTurnovers(answer) : answer);
-
-const EMPTY_ROSTER = {
-  resultSets: [
-    { name: "CommonTeamRoster", headers: ["PLAYER_ID"], rowSet: [] },
-    { name: "Coaches", headers: ["COACH_TYPE"], rowSet: [] },
-  ],
-};
-
-/**
- * The league's answers, by request: every team has a roster, the recorded or an empty one, and
- * ESPN has its injury report.
- */
-function listAnswers() {
-  /** @type {Record<string, any>} */
-  const answers = {};
-  for (const season of [2025, 2026]) {
-    answers[nameTotalsRequest(season)] = withSeasonColumns(season, PLAYERS.totals[season]);
-    answers[namePlayerListRequest(season)] = ROSTERS.playerList;
-    for (const seasonType of [REGULAR_SEASON, PLAYOFFS]) {
-      answers[nameTeamGameLogRequest(season, seasonType)] =
-        PLAYERS.teamGames[`${season}:${seasonType}`];
-      answers[nameGameLogRequest(season, seasonType)] = withSeasonColumns(
-        season,
-        joinGameLogs(PLAYERS.gameLogs, season, seasonType),
-      );
-    }
-    for (const team of Object.keys(TEAMS))
-      answers[nameLeagueRosterRequest(team, season)] =
-        ROSTERS.rosters[`${team}:${season}`] ?? EMPTY_ROSTER;
-  }
-  for (const [key, games] of Object.entries(PLAYERS.gameLogs)) {
-    const [id, season, seasonType] = key.split(":");
-    answers[nameGameLogRequest(Number(season), seasonType, id)] = withSeasonColumns(
-      Number(season),
-      games,
-    );
-  }
-  answers[nameInjuriesRequest()] = INJURIES.report;
-  return answers;
-}
-
 /** @param {Record<string, any>} answers */
 function createLeagueFetch(answers) {
   /** @type {string[]} */
@@ -190,7 +132,7 @@ const FINAL_GAME = { id: "1", round: null, state: "final" };
  */
 function createRun({
   series = [],
-  answers = listAnswers(),
+  answers = listPlayerAnswers(),
   job = createPlayerJob(),
   identityLookup = null,
 } = {}) {
@@ -250,7 +192,7 @@ const readFromStore = (docs) => (/** @type {string} */ key) => docs.read(key);
  * @param {string} query
  * @param {{ docs?: any, answers?: Record<string, any> }} [options]
  */
-async function askForPlayer(query, { docs, answers = listAnswers() } = {}) {
+async function askForPlayer(query, { docs, answers = listPlayerAnswers() } = {}) {
   const { requests, fetchImpl } = createLeagueFetch(answers);
   const rosters = createRosterServer({ recordIds: LEAGUE_RECORD_IDS, fetchImpl, now: () => NOW });
   const response = await createPlayerServer({
@@ -270,7 +212,7 @@ async function askForPlayer(query, { docs, answers = listAnswers() } = {}) {
  * @param {{ docs?: any }} [options]
  */
 async function askForRoster(query, { docs } = {}) {
-  const { requests, fetchImpl } = createLeagueFetch(listAnswers());
+  const { requests, fetchImpl } = createLeagueFetch(listPlayerAnswers());
   const response = await createRosterServer({
     recordIds: LEAGUE_RECORD_IDS,
     fetchImpl,
@@ -341,7 +283,7 @@ const addGame = (answer, id, points) => ({
 });
 
 test("once the job saves new averages, a team's leading scorers show the numbers its Roster does, without waiting for the season's next update", async () => {
-  const answers = listAnswers();
+  const answers = listPlayerAnswers();
   const { docs, runJob, wait, endGames } = createRun({ answers });
   await runJob();
   const findStewart = () =>
@@ -549,7 +491,7 @@ test("an injury report ESPN doesn't answer leaves no one out and names its feed 
       winner: null,
     },
   ];
-  const answers = listAnswers();
+  const answers = listPlayerAnswers();
   delete answers[nameInjuriesRequest()];
   const { docs, feedFailures, runJob } = createRun({ series, answers });
   await runJob();
@@ -702,7 +644,7 @@ test("a store naming its records by minted ids keeps the same players and games,
 });
 
 test("a season's list of players waits for every roster, and a past season gets its own as it's filled", async () => {
-  const answers = listAnswers();
+  const answers = listPlayerAnswers();
   delete answers[nameLeagueRosterRequest("NYL", 2026)];
   const { docs, runJob } = createRun({ answers });
   await runJob();
@@ -736,7 +678,7 @@ test("a past season filled before the store kept its list of players gets one fr
 });
 
 test("stats the league hasn't answered leave the rosters saved, and the sheets reading the league until it does", async () => {
-  const answers = listAnswers();
+  const answers = listPlayerAnswers();
   delete answers[nameTotalsRequest(2026)];
   const { docs, runJob } = createRun({ answers });
   await runJob();
@@ -750,7 +692,7 @@ test("stats the league hasn't answered leave the rosters saved, and the sheets r
 });
 
 test("a feed that stops answering leaves what the store saved from it", async () => {
-  const answers = listAnswers();
+  const answers = listPlayerAnswers();
   const { docs, runJob, wait, endGames } = createRun({ answers });
   await runJob();
   const ranks = docs.stored.get(nameRanksKey(2026));
@@ -829,7 +771,7 @@ test("each run saves its status: the requests it made by feed, what it saved, an
 });
 
 test("the status keeps a run's failure, with when it ran, until another run fails", async () => {
-  const answers = listAnswers();
+  const answers = listPlayerAnswers();
   const totals = answers[nameTotalsRequest(2026)];
   delete answers[nameTotalsRequest(2026)];
   const { docs, runJob, wait, endGames } = createRun({ answers });
@@ -869,9 +811,9 @@ test("a sheet read from the league is counted only when the store could have had
       recordIds: LEAGUE_RECORD_IDS,
       loadRoster: createRosterServer({
         recordIds: LEAGUE_RECORD_IDS,
-        fetchImpl: createLeagueFetch(listAnswers()).fetchImpl,
+        fetchImpl: createLeagueFetch(listPlayerAnswers()).fetchImpl,
       }).loadRoster,
-      fetchImpl: createLeagueFetch(listAnswers()).fetchImpl,
+      fetchImpl: createLeagueFetch(listPlayerAnswers()).fetchImpl,
       now: () => NOW,
     }).servePlayer(
       new URL(`https://wnba.test/player?${query}`),
@@ -898,9 +840,9 @@ test("a count the store can't take still answers the sheet", async (t) => {
     recordIds: LEAGUE_RECORD_IDS,
     loadRoster: createRosterServer({
       recordIds: LEAGUE_RECORD_IDS,
-      fetchImpl: createLeagueFetch(listAnswers()).fetchImpl,
+      fetchImpl: createLeagueFetch(listPlayerAnswers()).fetchImpl,
     }).loadRoster,
-    fetchImpl: createLeagueFetch(listAnswers()).fetchImpl,
+    fetchImpl: createLeagueFetch(listPlayerAnswers()).fetchImpl,
     now: () => NOW,
   }).servePlayer(
     new URL(`https://wnba.test/player?id=${STEWART}&team=NYL&season=2026`),
@@ -945,7 +887,7 @@ test("past seasons filled with other columns are listed again", async () => {
 test("actual live player writes and historical refills reject malformed feeds and recover across restarts", async () => {
   for (const historical of [false, true]) {
     const season = historical ? 2025 : 2026;
-    const answers = listAnswers();
+    const answers = listPlayerAnswers();
     const context = createDurableObjectContext();
     const store = new SeasonStore(context.ctx, {});
     const docs = { ...store.docs, stored: context.stored };
@@ -1046,7 +988,7 @@ test("actual live player writes and historical refills reject malformed feeds an
 
 test("historical malformed roster facts and opponent scores recover with the same retained storage", async () => {
   for (const corrupted of ["debut", "birthday", "opponent", "name"]) {
-    const answers = listAnswers();
+    const answers = listPlayerAnswers();
     const docs = createDocs({
       "live/current": { season: 2026 },
       "seasons/2025": { year: 2025, games: [], series: [] },
@@ -1126,7 +1068,7 @@ test("historical malformed roster facts and opponent scores recover with the sam
 
 test("a malformed player list preserves a complete kept roster when its raw cache is absent", async () => {
   const { describeRoster } = await import("../worker/src/adapters/roster.js");
-  const answers = listAnswers();
+  const answers = listPlayerAnswers();
   const kept = describeRoster({
     ids: LEAGUE_STORE_IDS,
     onPlayerFailure: (error) => {
@@ -1166,7 +1108,7 @@ test("a malformed player list preserves a complete kept roster when its raw cach
 
 test("malformed player-list identities preserve roster facts and recover in the same job", async () => {
   for (const value of ["bad", "1627668", -1]) {
-    const answers = structuredClone(listAnswers());
+    const answers = structuredClone(listPlayerAnswers());
     const run = createRun({ answers });
     await run.runJob();
     const key = nameRosterKey(2026, "NYL");
@@ -1197,7 +1139,7 @@ test("malformed player-list identities preserve roster facts and recover in the 
 
 test("a failed player-list transport preserves a canonical roster without a raw cached answer", async () => {
   const { describeRoster } = await import("../worker/src/adapters/roster.js");
-  const answers = structuredClone(listAnswers());
+  const answers = structuredClone(listPlayerAnswers());
   const path = namePlayerListRequest(2025);
   const original = answers[path];
   const key = nameRosterKey(2025, "NYL");
@@ -1227,7 +1169,7 @@ test("a failed player-list transport preserves a canonical roster without a raw 
 });
 
 test("a malformed newest WNBA season backs off across restarts while older history fills", async () => {
-  const answers = structuredClone(listAnswers());
+  const answers = structuredClone(listPlayerAnswers());
   for (const [url, answer] of Object.entries(answers)) {
     if (url.includes("Season=2025"))
       answers[url.replace("Season=2025", "Season=2024")] = structuredClone(answer);
@@ -1266,7 +1208,7 @@ test("a malformed newest WNBA season backs off across restarts while older histo
 });
 
 test("a rostered player with persistently bad list facts does not refetch the all-time list early", async () => {
-  const answers = structuredClone(listAnswers());
+  const answers = structuredClone(listPlayerAnswers());
   const run = createRun({ answers });
   await run.runJob();
   const key = nameRosterKey(2026, "NYL");
@@ -1308,7 +1250,7 @@ test("a rostered player with persistently bad list facts does not refetch the al
 });
 
 test("raw shifted stat rows cannot become valid through trimming in the actual writer", async () => {
-  const answers = structuredClone(listAnswers());
+  const answers = structuredClone(listPlayerAnswers());
   const path = nameTotalsRequest(2026);
   const table = answers[path].resultSets[0];
   const column = table.headers.indexOf("PTS");
@@ -1419,7 +1361,7 @@ test("stale roster and player-list refreshes retain upstream concurrency", async
 
 test("cold bad player-list facts affect only that player while teammates, other rosters and search keep their facts", async () => {
   for (const damage of ["debut", "name", "unused"]) {
-    const answers = structuredClone(listAnswers());
+    const answers = structuredClone(listPlayerAnswers());
     const table = answers[namePlayerListRequest(2026)].resultSets[0];
     const row = table.rowSet.find(
       (row) => row[table.headers.indexOf("PERSON_ID")] === Number(STEWART),
@@ -1464,7 +1406,7 @@ test("cold bad player-list facts affect only that player while teammates, other 
 });
 
 test("a joined roster failure preserves the kept roster, retries only after its wait and recovers", async () => {
-  const answers = structuredClone(listAnswers());
+  const answers = structuredClone(listPlayerAnswers());
   const run = createRun({ answers });
   await run.runJob();
   const key = nameRosterKey(2026, "NYL");
@@ -1512,7 +1454,7 @@ test("a joined roster failure preserves the kept roster, retries only after its 
 test("budget-limited history resumes the newest season each run before reading older history", async () => {
   const { createRequestBudget, HISTORY_REQUESTS_PER_RUN } =
     await import("../../../shared/worker/request-budget.js");
-  const answers = structuredClone(listAnswers());
+  const answers = structuredClone(listPlayerAnswers());
   for (const [url, answer] of Object.entries(answers))
     if (url.includes("Season=2025"))
       answers[url.replace("Season=2025", "Season=2024")] = structuredClone(answer);
@@ -1557,7 +1499,7 @@ test("budget-limited history resumes the newest season each run before reading o
 
 test("a historical malformed roster name rejects its cached feed despite a matching kept player and recovers", async () => {
   const { describeRoster } = await import("../worker/src/adapters/roster.js");
-  const answers = structuredClone(listAnswers());
+  const answers = structuredClone(listPlayerAnswers());
   const path = nameLeagueRosterRequest("NYL", 2025);
   const roster = answers[path].resultSets[0];
   const row = roster.rowSet[0];
@@ -1611,7 +1553,7 @@ test("a historical malformed roster name rejects its cached feed despite a match
 });
 
 test("bad list facts retain only list fields while current roster fields and injury status change", async () => {
-  const answers = structuredClone(listAnswers());
+  const answers = structuredClone(listPlayerAnswers());
   const series = [
     {
       round: 1,
@@ -1662,7 +1604,7 @@ test("bad list facts retain only list fields while current roster fields and inj
 });
 
 test("the live roster reader isolates a bad list fact and identifies the player in its report", async (context) => {
-  const answers = structuredClone(listAnswers());
+  const answers = structuredClone(listPlayerAnswers());
   const listed = answers[namePlayerListRequest(2026)].resultSets[0];
   const row = listed.rowSet.find(
     (row) => row[listed.headers.indexOf("PERSON_ID")] === Number(STEWART),
@@ -1687,7 +1629,7 @@ test("the live roster reader isolates a bad list fact and identifies the player 
 test("a malformed historical feed that spends the last request backs off so older history can fill", async () => {
   const { createRequestBudget, HISTORY_REQUESTS_PER_RUN } =
     await import("../../../shared/worker/request-budget.js");
-  const answers = structuredClone(listAnswers());
+  const answers = structuredClone(listPlayerAnswers());
   for (const [url, answer] of Object.entries(answers))
     if (url.includes("Season=2025"))
       answers[url.replace("Season=2025", "Season=2024")] = structuredClone(answer);
@@ -1751,7 +1693,7 @@ function readLeagueCoach(leagueRoster) {
 }
 
 test("while the league refuses a team's roster for the season being played, ESPN's stands in under the league's ids, and the league's takes it back once it answers", async () => {
-  const answers = listAnswers();
+  const answers = listPlayerAnswers();
   const leagueRoster = answers[NYL_LEAGUE_ROSTER];
   delete answers[NYL_LEAGUE_ROSTER];
   answers[NYL_ESPN_ROSTER] = ESPN_ROSTERS.rosters["NYL:2026"];
@@ -1817,7 +1759,7 @@ const findRosterId = (leagueRoster, displayName) =>
 test("in a store keeping minted ids, ESPN's roster stands in under the ids the saved roster and ESPN's associations hold, telling namesakes apart", async () => {
   const espnRoster = ESPN_ROSTERS.rosters["NYL:2026"];
   const [guarded, named] = espnRoster.athletes;
-  const answers = listAnswers();
+  const answers = listPlayerAnswers();
   answers[namePlayerListRequest(2026)] = addNamesake(answers[namePlayerListRequest(2026)], named);
   const guardedLeagueId = findRosterId(answers[NYL_LEAGUE_ROSTER], guarded.displayName);
   const { ctx } = createDurableObjectContext();
@@ -1866,7 +1808,7 @@ test("in a store keeping minted ids, ESPN's roster stands in under the ids the s
 });
 
 test("ESPN's rosters are read only for the season being played, and only for a team whose roster the league refuses", async () => {
-  const answers = listAnswers();
+  const answers = listPlayerAnswers();
   for (const [key, answer] of Object.entries(ESPN_ROSTERS.rosters)) {
     const [team, season] = key.split(":");
     answers[nameEspnRosterRequest(team, Number(season))] = answer;
@@ -1890,7 +1832,7 @@ for (const [espn, failure] of /** @type {const} */ ([
   ["can't be matched", /Matching NYL's 2026 ESPN roster failed: A malformed association/],
 ])) {
   test(`while the league refuses a team's roster and ESPN's ${espn}, the roster stays as the league last gave it, saying why`, async () => {
-    const answers = listAnswers();
+    const answers = listPlayerAnswers();
     const identityLookup = {
       nameStoreIds: async (
         /** @type {string} */ _type,
@@ -1933,7 +1875,7 @@ for (const [espn, failure] of /** @type {const} */ ([
 }
 
 test("an ESPN roster the store can't keep is turned away as ESPN's answer, not the league's, and read again once its retry is due", async () => {
-  const answers = listAnswers();
+  const answers = listPlayerAnswers();
   delete answers[NYL_LEAGUE_ROSTER];
   const roster = structuredClone(ESPN_ROSTERS.rosters["NYL:2026"]);
   const birthday = roster.athletes[0].dateOfBirth;
@@ -1963,7 +1905,7 @@ test("an ESPN roster the store can't keep is turned away as ESPN's answer, not t
 });
 
 test("an ESPN roster that lists no one stands in for no one, and is kept as ESPN's answer, not a failing feed, until it's old", async () => {
-  const answers = listAnswers();
+  const answers = listPlayerAnswers();
   const connecticutLeagueRoster = nameLeagueRosterRequest("CON", 2026);
   const connecticutEspnRoster = nameEspnRosterRequest("CON", 2026);
   const leagueRoster = answers[connecticutLeagueRoster];
@@ -1995,7 +1937,7 @@ test("an ESPN roster that lists no one stands in for no one, and is kept as ESPN
 });
 
 test("while the league refuses every roster, a run reads a few of ESPN's, and later runs read the rest", async () => {
-  const answers = listAnswers();
+  const answers = listPlayerAnswers();
   for (const team of Object.keys(TEAMS)) {
     delete answers[nameLeagueRosterRequest(team, 2026)];
     answers[nameEspnRosterRequest(team, 2026)] = ESPN_ROSTERS.rosters[`${team}:2026`];
@@ -2019,7 +1961,7 @@ test("while the league refuses every roster, a run reads a few of ESPN's, and la
 });
 
 test("the status counts only the ESPN rosters a run read, not those its budget held back", async () => {
-  const answers = listAnswers();
+  const answers = listPlayerAnswers();
   for (const team of Object.keys(TEAMS)) {
     delete answers[nameLeagueRosterRequest(team, 2026)];
     answers[nameEspnRosterRequest(team, 2026)] = ESPN_ROSTERS.rosters[`${team}:2026`];
@@ -2033,7 +1975,7 @@ test("the status counts only the ESPN rosters a run read, not those its budget h
 });
 
 test("teams whose ESPN roster keeps failing wait behind the rest for a run's few ESPN reads", async () => {
-  const answers = listAnswers();
+  const answers = listPlayerAnswers();
   const failing = Object.keys(TEAMS).slice(0, ESPN_ROSTER_READS_PER_RUN);
   for (const team of Object.keys(TEAMS)) {
     delete answers[nameLeagueRosterRequest(team, 2026)];

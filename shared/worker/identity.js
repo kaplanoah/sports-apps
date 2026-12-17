@@ -9,7 +9,7 @@ import {
   validateSportsData,
 } from "./sports-schema.js";
 import { isSameJson } from "../page/compare.js";
-import { isMintedId, nameMintedId } from "../page/store-path.js";
+import { isMintedId, isRecordType, nameMintedId } from "../page/store-path.js";
 import { nameIdentityGameGroup } from "./identity-matching.js";
 import { readPlayerName } from "./player-name.js";
 import { hashTextInFull } from "./hash-text.js";
@@ -19,6 +19,10 @@ export const IDENTITY_COVERAGE_KEY = `${IDENTITY_PREFIX}coverage-revision`;
 export const IDENTITY_BACKFILL_KEY = `${IDENTITY_PREFIX}backfill`;
 export const IDENTITY_ERROR_PREFIX = `${IDENTITY_PREFIX}error:`;
 export const IDENTITY_UNREGISTERED_PREFIX = `${IDENTITY_PREFIX}unregistered:`;
+export const IDENTITY_RETRY_PREFIX = `${IDENTITY_PREFIX}retry:`;
+export const IDENTITY_WORK_KEY = `${IDENTITY_PREFIX}work`;
+/** Where a store keeps how its last move of its records to another ID mode went. */
+export const IDENTITY_MIGRATION_KEY = `${IDENTITY_PREFIX}migration`;
 const SOURCE_REJECTION_PREFIX = `${IDENTITY_PREFIX}source-rejected:`;
 const nameSourceRejectionKey = (key) => `${SOURCE_REJECTION_PREFIX}${encodeURIComponent(key)}`;
 export const nameIdentityErrorKey = (key, kind) =>
@@ -65,6 +69,10 @@ const nameVendorKey = (league, type, vendor, id) =>
 const nameProblemKey = (key) => `${IDENTITY_PREFIX}problem:${key}`;
 const PROBLEM_PREFIX = nameProblemKey(VENDOR_PREFIX);
 export class IdentityFactsChanged extends Error {}
+export class UnknownIdentityRecord extends Error {}
+
+/** @param {"game" | "player"} type */
+export const mintIdentityId = (type) => nameMintedId(type, crypto.randomUUID().replaceAll("-", ""));
 const createBlankStatus = () => ({ games: 0, players: 0, unmatched: 0, disputed: 0 });
 
 function readProblem(key, value, league) {
@@ -398,7 +406,7 @@ export function createIdentityLookup(
     if (previous) return previous.internalId;
     let internalId;
     do {
-      internalId = nameMintedId(asked.type, crypto.randomUUID().replaceAll("-", ""));
+      internalId = mintIdentityId(asked.type);
     } while (await transaction.get(nameEntityKey(league, asked.type, internalId)));
     const observation = { ...asked, internalId, evidence: { method: "discovery" } };
     validateSportsData(IdentityObservation, observation);
@@ -711,3 +719,65 @@ export const LEAGUE_RECORD_IDS = {
   nameStoreIds: async (type, records) =>
     new Map(records.map(({ vendorId }) => [vendorId, vendorId])),
 };
+
+const DOCUMENT_RECORD_PREFIXES = [
+  SOURCE_REJECTION_PREFIX,
+  IDENTITY_UNREGISTERED_PREFIX,
+  IDENTITY_RETRY_PREFIX,
+];
+const KEPT_KEYS = new Set([IDENTITY_COVERAGE_KEY, IDENTITY_WORK_KEY, IDENTITY_MIGRATION_KEY]);
+const KEPT_PREFIXES = [
+  nameStatusKey(""),
+  nameFactsRevisionKey(""),
+  nameIdentityModeKey(""),
+  nameProblemKey(""),
+];
+
+/**
+ * The part of a key before the stored document a count or retry evidence is kept for, or null for
+ * a record kept for no document.
+ * @param {string} key
+ */
+function readDocumentRecordPrefix(key) {
+  if (key.startsWith(IDENTITY_ERROR_PREFIX)) return key.slice(0, key.lastIndexOf(":") + 1);
+  return DOCUMENT_RECORD_PREFIXES.find((prefix) => key.startsWith(prefix)) ?? null;
+}
+
+/**
+ * A ledger record as it is once a store's records take other IDs, or null to drop it. An entity
+ * and the associations and candidate index naming it take its new internal ID, and a count or retry
+ * evidence kept for a stored document follows that document's key. The audit's progress names
+ * documents by their old keys, so it goes, and coverage is checked again.
+ * @param {string} key
+ * @param {any} value
+ * @param {object} renames
+ * @param {(type: "game" | "player", id: string) => string} renames.renameId
+ * @param {(key: string) => string | null | undefined} renames.renameDocument a stored document's
+ *   new key, null once it's gone, and undefined for a key that names no stored document
+ * @returns {{ key: string, value: any } | null}
+ */
+export function renameIdentityRecord(key, value, { renameId, renameDocument }) {
+  if (key.startsWith(ENTITY_PREFIX)) {
+    const id = renameId(value.type, value.id);
+    return { key: nameEntityKey(value.league, value.type, id), value: { ...value, id } };
+  }
+  if (key.startsWith(VENDOR_PREFIX))
+    return { key, value: { ...value, internalId: renameId(value.type, value.internalId) } };
+  if (key.startsWith(IDENTITY_CANDIDATE_PREFIX)) {
+    const type = key.slice(IDENTITY_CANDIDATE_PREFIX.length).split(":")[1];
+    if (!isRecordType(type)) throw new UnknownIdentityRecord("A candidate index names no type");
+    const id = renameId(type, value);
+    return { key: `${key.slice(0, key.lastIndexOf(":") + 1)}${encodeURIComponent(id)}`, value: id };
+  }
+  if (key === IDENTITY_BACKFILL_KEY) return null;
+  const documentPrefix = readDocumentRecordPrefix(key);
+  if (documentPrefix !== null) {
+    const documentKey = decodeURIComponent(key.slice(documentPrefix.length));
+    const renamed = renameDocument(documentKey);
+    if (renamed === null) return null;
+    return { key: `${documentPrefix}${encodeURIComponent(renamed ?? documentKey)}`, value };
+  }
+  if (KEPT_KEYS.has(key) || KEPT_PREFIXES.some((prefix) => key.startsWith(prefix)))
+    return { key, value };
+  throw new UnknownIdentityRecord("The ledger holds a record no rename knows");
+}

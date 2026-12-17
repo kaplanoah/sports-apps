@@ -1,5 +1,6 @@
 import { respondJson } from "../../../../shared/worker/responses.js";
 import { hashTextInFull } from "../../../../shared/worker/hash-text.js";
+import { deleteInBatches } from "../../../../shared/worker/storage-batches.js";
 import { readContactDelivery, sendContactMail } from "./mail.js";
 
 const HOUR_MS = 60 * 60 * 1000;
@@ -13,8 +14,6 @@ const SAFE_RETRY_MS = 23 * HOUR_MS;
 const DELIVERY_WAIT_MS = 7 * 24 * HOUR_MS;
 // Long enough for the Watch apps workflow to raise its issue and the owner to read the provider's logs.
 const PAUSED_KEEP_MS = 7 * 24 * HOUR_MS;
-// A Durable Object deletes at most this many keys in one call.
-const DELETE_BATCH_KEYS = 128;
 
 /** @param {string} id @param {number} index */
 const namePayloadChunk = (id, index) => `payload:${id}:${index}`;
@@ -22,12 +21,6 @@ const namePayloadChunk = (id, index) => `payload:${id}:${index}`;
 /** @param {string} id @param {number} count */
 const listChunkKeys = (id, count) =>
   Array.from({ length: count }, (_, index) => namePayloadChunk(id, index));
-
-/** @param {any} storage @param {string[]} keys */
-async function deleteKeys(storage, keys) {
-  for (let start = 0; start < keys.length; start += DELETE_BATCH_KEYS)
-    await storage.delete(keys.slice(start, start + DELETE_BATCH_KEYS));
-}
 
 export class EmailOutbox {
   /** @param {any} ctx @param {any} env @param {{ now?: () => number, fetchImpl?: typeof fetch }} [options] */
@@ -120,7 +113,7 @@ export class EmailOutbox {
   /** @param {any} report @param {string} state */
   async finishDelivery(report, state) {
     await this.storage.transaction(async (storage) => {
-      await deleteKeys(storage, listChunkKeys(report.id, report.chunks));
+      await deleteInBatches(storage, listChunkKeys(report.id, report.chunks));
       if (state === "delivered") await storage.delete(`pending:${report.id}`);
       else
         await storage.put(`pending:${report.id}`, {
@@ -179,7 +172,7 @@ export class EmailOutbox {
   async removeExpiredSenders() {
     const senders = await this.storage.list({ prefix: "sender:" });
     const expired = [...senders].filter(([, rate]) => rate.until <= this.now());
-    await deleteKeys(
+    await deleteInBatches(
       this.storage,
       expired.map(([key]) => key),
     );

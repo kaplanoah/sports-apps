@@ -256,6 +256,7 @@ Pages link these before their own stylesheet, and theme them with the tokens the
 - `services.js`: the services an app may bind, and each one's binding name
 - `season-store.js`: the store's Durable Object, which each app's store hands its league
 - `background-job.js`: per-store jobs, saved documents, and past-season retry attempts
+- `storage-batches.js`: putting and deleting more keys than a store's storage takes in one call, a batch at a time
 - `job-status.js`: run status and named feed-failure reporting
 - `upstream.js`: reading a league's feeds, how long the edge keeps live scores, and reusing a recent load
 - `feed-keeper.js`: slower feed retention, validation, and retry timing
@@ -274,6 +275,8 @@ Pages link these before their own stylesheet, and theme them with the tokens the
 - `identity-diagnostics.js`: bounded aggregate diagnosis from retained identity evidence without writes or vendor reads
 - `identity-documents.js`: additive facts and identity registration for stored sports documents
 - `identity-backfill.js`: versioned coverage checks, nested checkpoints, candidate-group indexes and persisted optional-work pacing
+- `identity-migration.js`: moving a store's records and ledger to another ID mode in one transaction, or none and saying why
+- `store-record-renames.js`: how each record every store keeps, whatever its league, takes another ID mode's IDs
 - `sports-schema.js`: shared sports contracts and detail records, validated only in Workers with Zod configured without runtime compilation
 - `store-reads.js`: reading the documents a store-owned detail service keeps for a sheet
 - `part-provenance.js`: which source each part of a stored document came from, and since when

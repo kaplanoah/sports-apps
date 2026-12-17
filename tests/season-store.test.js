@@ -3,14 +3,16 @@ import test, { mock } from "node:test";
 import assert from "node:assert/strict";
 import {
   LEAGUE_READS_COUNT,
-  nameCountKey,
   createSeasonStore,
   readStoreHealth,
   readStoreDoc,
 } from "../shared/worker/season-store.js";
+import { nameCountKey } from "../shared/worker/background-job.js";
 import { createDurableObjectContext, fireNextAlarm } from "./durable-object-context.js";
 import { createClaudeService } from "../services/claude/worker/src/service.js";
 import { identityPolicy as wnbaIdentityPolicy } from "../apps/wnba/worker/src/identity-policy.js";
+import { nameIdentityModeKey } from "../shared/worker/identity.js";
+import { keep } from "../shared/worker/identity-migration.js";
 
 const ORIGIN = "https://app.example";
 
@@ -138,6 +140,47 @@ test("every reader a store with a ledger builds names a record by its minted ID 
     assert.equal(await recordIds.resolve("game", leagueId), mintedId, reader);
     assert.equal(await recordIds.nameLeagueId("game", mintedId), leagueId, reader);
   }
+});
+
+/**
+ * A store that keeps its WNBA records under minted IDs and one record only its league knows.
+ * @param {"vendor" | "internal" | undefined} storeIdMode
+ */
+async function createMovingStore(storeIdMode) {
+  const context = createDurableObjectContext();
+  await context.ctx.storage.put({
+    [nameIdentityModeKey("wnba")]: "internal",
+    "lineups/2026": { starters: [] },
+  });
+  const Store = createSeasonStore({
+    ...QUIET_LEAGUE,
+    identity: { ...wnbaIdentityPolicy, storeIdMode },
+    recordRenames: [{ matches: (key) => key.startsWith("lineups/"), rename: keep }],
+  });
+  const store = new Store(context.ctx, {}, { now: () => NOW });
+  await Promise.all(context.blocked);
+  return { context, store };
+}
+
+test("a store moves its records to its league's ID mode, by its league's renames, before any event reaches it", async () => {
+  const { context, store } = await createMovingStore("vendor");
+  assert.equal(context.blocked.length, 1);
+  assert.equal(context.stored.get(nameIdentityModeKey("wnba")), "vendor");
+  assert.deepEqual(context.stored.get("lineups/2026"), { starters: [] });
+  const { migration } = await store.identities.readStatus();
+  assert.deepEqual(migration, {
+    target: "vendor",
+    startedAt: new Date(NOW).toISOString(),
+    migratedAt: new Date(NOW).toISOString(),
+    changed: 1,
+  });
+});
+
+test("a store whose league names no ID mode to move to leaves its records as they are", async () => {
+  const { context, store } = await createMovingStore(undefined);
+  assert.equal(context.blocked.length, 0);
+  assert.equal(context.stored.get(nameIdentityModeKey("wnba")), "internal");
+  assert.equal((await store.identities.readStatus()).migration, null);
 });
 
 const patchSeason = (store, body) =>

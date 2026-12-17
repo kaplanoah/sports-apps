@@ -15,9 +15,9 @@ import { respondError, respondJson } from "./responses.js";
 // store's own to be fixed first. Up to a hundred retired devices retain preferences and reminder
 // receipts for a month, so returning devices and renewed endpoints keep their delivery history.
 
-const SIGNING_KEY = "push:signing-key";
-const SUBSCRIPTION_PREFIX = "push:subscription:";
-const RETIRED_PREFIX = "push:retired:";
+export const PUSH_SIGNING_KEY = "push:signing-key";
+export const PUSH_SUBSCRIPTION_PREFIX = "push:subscription:";
+export const PUSH_RETIRED_PREFIX = "push:retired:";
 const MAX_BODY_BYTES = 4 * 1024;
 const MAX_SUBSCRIPTIONS = 100;
 const FAILING_FOR_MS = 7 * 24 * 60 * 60 * 1000;
@@ -104,7 +104,7 @@ function findRetirable(stored, now) {
 async function findSubscriptionKey(endpoint) {
   const digest = await crypto.subtle.digest("SHA-256", new TextEncoder().encode(endpoint));
   const hex = [...new Uint8Array(digest)].map((byte) => byte.toString(16).padStart(2, "0"));
-  return SUBSCRIPTION_PREFIX + hex.join("").slice(0, 32);
+  return PUSH_SUBSCRIPTION_PREFIX + hex.join("").slice(0, 32);
 }
 
 /**
@@ -133,7 +133,7 @@ export function createPushService({ storage, now, fetchImpl }) {
       return [key, stored];
     if (deviceId === undefined) return null;
     // A completed receipt follows its device through renewal or retirement during the send.
-    for (const prefix of [SUBSCRIPTION_PREFIX, RETIRED_PREFIX]) {
+    for (const prefix of [PUSH_SUBSCRIPTION_PREFIX, PUSH_RETIRED_PREFIX]) {
       const devices = await source.list({ prefix });
       for (const [candidate, device] of devices)
         if ((device.deviceId ?? candidate) === deviceId) return [candidate, device];
@@ -168,10 +168,10 @@ export function createPushService({ storage, now, fetchImpl }) {
   }
 
   async function loadSigningKey() {
-    const stored = await storage.get(SIGNING_KEY);
+    const stored = await storage.get(PUSH_SIGNING_KEY);
     if (stored) return stored;
     const created = await WebPush.createSigningKey();
-    await storage.put(SIGNING_KEY, created);
+    await storage.put(PUSH_SIGNING_KEY, created);
     return created;
   }
 
@@ -287,7 +287,7 @@ export function createPushService({ storage, now, fetchImpl }) {
       });
       if (previousKey !== key) await storage.delete(previousKey);
       if (previous && !activePrevious)
-        await storage.delete(previousKey.replace(SUBSCRIPTION_PREFIX, RETIRED_PREFIX));
+        await storage.delete(previousKey.replace(PUSH_SUBSCRIPTION_PREFIX, PUSH_RETIRED_PREFIX));
       return new Response(null, { status: 204 });
     });
   }
@@ -327,7 +327,7 @@ export function createPushService({ storage, now, fetchImpl }) {
   }
 
   async function archiveDevice(key, device) {
-    await storage.put(key.replace(SUBSCRIPTION_PREFIX, RETIRED_PREFIX), {
+    await storage.put(key.replace(PUSH_SUBSCRIPTION_PREFIX, PUSH_RETIRED_PREFIX), {
       ...device,
       deviceId: device.deviceId ?? key,
       retiredAt: now(),
@@ -341,7 +341,7 @@ export function createPushService({ storage, now, fetchImpl }) {
   }
 
   async function readRetiredDevice(subscriptionKey) {
-    const key = subscriptionKey.replace(SUBSCRIPTION_PREFIX, RETIRED_PREFIX);
+    const key = subscriptionKey.replace(PUSH_SUBSCRIPTION_PREFIX, PUSH_RETIRED_PREFIX);
     const device = await storage.get(key);
     if (!device || !isRetiredExpired(device)) return device;
     await storage.delete(key);
@@ -349,7 +349,7 @@ export function createPushService({ storage, now, fetchImpl }) {
   }
 
   async function trimRetiredDevices() {
-    const retired = [...(await storage.list({ prefix: RETIRED_PREFIX }))].sort(
+    const retired = [...(await storage.list({ prefix: PUSH_RETIRED_PREFIX }))].sort(
       ([, first], [, second]) => second.retiredAt - first.retiredAt,
     );
     for (const [index, [key, device]] of retired.entries()) {
@@ -417,7 +417,7 @@ export function createPushService({ storage, now, fetchImpl }) {
     }
   }
 
-  const listSubscriptions = () => storage.list({ prefix: SUBSCRIPTION_PREFIX });
+  const listSubscriptions = () => storage.list({ prefix: PUSH_SUBSCRIPTION_PREFIX });
 
   async function sendToAll(messages) {
     const stored = await listSubscriptions();

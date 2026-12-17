@@ -8,14 +8,10 @@ import {
   describeRanks,
   describeRegularSeason,
   nameGameLogRequest,
-  nameTeamGameLogRequest,
-  nameTotalsRequest,
 } from "../worker/src/adapters/player.js";
-import { nameInjuriesRequest } from "../worker/src/injuries.js";
 import { createRosterServer } from "../worker/src/roster.js";
-import { nameLeagueRosterRequest, namePlayerListRequest } from "../worker/src/adapters/roster.js";
 import { readTable } from "../worker/src/wnba.js";
-import { addTurnovers } from "./player-fixtures.js";
+import { listPlayerAnswers } from "./player-fixtures.js";
 import { assertErrorAnswer } from "../../../tests/error-answer.js";
 import { createIdentityDocuments } from "../../../shared/worker/identity-documents.js";
 import { identityPolicy } from "../worker/src/identity-policy.js";
@@ -31,9 +27,6 @@ const PLAYERS = JSON.parse(
 const ROSTERS = JSON.parse(
   readFileSync(`${import.meta.dirname}/fixtures/2026-10-06-league-rosters.json`, "utf8"),
 );
-const INJURIES = JSON.parse(
-  readFileSync(`${import.meta.dirname}/fixtures/2026-10-11-espn-injuries.json`, "utf8"),
-);
 const NOW = Date.parse(ROSTERS.recordedAt);
 const STEWART = "1627668";
 const SABALLY = "1630149";
@@ -42,40 +35,6 @@ const BALOGUN = "1641663";
 const IONESCU = "1629477";
 // Where Stewart's stand-in turnovers rank from the fewest among the 125 ranked players.
 const TURNOVERS_RANK = 100;
-
-// The current season's feeds carry turnovers, and the past season's are as the fixture recorded
-// them, without.
-const CURRENT = 2026;
-/**
- * @param {number} season
- * @param {any} answer
- */
-const withSeasonColumns = (season, answer) => (season === CURRENT ? addTurnovers(answer) : answer);
-
-function listAnswers() {
-  /** @type {Record<string, any>} */
-  const answers = {};
-  for (const [season, totals] of Object.entries(PLAYERS.totals))
-    answers[nameTotalsRequest(Number(season))] = withSeasonColumns(Number(season), totals);
-  for (const [key, games] of Object.entries(PLAYERS.teamGames)) {
-    const [season, seasonType] = key.split(":");
-    answers[nameTeamGameLogRequest(Number(season), seasonType)] = games;
-  }
-  for (const [key, games] of Object.entries(PLAYERS.gameLogs)) {
-    const [id, season, seasonType] = key.split(":");
-    answers[nameGameLogRequest(Number(season), seasonType, id)] = withSeasonColumns(
-      Number(season),
-      games,
-    );
-  }
-  for (const [key, roster] of Object.entries(ROSTERS.rosters)) {
-    const [team, season] = key.split(":");
-    answers[nameLeagueRosterRequest(team, Number(season))] = roster;
-    answers[namePlayerListRequest(Number(season))] = ROSTERS.playerList;
-  }
-  answers[nameInjuriesRequest()] = INJURIES.report;
-  return answers;
-}
 
 /**
  * Answers the league's feeds from `answers`, recording each URL read.
@@ -130,7 +89,10 @@ const listRanks = (regularSeason) =>
   regularSeason.stats.map((/** @type {any} */ stat) => [stat.key, stat.rank, stat.count]);
 
 test("a player's sheet has her facts from her roster, her last game with its score, and her points in each playoff game", async () => {
-  const { status, body } = await askForPlayer(listAnswers(), `id=${STEWART}&team=NYL&season=2026`);
+  const { status, body } = await askForPlayer(
+    listPlayerAnswers(),
+    `id=${STEWART}&team=NYL&season=2026`,
+  );
 
   assert.equal(status, 200);
   assert.deepEqual([body.firstName, body.lastName], ["Breanna", "Stewart"]);
@@ -163,7 +125,7 @@ test("a player's sheet has her facts from her roster, her last game with its sco
 });
 
 test("her regular season has her averages and her rank in each stat among the players who meet the WNBA's rule for its leaders, with each of their numbers from the lowest", async () => {
-  const { body } = await askForPlayer(listAnswers(), `id=${STEWART}&team=NYL&season=2026`);
+  const { body } = await askForPlayer(listPlayerAnswers(), `id=${STEWART}&team=NYL&season=2026`);
   const season = body.regularSeason;
 
   assert.deepEqual([season.games, season.gamesNeeded], [42, 31]);
@@ -190,7 +152,7 @@ test("her regular season has her averages and her rank in each stat among the pl
 });
 
 test("her turnovers rank from the fewest, among the same players as her other averages", async () => {
-  const { body } = await askForPlayer(listAnswers(), `id=${STEWART}&team=NYL&season=2026`);
+  const { body } = await askForPlayer(listPlayerAnswers(), `id=${STEWART}&team=NYL&season=2026`);
   const turnovers = body.regularSeason.stats.find(
     (/** @type {any} */ stat) => stat.key === "turnovers",
   );
@@ -203,7 +165,7 @@ test("her turnovers rank from the fewest, among the same players as her other av
 });
 
 test("a season saved before the store kept turnovers shows none, and its other stats as before", async () => {
-  const { body } = await askForPlayer(listAnswers(), `id=${IONESCU}&team=NYL&season=2025`);
+  const { body } = await askForPlayer(listPlayerAnswers(), `id=${IONESCU}&team=NYL&season=2025`);
 
   assert.equal(body.lastGame.turnovers, undefined);
   assert.ok(body.regularSeason.stats.every((/** @type {any} */ stat) => stat.key !== "turnovers"));
@@ -211,7 +173,7 @@ test("a season saved before the store kept turnovers shows none, and its other s
 });
 
 test("a player short of the rule's games has no rank, but where she made enough shots for a percentage", async () => {
-  const { body } = await askForPlayer(listAnswers(), `id=${FIEBICH}&team=NYL&season=2026`);
+  const { body } = await askForPlayer(listPlayerAnswers(), `id=${FIEBICH}&team=NYL&season=2026`);
 
   assert.equal(body.regularSeason.games, 21);
   assert.deepEqual(
@@ -221,7 +183,7 @@ test("a player short of the rule's games has no rank, but where she made enough 
 });
 
 test("each stat says how far she is toward the rule for it: the games or the season's total, whichever is nearer, or for a percentage the shots made", async () => {
-  const { body } = await askForPlayer(listAnswers(), `id=${FIEBICH}&team=NYL&season=2026`);
+  const { body } = await askForPlayer(listPlayerAnswers(), `id=${FIEBICH}&team=NYL&season=2026`);
   const progress = Object.fromEntries(
     body.regularSeason.stats.map((/** @type {any} */ stat) => [stat.key, stat.progress]),
   );
@@ -265,7 +227,7 @@ test("part way through a season the rule asks for its share of the games the mos
 });
 
 test("a player whose team made the playoffs without her has her last regular season game", async () => {
-  const { body } = await askForPlayer(listAnswers(), `id=${SABALLY}&team=NYL&season=2026`);
+  const { body } = await askForPlayer(listPlayerAnswers(), `id=${SABALLY}&team=NYL&season=2026`);
 
   assert.deepEqual(
     [
@@ -280,7 +242,10 @@ test("a player whose team made the playoffs without her has her last regular sea
 });
 
 test("a player who hasn't played has her facts and no games", async () => {
-  const { status, body } = await askForPlayer(listAnswers(), `id=${BALOGUN}&team=NYL&season=2026`);
+  const { status, body } = await askForPlayer(
+    listPlayerAnswers(),
+    `id=${BALOGUN}&team=NYL&season=2026`,
+  );
 
   assert.equal(status, 200);
   assert.deepEqual([body.lastName, body.facts.college], ["Balogun", "Duke"]);
@@ -288,14 +253,14 @@ test("a player who hasn't played has her facts and no games", async () => {
 });
 
 test("a past season's sheet has that season's roster, games, and ranks", async () => {
-  const { body } = await askForPlayer(listAnswers(), `id=${IONESCU}&team=NYL&season=2025`);
+  const { body } = await askForPlayer(listPlayerAnswers(), `id=${IONESCU}&team=NYL&season=2025`);
 
   assert.deepEqual([body.season, body.facts.age, body.lastGame.day], [2025, 27, "2025-09-19"]);
   assert.equal(body.regularSeason.games, 38);
 });
 
 test("a player asked for with no id, team, or real season, or one the league doesn't know or answer, says why", async () => {
-  const answers = listAnswers();
+  const answers = listPlayerAnswers();
   const { status, body } = await askForPlayer(answers, "id=..%2Fx&team=NYL");
   assert.deepEqual(
     { status, body },
@@ -332,7 +297,7 @@ test("a player asked for with no id, team, or real season, or one the league doe
 });
 
 test("a live player reader validates the saved latest game while leaving unused older stats alone", async () => {
-  const answers = structuredClone(listAnswers());
+  const answers = structuredClone(listPlayerAnswers());
   const regular = answers[nameGameLogRequest(2026, "Regular Season", STEWART)].resultSets[0];
   regular.rowSet[regular.rowSet.length - 1][regular.headers.indexOf("REB")] = -1;
   const query = `id=${STEWART}&team=NYL&season=2026`;
@@ -399,10 +364,14 @@ async function nameLeagueGames(body, recordIds) {
 
 test("a player asked by her minted ID reads the league by its own ID, with the same sheet", async () => {
   const { recordIds } = await mintStewart();
-  const byLeague = await askForPlayer(listAnswers(), `id=${STEWART}&team=NYL&season=2026`);
-  const byMinted = await askForPlayer(listAnswers(), `id=${MINTED_STEWART}&team=NYL&season=2026`, {
-    recordIds,
-  });
+  const byLeague = await askForPlayer(listPlayerAnswers(), `id=${STEWART}&team=NYL&season=2026`);
+  const byMinted = await askForPlayer(
+    listPlayerAnswers(),
+    `id=${MINTED_STEWART}&team=NYL&season=2026`,
+    {
+      recordIds,
+    },
+  );
 
   assert.equal(byMinted.status, 200);
   assert.deepEqual([byMinted.body.id, byMinted.body.facts.id], [MINTED_STEWART, MINTED_STEWART]);
@@ -415,7 +384,7 @@ test("a player the league doesn't name never asks the league, nor counts as a re
   const { recordIds } = await mintStewart("espn");
   for (const store of [{ recordIds }, {}]) {
     const { status, reads, leagueReads } = await askForPlayer(
-      listAnswers(),
+      listPlayerAnswers(),
       `id=${MINTED_STEWART}&team=NYL&season=2026`,
       { ...store, currentSeason: 2026 },
     );
@@ -425,7 +394,7 @@ test("a player the league doesn't name never asks the league, nor counts as a re
 
 test("an old link's league ID opens the player under her minted ID", async () => {
   const { recordIds } = await mintStewart();
-  const { reads, fetchImpl } = createLeague(listAnswers());
+  const { reads, fetchImpl } = createLeague(listPlayerAnswers());
   const readDetail = createReadDetail(
     /** @type {any} */ ({
       docs: { read: async () => null, update: async () => {} },
@@ -440,7 +409,7 @@ test("an old link's league ID opens the player under her minted ID", async () =>
   const response = await readDetail(
     new URL(`https://app.example/player?id=${STEWART}&team=NYL&season=2026`),
   );
-  const byLeague = await askForPlayer(listAnswers(), `id=${STEWART}&team=NYL&season=2026`);
+  const byLeague = await askForPlayer(listPlayerAnswers(), `id=${STEWART}&team=NYL&season=2026`);
 
   assert.equal(response.status, 200);
   const body = await response.json();

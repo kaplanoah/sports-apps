@@ -15,8 +15,12 @@ import { reconcileIdentities } from "../shared/worker/identity-matching.js";
 import {
   createIdentityLookup,
   nameIdentityCandidatePrefix,
+  nameIdentityModeKey,
   IDENTITY_CANDIDATE_PREFIX,
+  IDENTITY_MIGRATION_KEY,
 } from "../shared/worker/identity.js";
+import { isMintedId } from "../shared/page/store-path.js";
+import { WNBA_RECORD_RENAMES } from "../apps/wnba/worker/src/record-renames.js";
 import { createDurableObjectContext } from "./durable-object-context.js";
 import { createGame, nameStoredGameId } from "./identity-fixtures.js";
 
@@ -1265,5 +1269,64 @@ for (const live of [false, true]) {
     }
     assert.equal(await store.identities.lookup.read("game", "espn", "espn-event"), null);
     assert.equal((await store.identities.readStatus()).unmatched, 1);
+  });
+}
+
+/**
+ * A WNBA store over a season, built to move its records to minted IDs.
+ * @param {object[]} problems what the ledger has observed besides the season's own records
+ * @param {boolean} [isBackfilled] whether the backfill has checked the season first
+ */
+async function createMovingStore(problems, isBackfilled = true) {
+  const harness = createMeasuredContext();
+  const ids = [0, 1].map((index) => nameStoredGameId("wnba", index));
+  harness.stored.set("seasons/2026", { year: 2026, games: ids.map(createGame) });
+  const backfilled = new WnbaStore(harness.ctx, {}, harness.options);
+  if (isBackfilled) await finishBackfill(backfilled);
+  await backfilled.identities.lookup.save(problems);
+  const Store = createSeasonStore({
+    identity: { ...identityPolicy, storeIdMode: "internal" },
+    recordRenames: WNBA_RECORD_RENAMES,
+    createLoadSnapshot: () => async () => ({ season: 2026 }),
+    loadCurrentSnapshot: async () => ({ season: 2026 }),
+    readUpdates: async () => null,
+    saveSnapshot: async () => {},
+    describeSnapshotStatus: () => ({}),
+    choosePollDelay: () => 60_000,
+    listNotifications: () => [],
+  });
+  new Store(harness.ctx, {}, harness.options);
+  await Promise.all(harness.blocked);
+  return { harness, ids };
+}
+
+const UNSETTLED = { type: "game", vendor: "espn", evidence: { method: "teams-day" } };
+
+test("a store moves to minted IDs once the backfill verifies its ledger with nothing unsettled", async () => {
+  const { harness, ids } = await createMovingStore([]);
+  assert.equal(harness.stored.get(nameIdentityModeKey("wnba")), "internal");
+  const games = harness.stored.get("seasons/2026").games.map((game) => game.id);
+  assert.ok(games.every((id) => isMintedId("game", id)));
+  assert.ok(games.every((id, index) => id !== ids[index]));
+  assert.equal(harness.calls.vendor, 0);
+});
+
+for (const [reason, problems, isBackfilled] of /** @type {const} */ ([
+  ["the backfill hasn't checked them", [], false],
+  ["its ledger holds a record unmatched", [{ ...UNSETTLED, vendorId: "401000001" }], true],
+  [
+    "its ledger holds a record disputed",
+    [{ ...UNSETTLED, vendorId: "401000002", disputed: true }],
+    true,
+  ],
+])) {
+  test(`a store keeps its records' IDs while ${reason}`, async () => {
+    const { harness, ids } = await createMovingStore([...problems], isBackfilled);
+    assert.equal(harness.stored.get(nameIdentityModeKey("wnba")), undefined);
+    assert.equal(harness.stored.get(IDENTITY_MIGRATION_KEY).refusal, "coverage");
+    assert.deepEqual(
+      harness.stored.get("seasons/2026").games.map((game) => game.id),
+      ids,
+    );
   });
 }

@@ -1,5 +1,7 @@
 // A stand-in for a Durable Object's ctx: its key-value storage, one key or many at a time, its
-// alarm, and its accepted WebSockets.
+// alarm, its accepted WebSockets, and the work it blocks every event behind.
+import { STORAGE_BATCH_KEYS } from "../shared/worker/storage-batches.js";
+
 function listStoredEntries(
   entries,
   {
@@ -27,9 +29,16 @@ function listStoredEntries(
   );
 }
 
+function assertBatchSize(keys) {
+  if (keys.length > STORAGE_BATCH_KEYS) {
+    throw new RangeError(`A batch names ${keys.length} keys, more than ${STORAGE_BATCH_KEYS}.`);
+  }
+}
+
 export function createDurableObjectContext() {
   const stored = new Map();
   const sockets = [];
+  const blocked = [];
   const alarm = { at: null };
   let transactions = Promise.resolve();
   const ctx = {
@@ -41,10 +50,12 @@ export function createDurableObjectContext() {
       get: async (key) => structuredClone(stored.get(key)),
       put: async (keyOrEntries, value) => {
         const entries = typeof keyOrEntries === "string" ? { [keyOrEntries]: value } : keyOrEntries;
+        assertBatchSize(Object.keys(entries));
         for (const [key, entry] of Object.entries(entries)) stored.set(key, structuredClone(entry));
       },
       delete: async (keyOrKeys) => {
         if (typeof keyOrKeys === "string") return stored.delete(keyOrKeys);
+        assertBatchSize(keyOrKeys);
         return keyOrKeys.filter((key) => stored.delete(key)).length;
       },
       list: async (options) => listStoredEntries(stored, options),
@@ -66,14 +77,24 @@ export function createDurableObjectContext() {
                     ? changes.get(key)
                     : stored.get(key),
               ),
-            put: async (key, value) => {
-              removed.delete(key);
-              changes.set(key, structuredClone(value));
+            put: async (keyOrEntries, value) => {
+              const entries =
+                typeof keyOrEntries === "string" ? { [keyOrEntries]: value } : keyOrEntries;
+              assertBatchSize(Object.keys(entries));
+              for (const [key, entry] of Object.entries(entries)) {
+                removed.delete(key);
+                changes.set(key, structuredClone(entry));
+              }
             },
-            delete: async (key) => {
-              changes.delete(key);
-              removed.add(key);
-              return stored.has(key);
+            delete: async (keyOrKeys) => {
+              const keys = typeof keyOrKeys === "string" ? [keyOrKeys] : keyOrKeys;
+              assertBatchSize(keys);
+              for (const key of keys) {
+                changes.delete(key);
+                removed.add(key);
+              }
+              const found = keys.filter((key) => stored.has(key)).length;
+              return typeof keyOrKeys === "string" ? found > 0 : found;
             },
           };
           const result = await callback(transaction);
@@ -85,10 +106,14 @@ export function createDurableObjectContext() {
         return pending;
       },
     },
+    blockConcurrencyWhile: (callback) => {
+      blocked.push(callback());
+      return blocked.at(-1);
+    },
     acceptWebSocket: (socket) => sockets.push(socket),
     getWebSockets: () => sockets,
   };
-  return { ctx, stored, sockets, alarm };
+  return { ctx, stored, sockets, alarm, blocked };
 }
 
 /**

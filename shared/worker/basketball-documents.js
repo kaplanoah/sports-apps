@@ -194,6 +194,9 @@ function readProgress(name, value) {
   return 0;
 }
 
+/** @param {string} name */
+const readPartGameId = (name) => name.slice(nameGamePart("").length);
+
 /**
  * How the store merges a league's season documents, its own source first.
  * @param {string} native the league's own source
@@ -204,7 +207,60 @@ export const createMergeRules = (native) => ({
   readProgress,
   isSettled: (name, value) => isGamePart(name) && /** @type {any} */ (value).state === "final",
   listPartEntities: (name) =>
-    isGamePart(name) ? [{ type: "game", id: name.slice(nameGamePart("").length) }] : [],
+    isGamePart(name) ? [{ type: "game", id: readPartGameId(name) }] : [],
+});
+
+/** @typedef {import("./identity-migration.js").RecordIds} RecordIds */
+
+/**
+ * A part's name once its game takes another ID.
+ * @param {string} name
+ * @param {RecordIds} ids
+ */
+const renamePart = (name, ids) =>
+  isGamePart(name) ? nameGamePart(/** @type {string} */ (ids.game(readPartGameId(name)))) : name;
+
+/** How the season's record reads part by part, as its records take other IDs. */
+export const SEASON_RECORD_PARTS = { readParts: readRecordParts, renamePart };
+
+/** How the season's schedule reads part by part, as its records take other IDs. */
+export const SEASON_SCHEDULE_PARTS = { readParts: readScheduleParts, renamePart };
+
+/** @param {RecordIds} ids */
+const renameGame = (ids) => (/** @type {any} */ game) => ({ ...game, id: ids.game(game.id) });
+
+/**
+ * Games under the IDs they take, in the order the merge writes them, which breaks a tie between
+ * starts by ID.
+ * @param {any[]} games
+ * @param {RecordIds} ids
+ */
+const renameSortedGames = (games, ids) => games.map(renameGame(ids)).sort(compareStarts);
+
+/**
+ * The season's record with each game it names under the ID it takes.
+ * @param {any} record
+ * @param {RecordIds} ids
+ */
+export const renameRecordGames = (record, ids) => ({
+  ...record,
+  ...(record.games && { games: renameSortedGames(record.games, ids) }),
+  ...(record.nearestGames && { nearestGames: record.nearestGames.map(renameGame(ids)) }),
+  ...(record.series && {
+    series: record.series.map((/** @type {any} */ series) =>
+      series.nextGame ? { ...series, nextGame: renameGame(ids)(series.nextGame) } : series,
+    ),
+  }),
+});
+
+/**
+ * The season's schedule with each game under the ID it takes.
+ * @param {any} schedule
+ * @param {RecordIds} ids
+ */
+export const renameScheduleGames = (schedule, ids) => ({
+  ...schedule,
+  ...(schedule.games && { games: renameSortedGames(schedule.games, ids) }),
 });
 
 /**

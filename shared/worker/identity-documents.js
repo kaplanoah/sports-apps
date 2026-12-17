@@ -10,9 +10,10 @@ import {
   isIdentityNativeCandidate,
   isIdentityEntityKey,
   isIdentityVendorKey,
-  IDENTITY_PREFIX,
+  IDENTITY_RETRY_PREFIX,
   IDENTITY_COVERAGE_KEY,
   IDENTITY_ERROR_PREFIX,
+  IDENTITY_MIGRATION_KEY,
   nameIdentityErrorKey,
   nameIdentityModeKey,
   saveIdentityError,
@@ -20,13 +21,15 @@ import {
   readIdentitySourceRejections,
   saveIdentitySourceRejections,
 } from "./identity.js";
-import { DETAIL_ANSWER_PREFIX } from "./detail-reads.js";
+import { nameJobKey } from "./background-job.js";
+import { DETAIL_ANSWER_PREFIX, DETAIL_READS_JOB } from "./detail-reads.js";
 import { ESPN_VENDOR } from "./espn-adapter.js";
 import { readIdentityDiagnosis } from "./identity-diagnostics.js";
 import { reconcileIdentities } from "./identity-matching.js";
 import { createIdentityBackfill, AUDIT_PHASES } from "./identity-backfill.js";
+import { migrateStoreIds } from "./identity-migration.js";
 
-const CACHED_ANSWER_PREFIX = `job:details:${DETAIL_ANSWER_PREFIX}`;
+const CACHED_ANSWER_PREFIX = nameJobKey(DETAIL_READS_JOB, DETAIL_ANSWER_PREFIX);
 const isCachedAnswerKey = (key) => key.startsWith(CACHED_ANSWER_PREFIX);
 const FAILED_PREFIX = `${IDENTITY_ERROR_PREFIX}failed:`;
 const ERROR_SCAN_LIMIT = 20;
@@ -56,6 +59,8 @@ const hasIdentifier = (value) =>
  * @property {string} vendor
  * @property {"vendor" | "internal"} [nativeIdMode] the ID mode every store of the league holds;
  *   without it, each store follows the mode it keeps, "vendor" until it keeps another
+ * @property {"vendor" | "internal"} [storeIdMode] the ID mode each store moves its records to,
+ *   once the ledger covers them, for a league whose stores began on the league's IDs
  * @property {string[]} gameFactFields
  * @property {(record: any, season: number | null) => object} readGameFacts
  * @property {(id: string) => object} readSeriesFacts
@@ -86,7 +91,7 @@ export function createIdentityDocuments(storage, policy, now = Date.now) {
       evidence: { method: "existing-id" },
     }));
 
-  const nameRetryKey = (key) => `${IDENTITY_PREFIX}retry:${encodeURIComponent(key)}`;
+  const nameRetryKey = (key) => `${IDENTITY_RETRY_PREFIX}${encodeURIComponent(key)}`;
   async function saveErrors(key, count, kind = "rejected", processedRetry = null) {
     const path = nameIdentityErrorKey(key, kind);
     if (kind === "failed" && !count) {
@@ -651,18 +656,43 @@ export function createIdentityDocuments(storage, policy, now = Date.now) {
     now,
   );
 
-  async function readStatus() {
-    const errors = [...(await storage.list({ prefix: IDENTITY_ERROR_PREFIX })).values()].reduce(
+  const readErrorCount = async () =>
+    [...(await storage.list({ prefix: IDENTITY_ERROR_PREFIX })).values()].reduce(
       (total, count) => total + count,
       0,
     );
+
+  async function readStatus() {
+    const errors = await readErrorCount();
     return {
       ...(await lookup.readStatus()),
       errors,
       diagnosis: await readIdentityDiagnosis(storage, policy),
       ...(await backfill.readStatus(errors)),
+      migration: (await storage.get(IDENTITY_MIGRATION_KEY)) ?? null,
     };
   }
+
+  /** Whether the ledger covers every stored record, with nothing uncertain left to settle. */
+  async function isCovered() {
+    const { unmatched, disputed } = await lookup.readStatus();
+    const { checks } = await backfill.readStatus(await readErrorCount());
+    return checks.verified && unmatched === 0 && disputed === 0;
+  }
+
+  /**
+   * @param {"vendor" | "internal"} target
+   * @param {import("./identity-migration.js").StoreRecordRename[]} rules
+   */
+  const moveStoreIds = (target, rules) =>
+    migrateStoreIds(storage, {
+      league: policy.league,
+      vendor: policy.vendor,
+      target,
+      rules,
+      isCovered,
+      now,
+    });
 
   return {
     addDocumentFacts: (/** @type {string} */ key, /** @type {any} */ document) =>
@@ -679,5 +709,6 @@ export function createIdentityDocuments(storage, policy, now = Date.now) {
     lookup,
     recordIds: createRecordIds(lookup, policy.vendor),
     readStatus,
+    migrateStoreIds: moveStoreIds,
   };
 }
