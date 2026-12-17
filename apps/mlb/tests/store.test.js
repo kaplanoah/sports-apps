@@ -287,6 +287,39 @@ test("the real league store reads a watched game's details through the fetch it 
   );
 });
 
+test("the real league store keeps a watched game's saved details when the fetch it was given fails", async (context) => {
+  const evening = JSON.parse(
+    readFileSync(new URL("./fixtures/2026-10-07-evening.json", import.meta.url), "utf8"),
+  );
+  const now = Date.parse(evening.now);
+  const snapshot = buildSnapshot(evening.responses, { season: evening.season, now });
+  const gameId = "849833";
+  const globalFetch = context.mock.method(globalThis, "fetch", async () => {
+    throw new Error("the global fetch was used");
+  });
+  /** @type {string[]} */
+  const requests = [];
+  const { ctx } = createDurableObjectContext();
+  const store = new SeasonStore(
+    ctx,
+    {},
+    {
+      now: () => now,
+      fetchImpl: async (url) => {
+        requests.push(url.slice(new URL(url).origin.length));
+        return new Response("", { status: 503 });
+      },
+    },
+  );
+  const saved = { state: "live" };
+  await store.updateDoc(`games/${gameId}`, () => saved);
+  ctx.acceptWebSocket({ deserializeAttachment: () => ({ watching: [`games/${gameId}`] }) });
+  await store.refreshWatchedDetails(snapshot);
+  assert.deepEqual(requests, [nameFeedRequest(gameId)]);
+  assert.equal(globalFetch.mock.callCount(), 0);
+  assert.deepEqual(await store.docs.read(`games/${gameId}`), saved);
+});
+
 test("the real league store keeps what its last update saved when a reminder verification's postseason read fails", async () => {
   const fixture = JSON.parse(
     readFileSync(new URL("./fixtures/2026-10-07-evening.json", import.meta.url), "utf8"),
