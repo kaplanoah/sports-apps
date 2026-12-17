@@ -1,6 +1,7 @@
 import { readGameFacts } from "./game-facts.js";
 import {
   BasketballBoxScore,
+  PositiveId,
   validateSportsData,
 } from "../../../../../shared/worker/sports-schema.js";
 import { namePlayerIndexKey } from "#shared/page-search.js";
@@ -98,7 +99,7 @@ export function describeBoxScore(response, ids) {
 function nameBoxScoreRecords(recordIds, response, season) {
   const { gameId, awayTeam, homeTeam } = response.game;
   const players = [...listPlayed(awayTeam), ...listPlayed(homeTeam)].map((player) => ({
-    id: player.personId,
+    id: validateSportsData(PositiveId, player.personId),
     name: { firstName: player.firstName, lastName: player.familyName },
   }));
   return nameStoreRecords(recordIds, season, { players, games: [String(gameId)] });

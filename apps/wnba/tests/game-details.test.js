@@ -6,7 +6,11 @@ import { readFileSync } from "node:fs";
 import { namePlayerIndexKey } from "#shared/page-search.js";
 import { createBoxScoreServer } from "../worker/src/box-score.js";
 import { createReadDetail } from "../worker/src/detail-reads.js";
-import { describeBoxScore, nameBoxScoreRequest } from "../worker/src/adapters/box-score.js";
+import {
+  createBoxScoreReader,
+  describeBoxScore,
+  nameBoxScoreRequest,
+} from "../worker/src/adapters/box-score.js";
 import { REQUESTS } from "../worker/src/adapters/wnba.js";
 import { nameScoreboardRequest, nameSummaryRequest } from "../worker/src/adapters/lead.js";
 import { createPreviewServer } from "../worker/src/preview.js";
@@ -148,6 +152,28 @@ test("a box score gives each team's points by quarter, its stats, and the player
     assists: 1,
     fouls: 3,
   });
+});
+
+test("a box score whose league read names a player by an id that isn't a positive number fails, as the league's other reads do", async () => {
+  for (const personId of [0, "0001"]) {
+    const answer = structuredClone(GAMES.boxScores[ACES_AT_FEVER]);
+    answer.game.homeTeam.players.find((player) => player.played === "1").personId = personId;
+    const readBoxScore = createBoxScoreReader({
+      recordIds: LEAGUE_RECORD_IDS,
+      fetchImpl: async () => new Response(JSON.stringify(answer)),
+    });
+    const game = { id: ACES_AT_FEVER, ...TEAMS[ACES_AT_FEVER], season: 2026, isCupFinal: false };
+
+    await assert.rejects(
+      readBoxScore(
+        /** @type {any} */ (game),
+        async () => null,
+        async () => null,
+      ),
+      /Invalid sports data/,
+      String(personId),
+    );
+  }
 });
 
 test("a box score keeps a fifth period for overtime", () => {
