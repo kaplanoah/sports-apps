@@ -1,9 +1,10 @@
-import { LEAGUE_RECORD_IDS } from "../../../shared/worker/identity.js";
+import { createIdentityLookup, LEAGUE_RECORD_IDS } from "../../../shared/worker/identity.js";
 import test from "node:test";
 import { setTimeout as delay } from "node:timers/promises";
 import { createDeferred } from "../../../tests/deferred.js";
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
+import { LEAGUE_STORE_IDS } from "../../../shared/worker/basketball-season.js";
 import { isStillPlaying } from "../page/js/series.js";
 import { TEAMS } from "../page/js/teams.js";
 import { createPlayerServer } from "../worker/src/player.js";
@@ -37,6 +38,7 @@ import { createDocs, createJobStorage } from "../../../tests/job-context.js";
 import { findTeamLeaders } from "../page/js/team-view.js";
 import { SeasonStore } from "../worker/src/store.js";
 import { createDurableObjectContext } from "../../../tests/durable-object-context.js";
+import { isMintedId } from "../../../shared/page/store-path.js";
 import { nameEspnRosterRequest } from "../worker/src/adapters/espn-roster.js";
 
 // Every player's totals and every team's games as the league answered the morning after the
@@ -609,6 +611,84 @@ test("each season's list of players names everyone on its rosters, with her team
   );
 });
 
+/**
+ * The documents the player job keeps that name players or games, by key.
+ * @param {Map<string, any>} stored
+ */
+const listNamingDocs = (stored) =>
+  [...stored].filter(([key]) =>
+    /^(players\/\d{4}-|averages\/|rosters\/|player-index\/|overtimes\/|seasons\/)/.test(key),
+  );
+
+/**
+ * A document of the player job's, with each player and game it names by the league's id named by
+ * the store's.
+ * @param {[string, any]} entry
+ * @param {{ player: (id: string) => string, game: (id: string) => string }} rename
+ * @returns {[string, any]}
+ */
+function renameNamingDoc([key, doc], rename) {
+  const renamePlayers = (/** @type {any[]} */ players) =>
+    players.map((player) => ({ ...player, id: rename.player(String(player.id)) }));
+  const renameGames = (/** @type {Record<string, any>} */ games) =>
+    Object.fromEntries(Object.entries(games).map(([id, value]) => [rename.game(id), value]));
+  const numbers = key.match(/^players\/(\d{4})-(.+)$/);
+  if (numbers)
+    return [
+      `players/${numbers[1]}-${rename.player(numbers[2])}`,
+      {
+        ...doc,
+        lastGame: doc.lastGame && { ...doc.lastGame, gameId: rename.game(doc.lastGame.gameId) },
+        playoffPoints: renameGames(doc.playoffPoints),
+      },
+    ];
+  if (key.startsWith("overtimes/")) return [key, { ...doc, games: renameGames(doc.games) }];
+  if (key.startsWith("seasons/"))
+    return [key, doc.leaders ? { ...doc, leaders: renamePlayers(doc.leaders) } : doc];
+  return [key, { ...doc, players: renamePlayers(doc.players) }];
+}
+
+test("a store naming its records by minted ids keeps the same players and games, each by the id the ledger holds for it", async () => {
+  const byLeague = createRun();
+  await byLeague.runJob();
+  const { ctx } = createDurableObjectContext();
+  const identityLookup = createIdentityLookup(ctx.storage, "wnba", {
+    readNativeVendor: async () => "wnba",
+  });
+  const byMinted = createRun({ identityLookup });
+  await byMinted.runJob();
+
+  /** @type {Record<"player" | "game", Map<string, string>>} */
+  const ledger = { player: new Map(), game: new Map() };
+  const readMinted = (/** @type {"player" | "game"} */ type) => (/** @type {string} */ id) => {
+    const minted = ledger[type].get(id);
+    assert.ok(minted && isMintedId(type, minted), `the ledger names ${type} ${id}`);
+    return minted;
+  };
+  const leagueDocs = listNamingDocs(byLeague.docs.stored);
+  /** @type {Record<"player" | "game", Set<string>>} */
+  const leagueIds = { player: new Set(), game: new Set() };
+  const collect = (/** @type {"player" | "game"} */ type) => (/** @type {string} */ id) => {
+    leagueIds[type].add(id);
+    return id;
+  };
+  for (const entry of leagueDocs)
+    renameNamingDoc(entry, { player: collect("player"), game: collect("game") });
+  for (const type of /** @type {const} */ (["player", "game"]))
+    for (const id of leagueIds[type])
+      ledger[type].set(id, await identityLookup.read(type, "wnba", id));
+
+  assert.ok(leagueIds.player.has(STEWART));
+  assert.ok(leagueIds.game.size > 0);
+  const renamed = leagueDocs.map((entry) =>
+    renameNamingDoc(entry, { player: readMinted("player"), game: readMinted("game") }),
+  );
+  assert.deepEqual(
+    Object.fromEntries(listNamingDocs(byMinted.docs.stored)),
+    Object.fromEntries(renamed),
+  );
+});
+
 test("a season's list of players waits for every roster, and a past season gets its own as it's filled", async () => {
   const answers = listAnswers();
   delete answers[nameLeagueRosterRequest("NYL", 2026)];
@@ -1032,6 +1112,7 @@ test("a malformed player list preserves a complete kept roster when its raw cach
   const { describeRoster } = await import("../worker/src/adapters/roster.js");
   const answers = listAnswers();
   const kept = describeRoster({
+    ids: LEAGUE_STORE_IDS,
     onPlayerFailure: (error) => {
       throw error;
     },
@@ -1105,6 +1186,7 @@ test("a failed player-list transport preserves a canonical roster without a raw 
   const original = answers[path];
   const key = nameRosterKey(2025, "NYL");
   const kept = describeRoster({
+    ids: LEAGUE_STORE_IDS,
     onPlayerFailure: (error) => {
       throw error;
     },
@@ -1467,6 +1549,7 @@ test("a historical malformed roster name rejects its cached feed despite a match
   const listed = answers[namePlayerListRequest(2025)].resultSets[0];
   const key = nameRosterKey(2025, "NYL");
   const kept = describeRoster({
+    ids: LEAGUE_STORE_IDS,
     onPlayerFailure: (error) => {
       throw error;
     },
@@ -1710,6 +1793,10 @@ for (const [espn, failure] of /** @type {const} */ ([
   test(`while the league refuses a team's roster and ESPN's ${espn}, the roster stays as the league last gave it, saying why`, async () => {
     const answers = listAnswers();
     const identityLookup = {
+      nameStoreIds: async (
+        /** @type {string} */ _type,
+        /** @type {{ vendorId: string }[]} */ records,
+      ) => new Map(records.map(({ vendorId }) => [vendorId, vendorId])),
       readEligible: async () => {
         if (espn.startsWith("can't")) throw new Error("A malformed association");
         return null;

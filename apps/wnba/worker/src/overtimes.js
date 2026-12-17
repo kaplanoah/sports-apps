@@ -15,16 +15,18 @@ const countOvertimes = (row) =>
   Math.max(0, Math.round((Number(row.MIN) - REGULATION_MINUTES) / OVERTIME_MINUTES));
 
 /**
- * The season's finals that went past regulation, each by its id with how many overtimes it played.
+ * The season's finals that went past regulation, each by the store's id for it with how many
+ * overtimes it played.
  * @param {number} season
  * @param {any[]} teamGames every team's games of each kind, as the league's log answers
+ * @param {import("../../../../shared/worker/basketball-season.js").StoreIds} ids
  */
-export function describeOvertimes(season, teamGames) {
+export function describeOvertimes(season, teamGames, ids) {
   /** @type {Record<string, number>} */
   const games = {};
   for (const row of teamGames.flatMap((answer) => readTable(answer, "LeagueGameLog"))) {
     const overtimes = countOvertimes(row);
-    if (overtimes) games[String(row.GAME_ID)] = overtimes;
+    if (overtimes) games[ids.game(row.GAME_ID)] = overtimes;
   }
   return { season, games };
 }

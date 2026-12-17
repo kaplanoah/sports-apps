@@ -1,6 +1,6 @@
 // Shared sports contracts and detail records, validated only in Workers before persistence.
 import { z } from "zod";
-import { VENDOR_ID } from "../page/store-path.js";
+import { VENDOR_ID, isRecordId } from "../page/store-path.js";
 
 z.config({ jitless: true });
 
@@ -306,6 +306,8 @@ export const BaseballHighlights = z.object({
 const Day = z.iso.date();
 export const PositiveId = Count.positive();
 export const PlayerId = z.string().regex(VENDOR_ID);
+const PlayerRecordId = z.string().refine((id) => isRecordId("player", id));
+const GameRecordId = z.string().refine((id) => isRecordId("game", id));
 export const EspnRoster = z.object({
   coach: z.string().min(1).nullable(),
   players: z.array(
@@ -399,7 +401,7 @@ const PlayerNameFields = { firstName: z.string(), lastName: z.string() };
 const hasPlayerName = ({ firstName, lastName }) => !!(firstName.trim() || lastName.trim());
 const BasketballPlayerName = z.object(PlayerNameFields).refine(hasPlayerName);
 export const BasketballRosterFacts = z.object({
-  id: PlayerId,
+  id: PlayerRecordId,
   number: z.string().nullable(),
   position: z.string().nullable(),
   height: z.string().nullable(),
@@ -425,7 +427,6 @@ export const BasketballRoster = z.object({
 });
 export const BasketballPlayerTotals = z
   .object({
-    PLAYER_ID: PositiveId,
     PLAYER_NAME: Identifier,
     GP: Count,
     MIN: Nonnegative,
@@ -450,7 +451,7 @@ export const BasketballPlayerTotals = z
     ].every(([made, attempted]) => made == null || attempted == null || made <= attempted),
   );
 export const BasketballPlayerGame = z.object({
-  gameId: Identifier,
+  gameId: GameRecordId,
   day: Day,
   isPlayoffs: z.boolean(),
   isWin: z.boolean(),
@@ -482,7 +483,7 @@ export const BasketballPlayerNumbers = z.object({
   name: BasketballPlayerName.nullable(),
   totals: BasketballPlayerTotals.nullable(),
   lastGame: BasketballPlayerGame.nullable(),
-  playoffPoints: z.record(Identifier, Count),
+  playoffPoints: z.record(GameRecordId, Count),
 });
 export const BasketballRanks = z.object({
   seasonGames: Count,

@@ -1,6 +1,7 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
+import { LEAGUE_STORE_IDS } from "../../../shared/worker/basketball-season.js";
 import { describeRoster } from "../worker/src/adapters/roster.js";
 import {
   describeSeasonPlayers,
@@ -36,6 +37,7 @@ test("all recorded WNBA rosters validate and malformed identities and nested fac
     const team = key.split(":")[0];
     assert.ok(
       describeRoster({
+        ids: LEAGUE_STORE_IDS,
         onPlayerFailure: (error) => {
           throw error;
         },
@@ -51,6 +53,7 @@ test("all recorded WNBA rosters validate and malformed identities and nested fac
   const leagueRoster = structuredClone(ROSTERS.rosters["NYL:2026"]);
   corruptColumn(leagueRoster, "PLAYER_ID", "invalid");
   const parts = {
+    ids: LEAGUE_STORE_IDS,
     onPlayerFailure: (error) => {
       throw error;
     },
@@ -75,7 +78,7 @@ test("all recorded WNBA rosters validate and malformed identities and nested fac
 });
 
 test("recorded WNBA player numbers reject malformed counts, identities and nested games", () => {
-  assert.ok(describeSeasonPlayers(readAnswers()).players.size > 200);
+  assert.ok(describeSeasonPlayers(readAnswers(), LEAGUE_STORE_IDS).players.size > 200);
   for (const [feed, column, value] of [
     ["totals", "GP", -1],
     ["totals", "PTS", Infinity],
@@ -87,16 +90,16 @@ test("recorded WNBA player numbers reject malformed counts, identities and neste
   ]) {
     const answers = readAnswers();
     corruptColumn(answers[feed], column, value);
-    assert.throws(() => describeSeasonPlayers(answers), /Invalid sports data/);
+    assert.throws(() => describeSeasonPlayers(answers, LEAGUE_STORE_IDS), /Invalid sports data/);
   }
   const nameless = readAnswers();
   for (const answer of [nameless.regularGames, nameless.playoffGames])
     answer.resultSets[0].rowSet = [];
   corruptColumn(nameless.totals, "PLAYER_NAME", " ");
-  assert.throws(() => describeSeasonPlayers(nameless), /Invalid sports data/);
+  assert.throws(() => describeSeasonPlayers(nameless, LEAGUE_STORE_IDS), /Invalid sports data/);
   const malformed = readAnswers();
   malformed.totals.resultSets[0].rowSet[0].pop();
-  assert.throws(() => describeSeasonPlayers(malformed), /Invalid sports/);
+  assert.throws(() => describeSeasonPlayers(malformed, LEAGUE_STORE_IDS), /Invalid sports/);
 });
 
 test("rank construction validates every row before qualification can hide a malformed value", () => {
@@ -110,7 +113,7 @@ test("rank construction validates every row before qualification can hide a malf
   const empty = readAnswers();
   for (const answer of Object.values(empty))
     for (const table of answer.resultSets) table.rowSet = [];
-  assert.equal(describeSeasonPlayers(empty).players.size, 0);
+  assert.equal(describeSeasonPlayers(empty, LEAGUE_STORE_IDS).players.size, 0);
   assert.equal(describeRanks(empty.totals, empty.teamRegularGames).seasonGames, 0);
   assert.throws(() => validatePlayerFeed({}, "PlayerGameLogs"), /Invalid sports table/);
 });
@@ -127,7 +130,7 @@ test("WNBA records allow mononyms and null optional columns without checking unu
     const idColumn = table.headers.indexOf("PLAYER_ID");
     table.rowSet = table.rowSet.filter((row) => row[idColumn] !== playerId);
   }
-  const seasonPlayers = describeSeasonPlayers(answers);
+  const seasonPlayers = describeSeasonPlayers(answers, LEAGUE_STORE_IDS);
   const numbers = seasonPlayers.players.get(String(playerId));
   assert.deepEqual(numbers.name, { firstName: "Mononym", lastName: "" });
   for (const key of ["STL", "BLK", "FGM", "FGA", "FG3M", "FG3A", "FTM", "FTA"])
@@ -158,6 +161,7 @@ test("WNBA records allow mononyms and null optional columns without checking unu
   unused[table.headers.indexOf("FROM_YEAR")] = "bad";
   table.rowSet.push(unused);
   const roster = describeRoster({
+    ids: LEAGUE_STORE_IDS,
     onPlayerFailure: (error) => {
       throw error;
     },
@@ -174,6 +178,7 @@ test("WNBA records allow mononyms and null optional columns without checking unu
   used[table.headers.indexOf("PLAYER_FIRST_NAME")] = "";
   used[table.headers.indexOf("PLAYER_LAST_NAME")] = "Mononym";
   const reversed = describeRoster({
+    ids: LEAGUE_STORE_IDS,
     onPlayerFailure: (error) => {
       throw error;
     },

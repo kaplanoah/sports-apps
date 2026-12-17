@@ -13,7 +13,7 @@ import { formatAverage } from "./team-view.js";
 /** @typedef {import("#shared/html.js").Markup} Markup */
 /** @typedef {{ reason: string | null, isForSeason: boolean, sentence: string | null, updated: string | null }} OutReason */
 /** @typedef {{ id: string, number: string | null, firstName: string, lastName: string, position: string | null, height: string | null, age: number | null, college: string | null, country: string | null, out: OutReason | null, debut: number | null }} RosterPlayer */
-/** @typedef {{ id: number, team: string, firstName: string, lastName: string, games: number, minutes: number, points: number, rebounds: number, assists: number }} Averages */
+/** @typedef {{ id: string, team: string, firstName: string, lastName: string, games: number, minutes: number, points: number, rebounds: number, assists: number }} Averages */
 /** @typedef {RosterPlayer & { averages: Averages | null }} RosterRow */
 /** @typedef {{ team: string, season: number, coach: string | null, players: RosterPlayer[] }} Roster */
 /** @typedef {{ key: string, isDescending: boolean }} RosterSort */

@@ -1,4 +1,5 @@
 import { readFileSync } from "node:fs";
+import { LEAGUE_STORE_IDS } from "../../../shared/worker/basketball-season.js";
 import { buildSnapshot } from "../worker/src/adapters/wnba.js";
 import { indexRosters } from "../worker/src/player-index.js";
 import { describeRoster } from "../worker/src/adapters/roster.js";
@@ -19,6 +20,7 @@ export const readPlayerIndex = () =>
     2026,
     Object.entries(ROSTERS.rosters).map(([key, leagueRoster]) =>
       describeRoster({
+        ids: LEAGUE_STORE_IDS,
         onPlayerFailure: (error) => {
           throw error;
         },
@@ -34,7 +36,7 @@ export const readPlayerIndex = () =>
 
 /** Every player's averages in 2026, and each team's leading scorers, from the season's totals. */
 export function readSeasonAverages() {
-  const averages = describeAverages(PLAYERS.totals[2026]);
+  const averages = describeAverages(PLAYERS.totals[2026], LEAGUE_STORE_IDS);
   return { averages, leaders: listLeaders(averages) };
 }
 

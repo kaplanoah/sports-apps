@@ -1,6 +1,7 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
+import { LEAGUE_STORE_IDS } from "../../../shared/worker/basketball-season.js";
 import {
   chooseSort,
   DEFAULT_SORT,
@@ -32,6 +33,7 @@ const { series: SERIES } = buildSnapshot(AFTERNOON.responses, {
 });
 const { averages: AVERAGES } = readSeasonAverages();
 const LIBERTY = describeRoster({
+  ids: LEAGUE_STORE_IDS,
   onPlayerFailure: (error) => {
     throw error;
   },
@@ -96,7 +98,7 @@ test("each player on the roster has her averages from the league, or none before
 
 test("a player finds her averages by the league's id, under whatever team they were last counted for", () => {
   const player = { ...LIBERTY.players[0], id: "1630149" };
-  const averages = [{ ...AVERAGES[0], id: 1630149, team: "TOR" }];
+  const averages = [{ ...AVERAGES[0], id: "1630149", team: "TOR" }];
   assert.equal(matchAverages([player], averages)[0].averages, averages[0]);
 });
 

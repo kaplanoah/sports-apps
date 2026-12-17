@@ -1,6 +1,7 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
+import { LEAGUE_STORE_IDS } from "../../../shared/worker/basketball-season.js";
 import { ESPN_VENDOR, readEspnRoster } from "../../../shared/worker/espn-adapter.js";
 import { describeEspnLeagueRoster, mapEspnPlayers } from "../worker/src/adapters/espn-roster.js";
 import { describeRoster } from "../worker/src/adapters/roster.js";
@@ -25,6 +26,7 @@ const listsPlayers = (answer) => (answer.athletes ?? []).length > 0;
  */
 const describeTeamRoster = (team, leagueRoster) =>
   describeRoster({
+    ids: LEAGUE_STORE_IDS,
     team,
     season: 2026,
     leagueRoster,

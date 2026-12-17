@@ -16,10 +16,12 @@ const LEADERS_PER_TEAM = 5;
  */
 export const nameAveragesKey = (year) => `averages/${year}`;
 
+/** @typedef {import("../../../../shared/worker/basketball-season.js").StoreIds} StoreIds */
+
 /**
  * @typedef {object} PlayerAverages
  * @property {string} team
- * @property {number} id
+ * @property {string} id the store's id for her
  * @property {string} firstName
  * @property {string} lastName
  * @property {number} games
@@ -72,14 +74,15 @@ export const averageTotals = (row) => ({
  * Every player who has played this season, with her averages a game, under the team she last
  * played for.
  * @param {any} totals the stats site's season totals
+ * @param {StoreIds} ids
  * @returns {PlayerAverages[]}
  */
-export function describeAverages(totals) {
+export function describeAverages(totals, ids) {
   return readTable(totals, "LeagueDashPlayerStats")
     .filter((row) => row.GP > 0 && findTeamCode(row.TEAM_ID))
     .map((row) => ({
       team: /** @type {string} */ (findTeamCode(row.TEAM_ID)),
-      id: row.PLAYER_ID,
+      id: ids.player(row.PLAYER_ID),
       ...splitName(row.PLAYER_NAME),
       games: row.GP,
       ...averageTotals(row),
@@ -91,10 +94,11 @@ export function describeAverages(totals) {
  * Every player's averages a season as the store keeps them.
  * @param {number} year
  * @param {any} totals the stats site's season totals
+ * @param {StoreIds} ids
  */
-export const describeAveragesDoc = (year, totals) => ({
+export const describeAveragesDoc = (year, totals, ids) => ({
   year,
-  players: describeAverages(totals),
+  players: describeAverages(totals, ids),
 });
 
 /**

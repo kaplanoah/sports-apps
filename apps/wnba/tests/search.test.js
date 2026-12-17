@@ -1,6 +1,7 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
+import { LEAGUE_STORE_IDS } from "../../../shared/worker/basketball-season.js";
 import {
   createSearchContext,
   createSearchDictionary,
@@ -460,10 +461,11 @@ const LISTED = buildSnapshot(
   { season: 2026, now: NOW },
 );
 const LISTED_GAMES = listSeasonGames(LISTED, { games: SCHEDULE });
-const OVERTIMES = describeOvertimes(2026, [
-  PLAYERS.teamGames["2026:Regular Season"],
-  PLAYERS.teamGames["2026:Playoffs"],
-]).games;
+const OVERTIMES = describeOvertimes(
+  2026,
+  [PLAYERS.teamGames["2026:Regular Season"], PLAYERS.teamGames["2026:Playoffs"]],
+  LEAGUE_STORE_IDS,
+).games;
 const LISTED_TERMS = createSearchTerms({ games: LISTED_GAMES, standings: LISTED.standings });
 const LISTED_CONTEXT = createSearchContext({
   terms: LISTED_TERMS,

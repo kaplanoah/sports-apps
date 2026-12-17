@@ -231,15 +231,37 @@ export const nameStoreGameIds = (lookup, policy, games, season) =>
   );
 
 /**
- * The id the store keeps a game of the season under.
- * @param {Map<string, string>} ids the store's id for each game, by the league's
- * @param {string} id the league's id for the game
+ * The id the store keeps a record of the season under.
+ * @param {Map<string, string>} ids the store's id for each record of its type, by the league's
+ * @param {"game" | "player"} type
+ * @param {string | number} id the league's id for the record
  */
-function readStoreGameId(ids, id) {
-  const named = ids.get(id);
-  if (named === undefined) throw new Error("The store has no id for a game of the season");
+function readStoreId(ids, type, id) {
+  const named = ids.get(String(id));
+  if (named === undefined) throw new Error(`The store has no id for a ${type} of the season`);
   return named;
 }
+
+/**
+ * The store's id for each player and game a league's read names, by the league's id.
+ * @typedef {{ player: (leagueId: string | number) => string, game: (leagueId: string | number) => string }} StoreIds
+ */
+
+/**
+ * The ids of a store that names its records by the league's.
+ * @type {StoreIds}
+ */
+export const LEAGUE_STORE_IDS = { player: String, game: String };
+
+/**
+ * The store's ids for a read's records, from the ids the ledger named them by.
+ * @param {{ player: Map<string, string>, game: Map<string, string> }} named
+ * @returns {StoreIds}
+ */
+export const createStoreIds = (named) => ({
+  player: (id) => readStoreId(named.player, "player", id),
+  game: (id) => readStoreId(named.game, "game", id),
+});
 
 /**
  * A season's snapshot with each game named by the id the store keeps it under, in every part that
@@ -250,7 +272,7 @@ function readStoreGameId(ids, id) {
  * @returns {T}
  */
 export function renameSeasonGames(snapshot, ids) {
-  const rename = (/** @type {string} */ id) => readStoreGameId(ids, id);
+  const rename = (/** @type {string} */ id) => readStoreId(ids, "game", id);
   const renameGame = (/** @type {any} */ game) => ({ ...game, id: rename(game.id) });
   return {
     ...snapshot,

@@ -3,6 +3,8 @@ import assert from "node:assert/strict";
 import { spawnSync } from "node:child_process";
 import {
   BasketballGame,
+  BasketballPlayerNumbers,
+  BasketballRosterFacts,
   BaseballGame,
   validateSportsData,
 } from "../shared/worker/sports-schema.js";
@@ -72,4 +74,36 @@ test("schemas reject malformed game state and scores without logging the payload
       }),
     /Invalid sports data at away.score/,
   );
+});
+
+test("a player's roster facts and numbers name players and games only by the league's ids or minted ones of their type", () => {
+  const facts = {
+    id: "1627668",
+    number: "30",
+    position: "F",
+    height: "6-4",
+    age: 32,
+    college: null,
+    country: null,
+    debut: 2016,
+    out: null,
+  };
+  const numbers = { name: null, totals: null, lastGame: null, playoffPoints: {} };
+  for (const id of ["1627668", "p_0123456789ab"])
+    assert.ok(validateSportsData(BasketballRosterFacts, { ...facts, id }));
+  for (const id of ["1022600101", "g_0123456789ab"])
+    assert.ok(
+      validateSportsData(BasketballPlayerNumbers, { ...numbers, playoffPoints: { [id]: 20 } }),
+    );
+  for (const id of ["g_0123456789ab", "p_0123", "Stewart"])
+    assert.throws(
+      () => validateSportsData(BasketballRosterFacts, { ...facts, id }),
+      /Invalid sports data/,
+    );
+  for (const id of ["p_0123456789ab", "game"])
+    assert.throws(
+      () =>
+        validateSportsData(BasketballPlayerNumbers, { ...numbers, playoffPoints: { [id]: 20 } }),
+      /Invalid sports data/,
+    );
 });
