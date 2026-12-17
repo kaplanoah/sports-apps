@@ -6,6 +6,7 @@ import {
   chooseSort,
   DEFAULT_SORT,
   describeRosterNote,
+  keepRosterAverages,
   matchAverages,
   renderRoster,
   sortRows,
@@ -102,6 +103,19 @@ test("a player finds her averages by the league's id, under whatever team they w
     const averages = [{ ...AVERAGES[0], id, team: "TOR" }];
     assert.equal(matchAverages([player], averages)[0].averages, averages[0], typeof id);
   }
+});
+
+test("a team's sheet keeps its own players' averages, whether saved with a number or text id, and no one else's", () => {
+  const player = { ...LIBERTY.players[0], id: "1630149" };
+  const kept = [
+    { ...AVERAGES[0], id: 1630149 },
+    { ...AVERAGES[1], id: "1630149" },
+  ];
+  const others = [
+    { ...AVERAGES[2], id: 1 },
+    { ...AVERAGES[3], id: "1" },
+  ];
+  assert.deepEqual(keepRosterAverages([player], [...kept, ...others]), kept);
 });
 
 test("a player out shows so only while her team still plays: until the playoff field is set, then until it's out", () => {

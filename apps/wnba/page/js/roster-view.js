@@ -34,9 +34,25 @@ const NONE = html`<span class="roster-none">-</span>`;
  * @returns {RosterRow[]}
  */
 export function matchAverages(players, averages) {
-  const byId = new Map(averages.map((each) => [String(each.id), each]));
+  const byId = new Map(averages.map((each) => [readAveragesId(each), each]));
   return players.map((player) => ({ ...player, averages: byId.get(player.id) ?? null }));
 }
+
+/**
+ * The averages of the roster's own players, out of every player's in the league.
+ * @param {RosterPlayer[]} players
+ * @param {Averages[]} averages every player's in the league
+ */
+export function keepRosterAverages(players, averages) {
+  const ids = new Set(players.map((player) => player.id));
+  return averages.filter((each) => ids.has(readAveragesId(each)));
+}
+
+/**
+ * The player's id, as text whether her averages were saved with it as a number or as text.
+ * @param {Averages} averages
+ */
+const readAveragesId = (averages) => String(averages.id);
 
 /** @param {string | null} height as 6'4" */
 function readInches(height) {
