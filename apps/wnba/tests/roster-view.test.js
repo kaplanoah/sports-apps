@@ -96,10 +96,12 @@ test("each player on the roster has her averages from the league, or none before
   assert.equal(findRow("Balogun").averages, null);
 });
 
-test("a player finds her averages by the league's id, under whatever team they were last counted for", () => {
+test("a player finds her averages by the league's id, under whatever team they were last counted for, whether saved as a number or as text", () => {
   const player = { ...LIBERTY.players[0], id: "1630149" };
-  const averages = [{ ...AVERAGES[0], id: "1630149", team: "TOR" }];
-  assert.equal(matchAverages([player], averages)[0].averages, averages[0]);
+  for (const id of [1630149, "1630149"]) {
+    const averages = [{ ...AVERAGES[0], id, team: "TOR" }];
+    assert.equal(matchAverages([player], averages)[0].averages, averages[0], typeof id);
+  }
 });
 
 test("a player out shows so only while her team still plays: until the playoff field is set, then until it's out", () => {

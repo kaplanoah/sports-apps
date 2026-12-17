@@ -26,7 +26,7 @@ import { TEAMS } from "./teams.js";
 /** @typedef {import("./series.js").Series} Series */
 /** @typedef {import("./standings-view.js").StandingsRow} StandingsRow */
 /** @typedef {{ seed: number | null, round: number, isOut: boolean, isChampion: boolean }} Run */
-/** @typedef {{ team: string, id: string, firstName: string, lastName: string, games: number, minutes?: number, points: number, rebounds: number, assists: number, fieldGoalShare?: number | null }} Leader */
+/** @typedef {{ team: string, id: string | number, firstName: string, lastName: string, games: number, minutes?: number, points: number, rebounds: number, assists: number, fieldGoalShare?: number | null }} Leader */
 /** @typedef {{ label: string, title: string, read: (leader: Leader) => string, isQuiet?: boolean }} LeaderColumn */
 /** @typedef {{ series?: Series[], standings?: StandingsRow[], games?: Game[], nearestGames?: Game[], leaders?: Leader[] }} Season */
 /** @typedef {import("#shared/team-numbers.js").PhaseStats} PhaseStats */

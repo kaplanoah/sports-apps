@@ -3,6 +3,7 @@ import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import { LEAGUE_STORE_IDS } from "../../../shared/worker/basketball-season.js";
 import { ESPN_VENDOR, readEspnRoster } from "../../../shared/worker/espn-adapter.js";
+import { LEAGUE_RECORD_IDS } from "../../../shared/worker/identity.js";
 import { describeEspnLeagueRoster, mapEspnPlayers } from "../worker/src/adapters/espn-roster.js";
 import { describeRoster } from "../worker/src/adapters/roster.js";
 
@@ -40,7 +41,13 @@ const describeTeamRoster = (team, leagueRoster) =>
 
 /** @param {any} roster @param {object} [reads] */
 const mapPlayers = (roster, reads) =>
-  mapEspnPlayers(roster, { playerList: PLAYER_LIST, kept: null, lookup: null, ...reads });
+  mapEspnPlayers(roster, {
+    playerList: PLAYER_LIST,
+    kept: null,
+    lookup: null,
+    recordIds: LEAGUE_RECORD_IDS,
+    ...reads,
+  });
 
 /** @param {string} birthday as YYYY-MM-DD */
 function measureAge(birthday) {

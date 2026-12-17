@@ -1,4 +1,8 @@
-import { createIdentityLookup, LEAGUE_RECORD_IDS } from "../../../shared/worker/identity.js";
+import {
+  createIdentityLookup,
+  createRecordIds,
+  LEAGUE_RECORD_IDS,
+} from "../../../shared/worker/identity.js";
 import test from "node:test";
 import { setTimeout as delay } from "node:timers/promises";
 import { createDeferred } from "../../../tests/deferred.js";
@@ -40,6 +44,7 @@ import { SeasonStore } from "../worker/src/store.js";
 import { createDurableObjectContext } from "../../../tests/durable-object-context.js";
 import { isMintedId } from "../../../shared/page/store-path.js";
 import { nameEspnRosterRequest } from "../worker/src/adapters/espn-roster.js";
+import { ESPN_VENDOR } from "../../../shared/worker/espn-adapter.js";
 
 // Every player's totals and every team's games as the league answered the morning after the
 // Liberty's last game, with the game logs of a few players standing in for every player's, beside
@@ -206,7 +211,7 @@ function createRun({
       storage,
       createLoadSnapshot: () => async () => null,
       env: {},
-      recordIds: LEAGUE_RECORD_IDS,
+      recordIds: identityLookup ? createRecordIds(identityLookup, "wnba") : LEAGUE_RECORD_IDS,
       fetchImpl: league.fetchImpl,
       now: () => clock.now,
       identityLookup,
@@ -687,6 +692,9 @@ test("a store naming its records by minted ids keeps the same players and games,
     Object.fromEntries(listNamingDocs(byMinted.docs.stored)),
     Object.fromEntries(renamed),
   );
+  const numbers = [...byMinted.docs.stored].filter(([key]) => key.startsWith("players/2"));
+  assert.ok(numbers.length > 0);
+  for (const [key, doc] of numbers) assert.ok(!("PLAYER_ID" in (doc.totals ?? {})), key);
 });
 
 test("a season's list of players waits for every roster, and a past season gets its own as it's filled", async () => {
@@ -1766,6 +1774,88 @@ test("while the league refuses a team's roster for the season being played, ESPN
   assert.deepEqual(run.feedFailures.at(-1), {});
 });
 
+/**
+ * The league's list of every player with one more player under a name one of its players has.
+ * @param {any} playerList
+ * @param {{ firstName: string, lastName: string }} name
+ */
+function addNamesake(playerList, { firstName, lastName }) {
+  const withNamesake = structuredClone(playerList);
+  const table = withNamesake.resultSets.find(
+    (/** @type {any} */ set) => set.name === "PlayerIndex",
+  );
+  const column = (/** @type {string} */ header) => table.headers.indexOf(header);
+  const namesake = [
+    ...table.rowSet.find(
+      (/** @type {any[]} */ row) =>
+        row[column("PLAYER_FIRST_NAME")] === firstName &&
+        row[column("PLAYER_LAST_NAME")] === lastName,
+    ),
+  ];
+  namesake[column("PERSON_ID")] = 999999999;
+  table.rowSet.push(namesake);
+  return withNamesake;
+}
+
+/**
+ * The league's id for the player its roster lists under a name.
+ * @param {any} leagueRoster
+ * @param {string} displayName
+ */
+const findRosterId = (leagueRoster, displayName) =>
+  String(readLeagueRows(leagueRoster).find((row) => row.PLAYER === displayName).PLAYER_ID);
+
+test("in a store keeping minted ids, ESPN's roster stands in under the ids the saved roster and ESPN's associations hold, telling namesakes apart", async () => {
+  const espnRoster = ESPN_ROSTERS.rosters["NYL:2026"];
+  const [guarded, named] = espnRoster.athletes;
+  const answers = listAnswers();
+  answers[namePlayerListRequest(2026)] = addNamesake(answers[namePlayerListRequest(2026)], named);
+  const guardedLeagueId = findRosterId(answers[NYL_LEAGUE_ROSTER], guarded.displayName);
+  const { ctx } = createDurableObjectContext();
+  const ledger = createIdentityLookup(ctx.storage, "wnba", {
+    readNativeVendor: async () => "wnba",
+  });
+  const identityLookup = {
+    ...ledger,
+    readEligible: async (
+      /** @type {string} */ type,
+      /** @type {string} */ vendor,
+      /** @type {string} */ espnId,
+    ) =>
+      type === "player" && vendor === ESPN_VENDOR && espnId === guarded.id
+        ? { internalId: await ledger.read("player", "wnba", guardedLeagueId) }
+        : null,
+  };
+  const run = createRun({ answers, identityLookup });
+  await run.runJob();
+  const keptIds = run.docs.stored
+    .get(nameRosterKey(2026, "NYL"))
+    .players.map((/** @type {any} */ player) => player.id);
+  delete answers[NYL_LEAGUE_ROSTER];
+  const renamed = structuredClone(espnRoster);
+  Object.assign(renamed.athletes[0], {
+    firstName: "Someone",
+    lastName: "Unlisted",
+    displayName: "Someone Unlisted",
+  });
+  answers[NYL_ESPN_ROSTER] = renamed;
+
+  run.wait(FEEDS.roster.maxAgeMs / MINUTE_MS + 1);
+  await run.runJob();
+
+  const standIn = run.docs.stored.get(nameRosterKey(2026, "NYL"));
+  assert.equal(standIn.coach, "James Wade");
+  assert.deepEqual(
+    standIn.players.map((/** @type {any} */ player) => player.number),
+    espnRoster.athletes.map((/** @type {any} */ athlete) => athlete.jersey),
+  );
+  assert.ok(
+    standIn.players.every(
+      (/** @type {any} */ player) => isMintedId("player", player.id) && keptIds.includes(player.id),
+    ),
+  );
+});
+
 test("ESPN's rosters are read only for the season being played, and only for a team whose roster the league refuses", async () => {
   const answers = listAnswers();
   for (const [key, answer] of Object.entries(ESPN_ROSTERS.rosters)) {
@@ -1797,6 +1887,11 @@ for (const [espn, failure] of /** @type {const} */ ([
         /** @type {string} */ _type,
         /** @type {{ vendorId: string }[]} */ records,
       ) => new Map(records.map(({ vendorId }) => [vendorId, vendorId])),
+      readVendorId: async (
+        /** @type {string} */ _type,
+        /** @type {string} */ _vendor,
+        /** @type {string} */ id,
+      ) => id,
       readEligible: async () => {
         if (espn.startsWith("can't")) throw new Error("A malformed association");
         return null;

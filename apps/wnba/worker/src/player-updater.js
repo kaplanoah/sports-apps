@@ -468,6 +468,7 @@ function createStoreUpdate(historyOnly = false) {
         playerList,
         kept: await savedDocs.readDoc(context.docs, nameRosterKey(season, team)),
         lookup: context.identityLookup ?? null,
+        recordIds: context.recordIds,
       });
     } catch (error) {
       noteFailure(context.failures, what, error);
