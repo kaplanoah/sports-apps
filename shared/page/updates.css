@@ -7,6 +7,7 @@
  * --box-pad- tokens. Beside chrome.css's --ink, --ink-dim, --ink-hover, --accent, --accent-ink,
  * --radius-card, and --radius-control, an app's :root defines these tokens:
  *   --updates-head         the count across the top of the box
+ *   --updates-leading      how far apart the box's lines of words sit, as a share of --leading
  *   --raised, --edge       an outlined button's fill and edge
  */
 
@@ -64,7 +65,11 @@
 .updates-list .what {
   color: var(--ink);
   min-width: 0;
-  line-height: calc(1.45 * var(--leading));
+}
+/* The box's words, an update's or a card's in its place, set their lines alike. */
+.updates-list .what,
+.move-card-text {
+  line-height: calc(var(--updates-leading) * var(--leading));
 }
 .updates-list .series-score {
   white-space: nowrap;
@@ -154,7 +159,6 @@
 .move-card-text {
   font-size: var(--type-notice-text-size);
   font-weight: var(--type-notice-text-weight);
-  line-height: calc(1.45 * var(--leading));
   color: var(--ink-dim);
 }
 .move-card-actions {

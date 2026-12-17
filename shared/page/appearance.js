@@ -9,7 +9,7 @@
 // Every page that loads this runs pick-theme.js first.
 /* global buildSafariAddress, checkPickedChoice, isAppearanceChoice, openThemeAddress,
    readHomeScreenIcon, resolveTheme, showBarColor -- from pick-theme.js */
-/* global readPageMoveIcon -- from page-move.js */
+/* global readPageMoveIcon, requestHandoff -- from page-move.js */
 
 import { isIos, isOnHomeScreen } from "./device.js";
 import { createViewerChoice } from "./device-storage.js";
@@ -125,7 +125,7 @@ const renderNote = ({ icon, picked, choice }) => {
       ></span></span
     ><span class="control-note"
       >Apple only sets icons when you add a site to your home screen. To update your icon,
-      <a href="${reAddAddress}">re-add the site</a></span
+      <a href="${reAddAddress}">reinstall the app</a></span
     >${renderDismissButton({ id: "dismissReAddNote", label: "Dismiss icon note" })}`;
 };
 
@@ -161,19 +161,6 @@ function updateNote() {
 
 const HANDOFF_RETRY_MS = 30 * 1000;
 
-// The Worker makes one only for a phone signed in, and only while it asks for a code, so only a
-// read that didn't reach it, or that it failed, is worth trying again.
-/** @returns {Promise<{ address: string, expiresInMs: number } | "none" | "failed">} */
-async function requestHandoff() {
-  try {
-    const response = await fetch("access/handoff", { method: "POST" });
-    if (response.ok) return await response.json();
-    return response.status < 500 ? "none" : "failed";
-  } catch {
-    return "failed";
-  }
-}
-
 /** @type {ReturnType<typeof setTimeout> | undefined} */
 let renewTimer;
 let renewDueAt = Infinity;
@@ -200,7 +187,7 @@ const isHandoffWanted = () =>
 async function renewHandoff() {
   stopRenewals();
   isAskingForHandoff = true;
-  const answer = await requestHandoff();
+  const answer = await requestHandoff("access/handoff");
   isAskingForHandoff = false;
   if (!isHandoffWanted()) return;
   if (answer === "failed") {

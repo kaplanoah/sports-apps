@@ -13,6 +13,9 @@ import {
   checkMovingWelcomeOnAndroid,
   checkNotificationsAsk,
   checkNotificationsAskGoes,
+  checkReAddCard,
+  checkReAddCardDismissal,
+  checkReAddWelcome,
   checkSafariMoves,
   checkTurnOn,
 } from "../../../../tests/browser/page-move.mjs";
@@ -53,6 +56,24 @@ test.describe("on an iPhone", () => {
     browser,
   }) => {
     await checkMoveCardStandIns({ page, browser, ...MOVING_APP });
+  });
+
+  test("a Home Screen app drawn under the status bar offers to add the site again", async ({
+    page,
+    browser,
+  }) => {
+    await checkReAddCard({ page, browser, ...MOVING_APP });
+  });
+
+  test("the re-add card's X takes it away for good", async ({ page, browser }) => {
+    await checkReAddCardDismissal({ page, browser, ...MOVING_APP });
+  });
+
+  test("Reinstall opens the welcome's steps for adding the site again in Safari", async ({
+    page,
+    browser,
+  }) => {
+    await checkReAddWelcome({ page, browser, ...MOVING_APP });
   });
 
   test("the new Home Screen app asks to turn notifications on again", async ({ page, browser }) => {

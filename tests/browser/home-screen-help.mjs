@@ -7,12 +7,19 @@ import { expect } from "@playwright/test";
 import { takeAwayPush } from "./devices.mjs";
 import { holdClock, matchPath } from "./harness.mjs";
 import { holdRequests } from "./hold-requests.mjs";
+import { readCapitals } from "./capitals.mjs";
+import { MENU_STEPS, SHARE_STEPS } from "./home-screen-steps.mjs";
 import { SETTINGS } from "./settings.mjs";
 import { SLID_CLOSED, hasStartedClosing } from "./sheet-motions.mjs";
 import { listTapsOffButtons } from "./tap-states.mjs";
 import { drag } from "./touch.mjs";
 
 export const WELCOME = "#homeScreenWelcome";
+
+// An iPhone's steps as the welcome's list shows each, its note after it.
+export const IPHONE_BROWSER_STEPS = MENU_STEPS.map(({ step, note }) =>
+  note ? `${step} ${note}` : step,
+);
 const HOME_SCREEN_NOTE = /add this site to your home screen/;
 
 /**
@@ -118,7 +125,7 @@ export async function checkHelpOpensWelcome(app) {
   await findHelp(page).click();
   const welcome = page.locator(WELCOME);
   await expect(welcome).toBeVisible();
-  await expect(welcome).toContainText("Tap Share");
+  await expect(welcome).toContainText(SHARE_STEPS[0].step);
   await expect(page.locator(SETTINGS)).toBeVisible();
 
   await welcome.getByRole("button", { name: "Close" }).click();
@@ -428,6 +435,99 @@ export async function checkNoHelpWithoutTouch({ page, openApp, openSettings }) {
   await openSettings(page);
   await expect(page.locator("#notifyNote")).toHaveText(HOME_SCREEN_NOTE);
   await expect(findHelp(page)).toHaveCount(0);
+}
+
+// Safari's icons, as Safari 26's steps show each.
+export const SAFARI_ICONS = MENU_STEPS.flatMap(({ icon }) => (icon ? [icon] : []));
+// The buttons' names Safari 26's settings' box sets in bold, each step's words after its "Tap".
+export const SAFARI_BUTTON_NAMES = MENU_STEPS.map(({ step }) => step.replace(/^Tap (the )?/, ""));
+
+/**
+ * Safari's icons each sit 1px down in the settings' box, as set by eye to center on their words'
+ * capitals in each app's font.
+ * @param {import("@playwright/test").Page} page
+ */
+export async function checkSafariIconsInBox(page) {
+  for (const icon of SAFARI_ICONS)
+    await expect(page.locator(`#homeScreenTip .home-screen-steps .${icon}`)).toHaveCSS(
+      "vertical-align",
+      "-1px",
+    );
+}
+
+/**
+ * Where the icon `locator` finds centers its ink, from the top of the viewport, drawn eight times
+ * as large on a canvas to read it to an eighth of a pixel.
+ * @param {import("@playwright/test").Locator} locator
+ */
+const findIconInkMiddle = (locator) =>
+  locator.evaluate(async (svg) => {
+    await document.fonts.ready;
+    const scale = 8;
+    const { top, width, height } = svg.getBoundingClientRect();
+    const picture = /** @type {SVGSVGElement} */ (svg.cloneNode(true));
+    picture.setAttribute("xmlns", "http://www.w3.org/2000/svg");
+    picture.setAttribute("width", String(width * scale));
+    picture.setAttribute("height", String(height * scale));
+    picture.setAttribute("color", "black");
+    const image = new Image();
+    image.src = `data:image/svg+xml,${encodeURIComponent(picture.outerHTML)}`;
+    await image.decode();
+    const canvas = new OffscreenCanvas(width * scale, height * scale);
+    const context = /** @type {OffscreenCanvasRenderingContext2D} */ (canvas.getContext("2d"));
+    context.drawImage(image, 0, 0);
+    const { data } = context.getImageData(0, 0, canvas.width, canvas.height);
+    const inkedRows = [];
+    for (let row = 0; row < canvas.height; row += 1) {
+      const rowData = data.subarray(row * canvas.width * 4, (row + 1) * canvas.width * 4);
+      if (rowData.some((value, at) => at % 4 === 3 && value > 0)) inkedRows.push(row);
+    }
+    return top + (inkedRows[0] + inkedRows[inkedRows.length - 1] + 1) / 2 / scale;
+  });
+
+/**
+ * How far below its words' capitals' middle each of Safari's icons centers its ink, in CSS pixels.
+ * @param {import("@playwright/test").Page} page
+ * @param {string} container
+ * @param {(icon: string) => string} findWords The selector, in `container`, of the words on the
+ *   line of the icon of a class.
+ */
+async function measureSafariIconCentering(page, container, findWords) {
+  /** @type {Record<string, number>} */
+  const offsets = {};
+  for (const icon of SAFARI_ICONS) {
+    const { middle } = await readCapitals(page.locator(`${container} ${findWords(icon)}`));
+    offsets[icon] = (await findIconInkMiddle(page.locator(`${container} .${icon}`))) - middle;
+  }
+  return offsets;
+}
+
+/**
+ * The Page menu's and Add to Home Screen's icons center their ink on their words level with Share's
+ * or up to half a pixel lower, never above, in the welcome and the settings' box, as the owner set
+ * them by eye.
+ * @param {App} app
+ */
+export async function checkSafariIconsBesideShare({ page, openApp, openSettings }) {
+  await openApp(page, { isShowingWelcome: true });
+  const welcomeOffsets = await measureSafariIconCentering(
+    page,
+    WELCOME,
+    (icon) => `.welcome-step:has(.${icon})`,
+  );
+  await page.locator(WELCOME).getByRole("button", { name: "Continue in browser" }).click();
+  await openSettings(page);
+  const boxOffsets = await measureSafariIconCentering(
+    page,
+    "#homeScreenTip .home-screen-steps",
+    (icon) => `.${icon} + b`,
+  );
+  for (const offsets of [welcomeOffsets, boxOffsets])
+    for (const icon of ["page-menu-glyph", "add-glyph"]) {
+      const belowShare = offsets[icon] - offsets["share-glyph"];
+      expect(belowShare, icon).toBeGreaterThanOrEqual(0);
+      expect(belowShare, icon).toBeLessThan(0.5);
+    }
 }
 
 /**

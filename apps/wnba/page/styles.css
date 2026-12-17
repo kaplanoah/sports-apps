@@ -301,6 +301,7 @@
   --date-one-shift: 0.065em;
   --held-bar-line: var(--divider);
   --updates-head: var(--structure);
+  --updates-leading: 1.3;
   --sheet-part-head: var(--structure);
   --game-card-edge: var(--edge);
   /* A player's Out box takes the floor's edge a little lighter, richer, and toward the orange. */
@@ -366,7 +367,8 @@ body {
   color: var(--ink);
   font-family: var(--text);
   font-size: 16px;
-  /* Insets are zero except in the home-screen app, which draws under the status bar and notch. */
+  /* The side insets are zero but beside a phone's notch, and the top one but in a Home Screen
+     app added while the page drew under the status bar. */
   padding-inline: max(16px, env(safe-area-inset-left)) max(16px, env(safe-area-inset-right));
   padding-block: calc(17px + env(safe-area-inset-top)) var(--view-end-room);
 }
@@ -1823,9 +1825,6 @@ th[aria-sort="ascending"] .roster-caret {
   font-family: var(--display);
   font-weight: var(--type-label-weight);
 }
-.updates-list .what {
-  line-height: calc(1.3 * var(--leading));
-}
 /* A final's team names and a release note's word that should stand out stay in the line's font, at
    500, as MLB's do. */
 .updates-list .what b {
@@ -2309,10 +2308,6 @@ table.standings tr.playoff-line + tr td {
 
 .settings-footer .sep {
   opacity: 0.9;
-}
-/* The Home Screen box's Share icon, raised to sit with Barlow's words, as set by eye. */
-.home-screen-steps .share-glyph {
-  vertical-align: -0.5px;
 }
 /* Settings stay the floor's own color, without a band. */
 .settings-panel {

@@ -107,9 +107,9 @@
   button {
   pointer-events: auto;
 }
-/* The pill holds with its bar at the top of the screen and a band above it under the status bar,
-   both in the page's color, so the header ridden up and what scrolls under them stay out of sight,
-   and its bar too lets a drag through to the part. */
+/* The pill holds with its bar 10px below the status bar's fill (status-bar.css) and a band above
+   it up to the top, both in the page's color, so the header ridden up and what scrolls under them
+   stay out of sight, and its bar too lets a drag through to the part. */
 .bracket-standings[data-follows] .pager-bar {
   background: var(--bg);
   pointer-events: none;
@@ -118,7 +118,7 @@
   content: "";
   position: absolute;
   inset: auto 0 100%;
-  height: calc(env(safe-area-inset-top) + 10px);
+  height: calc(var(--status-bar-fill-height) + 10px);
   background: var(--bg);
   visibility: hidden;
 }

@@ -1,6 +1,17 @@
 import { IPHONE, useIpad } from "../../../../tests/browser/devices.mjs";
 import { drawIcon } from "../../../../tests/browser/home-screen-icons.mjs";
-import { WELCOME } from "../../../../tests/browser/home-screen-help.mjs";
+import {
+  IPHONE_BROWSER_STEPS,
+  SAFARI_ICONS,
+  SAFARI_BUTTON_NAMES,
+  WELCOME,
+  checkSafariIconsInBox,
+} from "../../../../tests/browser/home-screen-help.mjs";
+import {
+  HOME_SCREEN_BENEFIT,
+  MENU_TIP,
+  SHARE_TIP,
+} from "../../../../tests/browser/home-screen-steps.mjs";
 import { SETTINGS } from "../../../../tests/browser/settings.mjs";
 import { MIDDLE_ALLOWANCE, measureStepNumbers } from "../../../../tests/browser/step-numbers.mjs";
 import { test, expect, openApp, openSettings, readColor } from "./harness.mjs";
@@ -55,8 +66,7 @@ test.describe("on an iPhone, in the browser", () => {
     await expect(welcome.getByRole("heading")).toHaveText("Add MLB to your home screen");
     await expect(welcome.locator(".welcome-steps > li:visible")).toHaveText([
       "Pick your theme You can change it later in Settings System Ball Night Game",
-      "Tap Share",
-      "Tap Add to Home Screen",
+      ...IPHONE_BROWSER_STEPS,
     ]);
     expect(await listTextOffRoles(page)).toEqual([]);
     expect(await listChipsOffCenter(page)).toEqual([]);
@@ -108,7 +118,7 @@ test.describe("on an iPhone, in the browser", () => {
           return circleMiddle - (words.top + words.height / 2);
         }),
       );
-    expect(offsets).toEqual([1, 1, 1]);
+    expect(offsets).toEqual([1, 1, 1, 1]);
   });
 
   test("the welcome lays out the same in Night Game as in Ball, which change only colors", async ({
@@ -125,7 +135,7 @@ test.describe("on an iPhone, in the browser", () => {
     await openApp(page);
     await openSettings(page);
     await expect(page.locator("#homeScreenTip")).toContainText(
-      "Tap Share then Add to Home Screen. It'll open full screen",
+      `${MENU_TIP}. ${HOME_SCREEN_BENEFIT}`,
     );
     const { belowHeader, aboveSettings } = await measureTip(page);
     expect([belowHeader, aboveSettings]).toEqual([14, 14]);
@@ -161,18 +171,16 @@ test.describe("on an iPhone, in the browser", () => {
     expect(nightGame.receding).toBe(nightGame.dim);
   });
 
-  test("the Share icon sits as set by eye for Libre Franklin, 1.5px up in the welcome and 1px up in the settings' box", async ({
+  test("Safari's icons sit as set by eye, 1.5px up for Libre Franklin in the welcome and 1px down in the settings' box", async ({
     page,
   }) => {
     await openApp(page, { isShowingWelcome: true });
     const welcome = page.locator(WELCOME);
-    await expect(welcome.locator(".welcome-step svg")).toHaveCSS("top", "-1.5px");
+    for (const icon of SAFARI_ICONS)
+      await expect(welcome.locator(`.welcome-step .${icon}`)).toHaveCSS("top", "-1.5px");
     await welcome.getByRole("button", { name: "Continue in browser" }).click();
     await openSettings(page);
-    await expect(page.locator("#homeScreenTip .home-screen-steps svg")).toHaveCSS(
-      "vertical-align",
-      "-1px",
-    );
+    await checkSafariIconsInBox(page);
   });
 
   test("the settings' box sets its buttons' names three quarters of a step over its caption's weight", async ({
@@ -182,7 +190,7 @@ test.describe("on an iPhone, in the browser", () => {
     await openSettings(page);
     const caption = await readRole(page, "caption");
     const names = page.locator("#homeScreenTip .home-screen-steps b");
-    await expect(names).toHaveText(["Share", "Add to Home Screen"]);
+    await expect(names).toHaveText(SAFARI_BUTTON_NAMES);
     for (const name of await names.all())
       await expect(name).toHaveCSS("font-weight", String(caption.weight + 75));
   });
@@ -244,7 +252,7 @@ test.describe("on a tablet, in the browser", () => {
   }) => {
     await openApp(page);
     await openSettings(page);
-    await expect(page.locator("#homeScreenTip")).toContainText("Tap Share then Add to Home Screen");
+    await expect(page.locator("#homeScreenTip")).toContainText(SHARE_TIP);
     const { aboveSettings, belowHeader } = await measureTip(page);
     expect([aboveSettings, belowHeader]).toEqual([14, 14]);
     expect(await readSettingsTopLine(page)).toBe("solid");

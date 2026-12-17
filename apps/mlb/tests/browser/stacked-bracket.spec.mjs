@@ -25,6 +25,7 @@ import {
   holdHeaderStill,
   readHeaderReach,
   readSeasonPartScroll,
+  scrollSeasonPart,
   scrollSeasonPartToEnd,
   trackSeasonFrames,
 } from "../../../../tests/browser/season-scroll.mjs";
@@ -32,6 +33,11 @@ import { waitForLoadToSettle } from "../../../../tests/browser/at-rest.mjs";
 import { scrollPageToEnd } from "../../../../tests/browser/page-left-down.mjs";
 import { waitForScrollEnd } from "../../../../tests/browser/scroll-end.mjs";
 import { showTallUpdatesBox } from "../../../../tests/browser/updates-box.mjs";
+import {
+  STATUS_BAR_HEIGHT,
+  readHeldPillUnderFill,
+  showStatusBar,
+} from "../../../../tests/browser/status-bar.mjs";
 
 test.use({ contextOptions: { reducedMotion: "reduce" } });
 
@@ -111,6 +117,20 @@ test.describe("in full motion", () => {
     expect(await readSeasonPartScroll(page, "standings")).toBe(standingsScroll);
   });
 });
+
+for (const inset of [STATUS_BAR_HEIGHT, 0])
+  test(`on a phone, the pill holds with its bar wholly below the status bar's fill, at a top inset of ${inset}px`, async ({
+    page,
+  }) => {
+    await page.setViewportSize(PHONE);
+    await showStatusBar(page, inset);
+    await openBracket(page);
+    await openSeasonPart(page, "Standings");
+    await waitForLoadToSettle(page);
+    await scrollSeasonPart(page, "standings", (await readHeaderReach(page)) + 20);
+    await expect(page.locator("#bracketStandingsPill")).toHaveClass(/\bheld\b/);
+    expect(await readHeldPillUnderFill(page)).toBe(0);
+  });
 
 test("a stacked bracket that fits the screen's width has no round dots and nothing to scroll", async ({
   page,

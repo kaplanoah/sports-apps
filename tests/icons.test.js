@@ -45,13 +45,13 @@ function describeIconProblem(svg) {
   return null;
 }
 
-// The Home Screen steps' Share and menu glyphs copy the browser's own buttons, so people find
-// them, MLB's seed lock is drawn for its small size beside a seed, and the catching-up ring is
-// Phosphor's circle-notch at its Light weight with a wider gap.
+// The Home Screen steps' Share, Page menu, Add to Home Screen, and menu glyphs copy the browser's
+// own buttons, so people find them, MLB's seed lock is drawn for its small size beside a seed, and
+// the catching-up ring is Phosphor's circle-notch at its Light weight with a wider gap.
 const HAND_DRAWN_ICONS = {
   "apps/mlb/page/js/games-view.js": 1,
   "shared/page/catch-up-note.js": 1,
-  "shared/page/draw-home-screen-asks.js": 2,
+  "shared/page/draw-home-screen-asks.js": 4,
 };
 
 /** @param {string} source */

@@ -33,6 +33,11 @@ import {
   scrollPageToEnd,
 } from "../../../../tests/browser/page-left-down.mjs";
 import { findRows, sendSearch, tapSearch } from "./search-page.mjs";
+import {
+  STATUS_BAR_HEIGHT,
+  readHeldPillUnderFill,
+  showStatusBar,
+} from "../../../../tests/browser/status-bar.mjs";
 
 test.use({
   viewport: { width: 390, height: 844 },
@@ -387,6 +392,19 @@ test("each part keeps its own place: the bracket chosen far down the standings s
   expect(await readSeasonPartScroll(page, "standings")).toBe(standingsScroll);
   await expect(page.locator("#bracketStandingsPill")).toHaveClass(/\bstuck\b/);
 });
+
+for (const inset of [STATUS_BAR_HEIGHT, 0])
+  test(`the pill holds with its bar wholly below the status bar's fill, at a top inset of ${inset}px`, async ({
+    page,
+  }) => {
+    await showStatusBar(page, inset);
+    await openApp(page);
+    await openSeasonPart(page, "Standings");
+    await waitForLoadToSettle(page);
+    await scrollSeasonPart(page, "standings", (await readHeaderReach(page)) + 20);
+    await expect(page.locator("#bracketStandingsPill")).toHaveClass(/\bheld\b/);
+    expect(await readHeldPillUnderFill(page)).toBe(0);
+  });
 
 test("the pill stays held in its line as what's above it grows, the standings scrolling on by as much", async ({
   page,

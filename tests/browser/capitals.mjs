@@ -17,7 +17,7 @@ export const describeOffMiddle = (offMiddle) => `capitals ${roundPx(offMiddle)}p
  * @property {string} words
  * @property {number} top From the top of the viewport.
  * @property {number} middle
- * @property {number} bottom The words' baseline.
+ * @property {number} bottom The baseline of their first word.
  * @property {number} offMiddle How far their middle sits below the middle of the room inside the
  *   element's borders.
  * @property {number} baselineFromTop How far their baseline sits below the element's top.
@@ -84,36 +84,43 @@ async function findWords(elements, clearColor) {
   const context = /** @type {CanvasRenderingContext2D} */ (
     document.createElement("canvas").getContext("2d")
   );
-  /** @param {Text} words */
-  const measureCapitalHeight = (words) => {
-    const style = getComputedStyle(/** @type {Element} */ (words.parentElement));
+  /** @param {Element} line */
+  const measureCapitalHeight = (line) => {
+    const style = getComputedStyle(line);
     // Measured large and scaled down, since a canvas rounds its text's bounds to whole pixels.
     context.font = `${style.fontWeight} 1000px ${style.fontFamily}`;
     return (context.measureText("H").actualBoundingBoxAscent * parseFloat(style.fontSize)) / 1000;
   };
 
   /**
-   * Sets a box with no height inline after the words, whose top is on their baseline. It shares a
-   * span with them, since in a flex or grid each would be an item of its own.
+   * Sets the words in one span, so a flex or grid keeps them one item, with a box of no height
+   * before their first word, whose top is on that word's baseline. The box and the word share a
+   * span that doesn't wrap, since a line can break on either side of an inline block.
    * @param {Element} element
    */
   const probeWords = (element) => {
     const words = findShownWords(element);
     if (!words) return null;
+    const [, space, firstWord, rest] = /** @type {RegExpMatchArray} */ (
+      words.data.match(/^(\s*)(\S+)([\s\S]*)$/)
+    );
     const line = document.createElement("span");
+    const firstWordLine = document.createElement("span");
     const probe = document.createElement("span");
     probe.style.cssText = "display: inline-block; width: 0; height: 0";
+    firstWordLine.style.whiteSpace = "nowrap";
+    firstWordLine.append(probe, firstWord);
+    line.append(space, firstWordLine, rest);
     words.replaceWith(line);
-    line.append(words, probe);
     return { element, words, line, probe };
   };
 
   /** @param {NonNullable<ReturnType<typeof probeWords>>} probed */
-  const readCapitals = ({ element, words, probe }) => {
+  const readCapitals = ({ element, words, line, probe }) => {
     const style = getComputedStyle(element);
     const box = element.getBoundingClientRect();
     const bottom = probe.getBoundingClientRect().top;
-    const height = measureCapitalHeight(words);
+    const height = measureCapitalHeight(line);
     const insideMiddle =
       (box.top +
         parseFloat(style.borderTopWidth) +

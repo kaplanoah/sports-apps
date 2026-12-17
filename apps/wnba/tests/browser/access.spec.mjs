@@ -9,6 +9,13 @@ import { readCapitals } from "../../../../tests/browser/capitals.mjs";
 import { checkGateOpenPress } from "../../../../tests/browser/press-looks.mjs";
 import { checkFieldRing } from "../../../../tests/browser/field-ring.mjs";
 import { listFontsNotPreloaded } from "../../../../tests/browser/font-loads.mjs";
+import {
+  STATUS_BAR_HEIGHT,
+  findStatusBarProblem,
+  showStatusBar,
+} from "../../../../tests/browser/status-bar.mjs";
+import { SCREENS } from "../../../../tests/browser/themes.mjs";
+import { THEMES, showTheme } from "../../../../tests/browser/theme-layout.mjs";
 import { readTokenColor } from "./theme.mjs";
 
 /** @param {import("@playwright/test").Page} page */
@@ -241,4 +248,20 @@ test("a press darkens the gate's Open with black", async ({ page }) => {
   await expect(findGate(page)).toBeVisible();
 
   await checkGateOpenPress(page);
+});
+
+test("on a phone, the gate covers the top in an opaque box as wide as the screen and over 10px tall, in the color under it, so iOS fills a Home Screen app's status bar rather than blur what's under it, whether the app draws under the status bar or below it", async ({
+  page,
+}) => {
+  await page.emulateMedia({ reducedMotion: "reduce" });
+  await page.setViewportSize(SCREENS["a phone"]);
+  await openLockedApp(page, { accessCode: "FASTBREAK" });
+  await expect(findGate(page)).toBeVisible();
+  for (const inset of [STATUS_BAR_HEIGHT, 0]) {
+    await showStatusBar(page, inset);
+    for (const theme of THEMES) {
+      await showTheme(page, theme);
+      expect(await findStatusBarProblem(page), `${theme} at an inset of ${inset}px`).toBeNull();
+    }
+  }
 });

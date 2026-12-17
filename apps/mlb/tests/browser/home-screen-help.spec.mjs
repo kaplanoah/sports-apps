@@ -14,6 +14,7 @@ import {
   checkNoHelpWithoutTouch,
   checkPickKeepsWelcome,
   checkRiseAfterEarlyClose,
+  checkSafariIconsBesideShare,
   checkWelcomeRises,
   checkWelcomeClosesOnTap,
   checkWelcomeSwipesDown,
@@ -71,6 +72,12 @@ test.describe("on an iPhone, in the browser", () => {
     page,
   }) => {
     await checkCaretBeforeCode({ page, openApp, openSettings });
+  });
+
+  test("the Page menu's and Add to Home Screen's icons sit level with Share's on their words, or a touch lower, in the welcome and the settings' box", async ({
+    page,
+  }) => {
+    await checkSafariIconsBesideShare({ page, openApp, openSettings });
   });
 });
 

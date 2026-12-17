@@ -2,6 +2,12 @@ import { checkEachView } from "./view-walk.mjs";
 import { listChipsOffLook, listShownChipLooks } from "./chip-looks.mjs";
 import { listLowContrastTextInEachTheme } from "./contrast.mjs";
 import { SETTINGS } from "./settings.mjs";
+import {
+  STATUS_BAR_HEIGHT,
+  findStatusBarProblem,
+  isTopTouchTakenByFill,
+  showStatusBar,
+} from "./status-bar.mjs";
 import { THEMES, listThemeLayoutChanges, showTheme } from "./theme-layout.mjs";
 
 // How every view of every app's page looks in each of its themes, which change only colors.
@@ -57,6 +63,8 @@ const readPlaces = (page) =>
  */
 export function testThemes(test, expect, app) {
   test.use({ contextOptions: { reducedMotion: "reduce" } });
+  // Each test walks a group's views, which on a busy machine take most of the default time.
+  test.slow();
   const { light, dark } = app.themeNames;
 
   for (const [screen, viewport] of Object.entries(SCREENS)) {
@@ -102,8 +110,26 @@ export function testThemes(test, expect, app) {
     });
   }
 
+  for (const [install, inset] of /** @type {const} */ ([
+    ["drawn under the status bar", STATUS_BAR_HEIGHT],
+    ["drawn below the status bar", 0],
+  ]))
+    test(`on a phone, every view covers the top in an opaque box as wide as the screen and over 10px tall, in the color under it, in ${light} and ${dark}, so iOS fills the status bar of a Home Screen app ${install} rather than blur what's under it, and a touch there reaches the page`, async ({
+      page,
+    }) => {
+      await page.setViewportSize(SCREENS["a phone"]);
+      await app.openWithEverything(page);
+      await showStatusBar(page, inset);
+      await checkEachView(page, Object.values(app.viewGroups).flat(), async (view) => {
+        expect(await isTopTouchTakenByFill(page), view.name).toBe(false);
+        for (const theme of THEMES) {
+          await showTheme(page, theme);
+          expect(await findStatusBarProblem(page), `${view.name} in ${theme}`).toBeNull();
+        }
+      });
+    });
+
   test("the views show every tab and sheet the page has, and settings", async ({ page }) => {
-    test.slow();
     await page.setViewportSize(SCREENS["a phone"]);
     await app.openWithEverything(page);
     const held = new Set();

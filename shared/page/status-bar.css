@@ -1,0 +1,24 @@
+/*
+ * The fill at the top of the screen. iOS blurs the top of a Home Screen app's screen unless the
+ * first fixed box 4px down at the screen's middle is more than 10px tall, spans the screen, and is
+ * an opaque color, which it fills the status bar with instead (WebKit's fixedContainerEdges). This
+ * one is, in the page's --bg, as tall as the status bar where the page draws under it. iOS finds
+ * the box whatever its pointer-events, so touches pass through it to the page, which takes drags
+ * that start there.
+ */
+:root {
+  /* An app added while the page asked to draw under the status bar keeps drawing there, and
+     iOS blurs that part whatever the page does, so the re-add card (move-cards.js) reads it. */
+  --status-bar-inset: env(safe-area-inset-top);
+  --status-bar-fill-height: max(var(--status-bar-inset), 11px);
+}
+.status-bar-fill {
+  position: fixed;
+  z-index: 20;
+  top: 0;
+  left: 0;
+  right: 0;
+  height: var(--status-bar-fill-height);
+  background: var(--bg);
+  pointer-events: none;
+}

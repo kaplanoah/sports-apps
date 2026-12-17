@@ -6,7 +6,13 @@ import { findSeasonTab } from "../../../../tests/browser/season-tab.mjs";
 import { readCapitals } from "../../../../tests/browser/capitals.mjs";
 import { checkGateOpenPress } from "../../../../tests/browser/press-looks.mjs";
 import { checkFieldRing } from "../../../../tests/browser/field-ring.mjs";
-import { THEMES } from "../../../../tests/browser/theme-layout.mjs";
+import { THEMES, showTheme } from "../../../../tests/browser/theme-layout.mjs";
+import {
+  STATUS_BAR_HEIGHT,
+  findStatusBarProblem,
+  showStatusBar,
+} from "../../../../tests/browser/status-bar.mjs";
+import { SCREENS } from "../../../../tests/browser/themes.mjs";
 
 /** @param {import("@playwright/test").Page} page */
 const findCodeField = (page) => page.getByRole("textbox", { name: "Access code" });
@@ -147,4 +153,20 @@ test("the code field shows the focus ring under the keyboard, and only its curso
 }) => {
   await openLockedApp(page, { accessCode: "FASTBREAK" });
   await checkFieldRing(page, expect, { field: findCodeField(page), box: findCodeField(page) });
+});
+
+test("on a phone, the gate covers the top in an opaque box as wide as the screen and over 10px tall, in the color under it, so iOS fills a Home Screen app's status bar rather than blur what's under it, whether the app draws under the status bar or below it", async ({
+  page,
+}) => {
+  await page.emulateMedia({ reducedMotion: "reduce" });
+  await page.setViewportSize(SCREENS["a phone"]);
+  await openLockedApp(page, { accessCode: "FASTBREAK" });
+  await expect(findGate(page)).toBeVisible();
+  for (const inset of [STATUS_BAR_HEIGHT, 0]) {
+    await showStatusBar(page, inset);
+    for (const theme of THEMES) {
+      await showTheme(page, theme);
+      expect(await findStatusBarProblem(page), `${theme} at an inset of ${inset}px`).toBeNull();
+    }
+  }
 });

@@ -31,6 +31,12 @@ function loadPageMove({
   const sessionStorage = createStorage();
   const location = {
     href,
+    get origin() {
+      return new URL(location.href).origin;
+    },
+    get pathname() {
+      return new URL(location.href).pathname;
+    },
     /** @type {string | null} */
     replaced: null,
     replace(address) {
@@ -70,8 +76,8 @@ function loadPageMove({
   runInContext(readRepoFile(`${PAGE_CODE}page-move.js`), context);
   const pageMove = runInContext(
     `({ isOldAddress, packCarried, unpackCarried, takeCarriedChoices, readPageMove,
-      keepPageMoveIcon, forgetPageMove, isNotificationsAskKept, requestPageMove,
-      leaveOldAddress, MAX_CARRIED_LENGTH })`,
+      keepPageMoveIcon, forgetPageMove, isNotificationsAskKept, requestHandoff, requestPageMove,
+      requestReAdd, leaveOldAddress, MAX_CARRIED_LENGTH })`,
     context,
   );
   const themeSource = readRepoFile(`${PAGE_CODE}pick-theme.js`);
@@ -108,7 +114,7 @@ const CHOICES = {
 };
 
 /** @param {Partial<{ at: number, choices: Record<string, string>, icon: string | null,
- *   notifications: boolean, fromApp: boolean }>} carried */
+ *   notifications: boolean, fromApp: boolean, reAdd: boolean }>} carried */
 const writeCarried = (carried) =>
   loadPageMove().packCarried({
     at: NOW,
@@ -116,6 +122,7 @@ const writeCarried = (carried) =>
     icon: null,
     notifications: false,
     fromApp: false,
+    reAdd: false,
     ...carried,
   });
 
@@ -146,6 +153,7 @@ test("the carried choices unpack as they were packed", () => {
     icon: "dark",
     notifications: true,
     fromApp: true,
+    reAdd: true,
   };
   assert.deepEqual(copy(unpackCarried(packCarried(carried))), carried);
   assert.match(packCarried(carried), /^[\w-]+$/);
@@ -179,6 +187,7 @@ test("a value that isn't a move unpacks to nothing, and unknown choices drop", (
     icon: null,
     notifications: false,
     fromApp: false,
+    reAdd: false,
   });
 });
 
@@ -456,12 +465,81 @@ test("a page stays where it is when it isn't moving, is a Home Screen app, or ge
   }
 });
 
+test("a handoff is the Worker's answer, none where it refuses, and failed where it errs or isn't reached", async () => {
+  const handoff = { address: `${NEW_ADDRESS}access/handoff?token=t0ken`, expiresInMs: MINUTE_MS };
+  for (const { answer, expected } of [
+    { answer: async () => Response.json(handoff), expected: handoff },
+    { answer: async () => new Response("", { status: 403 }), expected: "none" },
+    { answer: async () => new Response("", { status: 503 }), expected: "failed" },
+    { answer: async () => Promise.reject(new TypeError("offline")), expected: "failed" },
+  ]) {
+    const page = loadPageMove({ isOnHomeScreen: true, isMoving: false, answer });
+    assert.deepEqual(copy(await page.requestHandoff("access/handoff")), expected);
+    assert.deepEqual(page.requests, [{ path: "access/handoff", method: "POST" }]);
+  }
+});
+
 test("a move from the Home Screen app carries notifications and where it left from", async () => {
   const page = loadPageMove({ isOnHomeScreen: true, stored: CHOICES });
   const address = await page.requestPageMove({ notifications: true, fromApp: true });
   const carried = page.unpackCarried(address.searchParams.get("carried"));
   assert.equal(carried.notifications, true);
   assert.equal(carried.fromApp, true);
+});
+
+test("a Home Screen app adds its own site again from the browser, signed in, with its choices and notifications", async () => {
+  const page = loadPageMove({
+    href: `${NEW_ADDRESS}?theme=dark`,
+    isOnHomeScreen: true,
+    isMoving: false,
+    stored: CHOICES,
+    answer: async () =>
+      Response.json({
+        address: `${NEW_ADDRESS}access/handoff?token=t0ken`,
+        expiresInMs: MINUTE_MS,
+      }),
+  });
+  const address = await page.requestReAdd({ notifications: true });
+  assert.deepEqual(page.requests, [{ path: "access/handoff", method: "POST" }]);
+  assert.equal(address.origin + address.pathname, `${NEW_ADDRESS}access/handoff`);
+  assert.equal(address.searchParams.get("token"), "t0ken");
+  const carried = page.unpackCarried(address.searchParams.get("carried"));
+  assert.deepEqual(copy(carried.choices), { ...CHOICES, appearance: '"dark"' });
+  assert.equal(carried.notifications, true);
+  assert.equal(carried.fromApp, true);
+  assert.equal(carried.reAdd, true);
+});
+
+test("a re-add the Worker gives no handoff for opens the page's own address, which asks for the code", async () => {
+  for (const answer of [
+    async () => new Response("", { status: 403 }),
+    async () => new Response("", { status: 503 }),
+    async () => Promise.reject(new TypeError("offline")),
+  ]) {
+    const page = loadPageMove({
+      href: `${NEW_ADDRESS}?theme=dark`,
+      isOnHomeScreen: true,
+      isMoving: false,
+      answer,
+    });
+    const address = await page.requestReAdd({ notifications: false });
+    assert.equal(address.origin + address.pathname, NEW_ADDRESS);
+    assert.equal(address.searchParams.has("theme"), false);
+    assert.equal(page.unpackCarried(address.searchParams.get("carried")).reAdd, true);
+  }
+});
+
+test("a move carries no re-add, and a browser keeps a re-add it's finishing", () => {
+  assert.equal(loadPageMove().unpackCarried(writeCarried({ fromApp: true })).reAdd, false);
+  const page = loadPageMove({
+    href: addCarried(NEW_ADDRESS, writeCarried({ fromApp: true, reAdd: true })),
+  });
+  page.takeCarriedChoices(NOW);
+  assert.equal(page.readPageMove().reAdd, true);
+  assert.equal(
+    page.unpackCarried(new URL(page.location.href).searchParams.get("carried")).reAdd,
+    true,
+  );
 });
 
 test("a Home Screen move's first handoff names its default icon before the browser opens", async () => {

@@ -100,8 +100,8 @@ The Worker serves every file here, its `networks/` logos too, under `shared/`, b
 - `draw-home-screen-asks.js`: the welcome and settings' box of steps, before the first paint
 - `home-screen.js`: Chrome's Install and opening the welcome again
 - `pick-theme.js`: the theme picked, and each install's icon
-- `page-move.js`: moving from the old address to the app's own, carrying the viewer's choices
-- `move-cards.js`: the Updates box's cards for that move and for turning notifications back on
+- `page-move.js`: moving to the app's own address or re-adding its site with the viewer's choices, and handoffs
+- `move-cards.js`: the Updates box's cards for that move, a re-add, and turning notifications back on
 - `re-add-note.js`: when settings shows the note on updating the icon
 - `appearance.js`: settings' Appearance choices and the note on updating the icon
 - `dismiss-button.js`: the X in a box's corner
@@ -243,6 +243,7 @@ Pages link these before their own stylesheet, and theme them with the tokens the
 - `channel-tag.css`: the tag beside the app's name on beta
 - `tuning-panel.css`: the tuning panel and its Tune button
 - `gate.css`: the access code's gate
+- `status-bar.css`: the opaque fill iOS fills the status bar from, and how far the page draws under it
 - `controls.css`: how every control shows its focus and its press, and how a button's words center on their capitals
 
 ## `shared/worker/`

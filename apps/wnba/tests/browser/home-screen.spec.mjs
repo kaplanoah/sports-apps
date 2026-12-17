@@ -1,5 +1,16 @@
 import { ANDROID_PHONE, IPHONE } from "../../../../tests/browser/devices.mjs";
-import { WELCOME } from "../../../../tests/browser/home-screen-help.mjs";
+import {
+  IPHONE_BROWSER_STEPS,
+  SAFARI_BUTTON_NAMES,
+  WELCOME,
+  checkSafariIconsInBox,
+} from "../../../../tests/browser/home-screen-help.mjs";
+import {
+  ANDROID_STEPS,
+  ANDROID_TIP,
+  HOME_SCREEN_BENEFIT,
+  MENU_TIP,
+} from "../../../../tests/browser/home-screen-steps.mjs";
 import { drawIcon, measureIconRedraw } from "../../../../tests/browser/home-screen-icons.mjs";
 import { MIDDLE_ALLOWANCE, measureStepNumbers } from "../../../../tests/browser/step-numbers.mjs";
 import { test, expect, openApp } from "./harness.mjs";
@@ -52,11 +63,7 @@ test.describe("on an iPhone, in the browser", () => {
     const welcome = page.locator(WELCOME);
     await expect(welcome).toBeVisible();
     await expect(welcome.getByRole("heading")).toHaveText("Add WNBA to your home screen");
-    await expect(listWelcomeSteps(page)).toHaveText([
-      PICK_STEP,
-      "Tap Share",
-      "Tap Add to Home Screen",
-    ]);
+    await expect(listWelcomeSteps(page)).toHaveText([PICK_STEP, ...IPHONE_BROWSER_STEPS]);
     await expect(welcome.getByRole("radio", { name: "System" })).toBeChecked();
     await expect(welcome.getByRole("button", CONTINUE)).toBeVisible();
     expect(await listTextOffRoles(page)).toEqual([]);
@@ -113,11 +120,7 @@ test.describe("on an iPhone, in the browser", () => {
     );
     await openApp(page, { isShowingWelcome: true });
     await expect(page.locator(WELCOME)).toBeVisible();
-    await expect(listWelcomeSteps(page)).toHaveText([
-      PICK_STEP,
-      "Tap Share",
-      "Tap Add to Home Screen",
-    ]);
+    await expect(listWelcomeSteps(page)).toHaveText([PICK_STEP, ...IPHONE_BROWSER_STEPS]);
   });
 
   test("where Safari refuses the page its storage, a theme picked on the welcome still shows, without loading the page again", async ({
@@ -191,20 +194,15 @@ test.describe("on an iPhone, in the browser", () => {
     await expect(page.locator(WELCOME)).toBeHidden();
     await openSettings(page);
     await expect(page.locator("#homeScreenTip")).toHaveText(
-      "Use this site like an app Tap Share then Add to Home Screen. It'll open full screen, without the browser's bars.",
+      `Use this site like an app ${MENU_TIP}. ${HOME_SCREEN_BENEFIT}.`,
       { useInnerText: true },
     );
   });
 
-  test("the settings' box's Share icon sits as set by eye for Barlow, 1.5px over the other icons' place", async ({
-    page,
-  }) => {
+  test("the settings' box's Safari icons sit as set by eye, each 1px down", async ({ page }) => {
     await openApp(page);
     await openSettings(page);
-    await expect(page.locator("#homeScreenTip .home-screen-steps svg")).toHaveCSS(
-      "vertical-align",
-      "-0.5px",
-    );
+    await checkSafariIconsInBox(page);
   });
 
   test("the settings' box sets its buttons' names a step over its caption's weight", async ({
@@ -214,7 +212,7 @@ test.describe("on an iPhone, in the browser", () => {
     await openSettings(page);
     const caption = await readRole(page, "caption");
     const names = page.locator("#homeScreenTip .home-screen-steps b");
-    await expect(names).toHaveText(["Share", "Add to Home Screen"]);
+    await expect(names).toHaveText(SAFARI_BUTTON_NAMES);
     for (const name of await names.all())
       await expect(name).toHaveCSS("font-weight", String(caption.weight + 100));
   });
@@ -265,13 +263,12 @@ test.describe("on an Android phone, in the browser", () => {
     await openApp(page, { isShowingWelcome: true });
     await expect(listWelcomeSteps(page)).toHaveText([
       PICK_STEP,
-      "Tap Menu",
-      "Tap Add to Home screen",
+      ...ANDROID_STEPS.map(({ step }) => step),
     ]);
     await page.locator(WELCOME).getByRole("button", CONTINUE).click();
     await openSettings(page);
     await expect(page.locator("#homeScreenTip")).toHaveText(
-      "Use this site like an app Tap Menu then Add to Home screen. It'll open full screen, without the browser's bars.",
+      `Use this site like an app ${ANDROID_TIP}. ${HOME_SCREEN_BENEFIT}.`,
       { useInnerText: true },
     );
   });
@@ -289,7 +286,7 @@ test.describe("on an Android phone, in the browser", () => {
     await page.locator(WELCOME).getByRole("button", CONTINUE).click();
     await openSettings(page);
     await expect(page.locator("#homeScreenTip")).toHaveText(
-      "Use this site like an app It'll open full screen, without the browser's bars INSTALL",
+      `Use this site like an app ${HOME_SCREEN_BENEFIT} INSTALL`,
       { useInnerText: true },
     );
   });
@@ -313,7 +310,7 @@ test.describe("on an Android phone, in the browser", () => {
     await openSettings(page);
     await page.locator("#homeScreenTip").getByRole("button", { name: "Install" }).click();
 
-    await expect(page.locator("#homeScreenTip")).toContainText("Tap Menu then Add to Home screen");
+    await expect(page.locator("#homeScreenTip")).toContainText(ANDROID_TIP);
     await expect(page.locator("#homeScreenTip").getByRole("button")).toHaveCount(0);
     expect(await page.evaluate(() => /** @type {any} */ (window).installShown)).toBe(1);
   });

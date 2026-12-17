@@ -346,12 +346,15 @@
   color: var(--ink);
 }
 
+/* On a phone, a sheet fills the screen, so its dialog is the box iOS reads the status bar's color
+   from (status-bar.css): its sheets cover it, in the color of their top band. */
 @media (max-width: 779px) {
   .sheet-panel {
     width: 100%;
     max-width: none;
     height: 100%;
     margin: 0;
+    background: var(--sheet-band);
   }
   @media (prefers-reduced-motion: no-preference) {
     .sheet-panel[open] {

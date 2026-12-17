@@ -7,9 +7,9 @@
 // of its own; a Home Screen move also replaces its appearance to match the source app. A
 // move from the Home Screen app opens the welcome's steps for finishing it, whose pick of the icon
 // and its matching theme ride in the address too. The new app's first open keeps the choices into
-// its empty storage, with the icon and whether to ask about notifications. This plain script loads
-// in the head before pick-theme.js, which takes the choices first, before it keeps a theme the
-// address names.
+// its empty storage, with the icon and whether to ask about notifications. A Home Screen app adds
+// its own site again the same way, from its Updates box. This plain script loads in the head
+// before pick-theme.js, which takes the choices first, before it keeps a theme the address names.
 
 /* global isLook, isOnHomeScreen, resolveTheme -- from pick-theme.js */
 /* global readAppearanceChoice -- from pick-theme.js */
@@ -44,10 +44,10 @@ const NOTIFICATIONS_ASK_KEY = "notificationsAsk";
 
 /**
  * What a move carries: when it was packed, each choice as the device keeps it, the look of the icon
- * picked for the new Home Screen app, whether notifications were on, and whether it left from the
- * Home Screen app.
+ * picked for the new Home Screen app, whether notifications were on, whether it left from the
+ * Home Screen app, and whether it adds that app's own site again.
  * @typedef {{ at: number, choices: Record<string, string>, icon: "light" | "dark" | null,
- *   notifications: boolean, fromApp: boolean }} Carried
+ *   notifications: boolean, fromApp: boolean, reAdd: boolean }} Carried
  */
 
 const isMovingToPageHost = () =>
@@ -100,11 +100,12 @@ function checkCarried(value) {
     icon: isLook(carried.icon) ? carried.icon : null,
     notifications: carried.notifications === true,
     fromApp: carried.fromApp === true,
+    reAdd: carried.reAdd === true,
   };
 }
 
 /** @param {Carried} carried */
-const encodeCarried = ({ at, choices, icon, notifications, fromApp }) =>
+const encodeCarried = ({ at, choices, icon, notifications, fromApp, reAdd }) =>
   encodeForAddress(
     JSON.stringify({
       at,
@@ -112,6 +113,7 @@ const encodeCarried = ({ at, choices, icon, notifications, fromApp }) =>
       ...(icon && { icon }),
       ...(notifications && { notifications }),
       ...(fromApp && { fromApp }),
+      ...(reAdd && { reAdd }),
     }),
   );
 
@@ -320,27 +322,64 @@ function forgetNotificationsAsk() {
   }
 }
 
+// The Worker makes a handoff only for a phone signed in, and only while it asks for a code, so only
+// a read that didn't reach it, or that it failed, is worth trying again.
+/**
+ * The Worker's handoff at `path`, which signs a browser in at its address.
+ * @param {string} path
+ * @returns {Promise<{ address: string, expiresInMs: number } | "none" | "failed">}
+ */
+async function requestHandoff(path) {
+  try {
+    const response = await fetch(path, { method: "POST" });
+    if (response.ok) return await response.json();
+    return response.status < 500 ? "none" : "failed";
+  } catch {
+    return "failed";
+  }
+}
+
+/**
+ * The address the Worker's handoff at `path` signs a browser in at, or null where it gives none.
+ * @param {string} path
+ */
+async function requestHandoffAddress(path) {
+  const handoff = await requestHandoff(path);
+  return typeof handoff === "object" ? handoff.address : null;
+}
+
+/**
+ * @param {string} address
+ * @param {{ notifications: boolean, fromApp: boolean, reAdd: boolean }} extras
+ */
+const carryChoicesTo = (address, extras) =>
+  buildCarriedAddress(address, {
+    at: Date.now(),
+    choices: readCarriedChoices(),
+    icon: null,
+    ...extras,
+  });
+
 /**
  * The new address, carrying this device's choices, or null where the Worker gives none.
  * @param {{ notifications?: boolean, fromApp?: boolean }} [extras]
  * @returns {Promise<URL | null>}
  */
 async function requestPageMove({ notifications = false, fromApp = false } = {}) {
-  try {
-    const response = await fetch("access/move", { method: "POST" });
-    if (!response.ok) return null;
-    const { address } = await response.json();
-    const choices = readCarriedChoices();
-    return buildCarriedAddress(address, {
-      at: Date.now(),
-      choices,
-      icon: null,
-      notifications,
-      fromApp,
-    });
-  } catch {
-    return null;
-  }
+  const address = await requestHandoffAddress("access/move");
+  return address && carryChoicesTo(address, { notifications, fromApp, reAdd: false });
+}
+
+/**
+ * This page's own address for the Home Screen app to add again from Safari, carrying its choices,
+ * signed in by a handoff where the Worker gives one, and asking for the code where it doesn't.
+ * @param {{ notifications: boolean }} extras
+ * @returns {Promise<URL>}
+ */
+async function requestReAdd({ notifications }) {
+  const address =
+    (await requestHandoffAddress("access/handoff")) ?? `${location.origin}${location.pathname}`;
+  return carryChoicesTo(address, { notifications, fromApp: true, reAdd: true });
 }
 
 // A browser at the old address leaves for the new one, and stays where it is without one. The
