@@ -8,7 +8,7 @@ import { createHighlightsUpdater } from "../worker/src/highlights-updater.js";
 import { nameScoreboardRequest, nameSummaryRequest } from "../worker/src/adapters/lead.js";
 import { assertErrorAnswer } from "../../../tests/error-answer.js";
 import { createDocs, createJobStorage } from "../../../tests/job-context.js";
-import { saveEspnEvent } from "./espn-events.js";
+import { saveEspnEvent } from "./game-ledger.js";
 
 // Fever at Aces, Game 3 of the first round, which the Aces won 94-83, as ESPN had it the next week.
 const RECORDED = JSON.parse(

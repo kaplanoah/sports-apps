@@ -55,7 +55,7 @@ const SCOREBOARD_REUSE_MS = 15000;
 
 /**
  * Reads ESPN's summary of a game, finding its event by the store's ESPN association with the game,
- * or, without one, on a briefly reused day scoreboard.
+ * or, without one or while the ledger fails, on a briefly reused day scoreboard.
  * @param {{ fetchImpl?: (input: string, init: object) => Promise<Response>, identityLookup?: ReturnType<typeof import("../../../../../shared/worker/identity.js").createIdentityLookup> | null }} [options]
  */
 export function createEspnGameReader({
@@ -68,10 +68,23 @@ export function createEspnGameReader({
     () => Date.now(),
   );
 
+  /**
+   * The game's ESPN event by its association in the ledger, or null without one or while the
+   * ledger fails, either of which leaves the day's scoreboard to find it.
+   * @param {string | undefined} gameId
+   */
+  async function readAssociatedEventId(gameId) {
+    if (!gameId || !identityLookup) return null;
+    try {
+      return (await identityLookup.readVendorId("game", ESPN_VENDOR, gameId)) ?? null;
+    } catch {
+      return null;
+    }
+  }
+
   /** @param {{ id?: string, away: string, home: string, start: string }} game */
   async function findGameEventId(game) {
-    const associated =
-      game.id && (await identityLookup?.readVendorId("game", ESPN_VENDOR, game.id));
+    const associated = await readAssociatedEventId(game.id);
     if (associated) return associated;
     const scoreboard = await loadDay(formatGameDay(game.start));
     return findEventId(scoreboard, game);

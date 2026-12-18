@@ -8,7 +8,7 @@ import { describeBoxScore, nameBoxScoreRequest } from "../worker/src/adapters/bo
 import { nameScoreboardRequest, nameSummaryRequest } from "../worker/src/adapters/lead.js";
 import { createWatchedGameLoader } from "../worker/src/watched-games.js";
 import { readPlayerIndex } from "./player-fixtures.js";
-import { saveEspnEvent } from "./espn-events.js";
+import { saveEspnEvent } from "./game-ledger.js";
 
 const GAMES = JSON.parse(
   readFileSync(`${import.meta.dirname}/fixtures/2026-10-01-games.json`, "utf8"),
@@ -86,6 +86,18 @@ test("a live game's lead reads the summary of the ESPN event the ledger names, w
     [...reads].sort(),
     [nameBoxScoreRequest(ID), nameSummaryRequest(LEAD.eventId)].sort(),
   );
+});
+
+test("while the ledger fails, a live game's lead finds its ESPN event on the day's scoreboard", async () => {
+  const identityLookup = {
+    readVendorId: async () => {
+      throw new Error("Identity ledger unavailable");
+    },
+  };
+  const { reads, loadWatchedGame } = createLoader({ identityLookup });
+  const details = await loadWatchedGame(ID, createSnapshot("live"), null, async () => null);
+  assert.equal(details.lead.periods, 5);
+  assert.ok(reads.includes(nameScoreboardRequest(LEAD.game.start)));
 });
 
 test("a team's nearest game is watched like a playoff game", async () => {

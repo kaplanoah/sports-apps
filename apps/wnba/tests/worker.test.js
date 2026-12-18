@@ -23,7 +23,7 @@ import { ESPN_MONTH_READ_MS } from "../../../shared/worker/espn-months.js";
 import { trimNetworkAnswer } from "../../../shared/worker/espn-adapter.js";
 import { ESPN, readAfternoonEspn, SEP_30 } from "./espn-fixtures.js";
 import { moveScheduleToNextSeason } from "./next-season-fixtures.js";
-import { saveEspnEvent } from "./espn-events.js";
+import { saveEspnEvent } from "./game-ledger.js";
 import { nameSchedulePath } from "../../../shared/page/store-path.js";
 import {
   createMemoryStorage,
@@ -968,12 +968,12 @@ for (const oldMonth of OLD_MONTHS)
       const { ctx } = createDurableObjectContext();
       const store = new SeasonStore(ctx, {}, { now: () => now });
       await store.saveSeason(updated);
-      const matches = (await listEspnEvents(store, updated)).filter((match) =>
-        eventIds.has(match.eventId),
+      const events = (await listEspnEvents(store, updated)).filter((event) =>
+        eventIds.has(event.eventId),
       );
-      assert.ok(matches.length > 0);
-      for (const match of matches)
-        assert.equal(await store.identities.lookup.read("game", "espn", match.eventId), match.id);
+      assert.ok(events.length > 0);
+      for (const event of events)
+        assert.equal(await store.identities.lookup.read("game", "espn", event.eventId), event.id);
       const completedReads = countMonthReads();
       now += 24 * HOUR_MS;
       await restart().loadSnapshot(2026, { verify: true });
@@ -1026,7 +1026,7 @@ test("a game that ends has the slow feeds read again at once, and once more ten 
 });
 
 for (const isKept of [false, true]) {
-  test(`a game ending reuses a ${isKept ? "persisted" : "new"} ESPN match`, async () => {
+  test(`a game ending reuses ${isKept ? "the ledger's" : "a new"} ESPN event`, async () => {
     const live = structuredClone(AFTERNOON.responses.scoreboard);
     Object.assign(live.scoreboard.games[0], { gameStatus: 2, gameStatusText: "Q4 0:30" });
     const start = live.scoreboard.games[0].gameTimeUTC;
@@ -1452,26 +1452,26 @@ test("the snapshot loader keeps retry deadlines and saves ESPN associations toge
     assert.equal(snapshot.nextReadAt, NOW + FAILED_FEED_WAIT_MS);
     assert.ok(snapshot.identityRecords.records.length > 0);
     await store.saveSeason(snapshot);
-    const matches = await listEspnEvents(store, snapshot);
-    assert.ok(matches.length > 0);
-    for (const match of matches) {
-      assert.ok(eventIds.has(match.eventId));
-      assert.equal(await store.identities.lookup.read("game", "espn", match.eventId), match.id);
-      assert.ok(snapshot.games.concat(snapshot.nearestGames).some((game) => game.id === match.id));
+    const events = await listEspnEvents(store, snapshot);
+    assert.ok(events.length > 0);
+    for (const event of events) {
+      assert.ok(eventIds.has(event.eventId));
+      assert.equal(await store.identities.lookup.read("game", "espn", event.eventId), event.id);
+      assert.ok(snapshot.games.concat(snapshot.nearestGames).some((game) => game.id === event.id));
     }
-    const [match] = matches;
+    const [event] = events;
     const reads = [];
     const reader = createEspnGameReader({
       fetchImpl: async (url) => {
         reads.push(url);
-        return Response.json({ id: match.eventId });
+        return Response.json({ id: event.eventId });
       },
       identityLookup: store.identities.lookup,
     });
-    assert.deepEqual(await reader.fetchSummary(match), {
-      id: match.eventId,
+    assert.deepEqual(await reader.fetchSummary(event), {
+      id: event.eventId,
     });
-    assert.deepEqual(reads, [nameSummaryRequest(match.eventId)]);
+    assert.deepEqual(reads, [nameSummaryRequest(event.eventId)]);
   }
 });
 
@@ -1485,10 +1485,10 @@ test("live snapshot identity records use existing ESPN answers and isolate malfo
   const { ctx } = createDurableObjectContext();
   const store = new SeasonStore(ctx, {}, { now: () => NOW });
   await store.saveSeason(snapshot);
-  const matches = await listEspnEvents(store, snapshot);
-  assert.ok(matches.length > 0);
-  for (const match of matches)
-    assert.ok(snapshot.identityRecords.records.some((record) => record.id === match.eventId));
+  const events = await listEspnEvents(store, snapshot);
+  assert.ok(events.length > 0);
+  for (const event of events)
+    assert.ok(snapshot.identityRecords.records.some((record) => record.id === event.eventId));
   const before = league.reads.length;
   await loader.loadSnapshot(2026);
   assert.equal(league.reads.length, before);

@@ -136,7 +136,7 @@ const LEAGUES = [
   },
 ];
 
-test("ingested ESPN matches survive a store restart and avoid another scoreboard lookup", async () => {
+test("ingested ESPN associations survive a store restart and avoid another scoreboard lookup", async () => {
   const lead = readFixture("wnba", "2026-10-01-espn-lead.json");
   const afternoon = readFixture("wnba", "2026-09-30-afternoon.json");
   const game = {

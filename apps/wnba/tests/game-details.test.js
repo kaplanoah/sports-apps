@@ -22,9 +22,8 @@ import {
 import { assertErrorAnswer } from "../../../tests/error-answer.js";
 import { readPlayerIndex } from "./player-fixtures.js";
 import { isMintedId, nameSchedulePath } from "../../../shared/page/store-path.js";
-import { createIdentityDocuments } from "../../../shared/worker/identity-documents.js";
 import { identityPolicy } from "../worker/src/identity-policy.js";
-import { createDurableObjectContext } from "../../../tests/durable-object-context.js";
+import { createLedger, saveGameAssociations } from "./game-ledger.js";
 import { createJobStorage } from "../../../tests/job-context.js";
 
 const GAMES = JSON.parse(
@@ -771,23 +770,18 @@ const MINTED_ACES_AT_FEVER = "g_5f2a9c41d07e";
  *   fixture game, by the league's ID, and how a vendor names it
  */
 async function mintGameIds(names) {
-  const { ctx } = createDurableObjectContext();
-  const identities = createIdentityDocuments(ctx.storage, identityPolicy);
-  await identities.lookup.save(
-    names.map(({ game, vendor, vendorId, internalId }) => {
-      const { away, home, start } = TEAMS[game];
-      return {
-        type: "game",
-        vendor,
-        vendorId,
-        internalId,
-        facts: { id: internalId, away, home, start, season: 2026, isCupFinal: false },
-        evidence: { method: "existing-id" },
-      };
-    }),
+  const ledger = createLedger();
+  await saveGameAssociations(
+    ledger.lookup,
+    names.map(({ game, vendor, vendorId, internalId }) => ({
+      internalId,
+      vendor,
+      vendorId,
+      game: TEAMS[game],
+    })),
   );
-  await ctx.storage.put(nameIdentityModeKey(identityPolicy.league), "internal");
-  return { recordIds: identities.recordIds, lookup: identities.lookup };
+  await ledger.storage.put(nameIdentityModeKey(identityPolicy.league), "internal");
+  return { recordIds: ledger.recordIds, lookup: ledger.lookup };
 }
 
 /**

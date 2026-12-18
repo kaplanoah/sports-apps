@@ -11,7 +11,7 @@ import { createLeadServer } from "../worker/src/lead.js";
 import { nameScoreboardRequest, nameSummaryRequest } from "../worker/src/adapters/lead.js";
 import { createDocs, createJobStorage } from "../../../tests/job-context.js";
 import { readPlayerIndex } from "./player-fixtures.js";
-import { saveEspnEvent } from "./espn-events.js";
+import { saveEspnEvent } from "./game-ledger.js";
 
 const GAMES = JSON.parse(
   readFileSync(`${import.meta.dirname}/fixtures/2026-10-01-games.json`, "utf8"),

@@ -3,6 +3,7 @@ import { trimNetworkAnswer, readIdentityGames } from "../shared/worker/espn-adap
 import { normalizeGame as normalizeMlbGame } from "../apps/mlb/worker/src/adapters/feed-games.js";
 import { describeEspnBoxScore } from "../apps/wnba/worker/src/adapters/espn-box-score.js";
 import { readPlayerIndex } from "../apps/wnba/tests/player-fixtures.js";
+import { saveGameAssociations } from "../apps/wnba/tests/game-ledger.js";
 import { RequestBudgetExhausted } from "../shared/worker/request-budget.js";
 import test from "node:test";
 import assert from "node:assert/strict";
@@ -1499,21 +1500,14 @@ test("WNBA new ESPN links wait for ledger recovery while established ESPN associ
   const { ctx } = createDurableObjectContext();
   const store = new WnbaStore(ctx, {});
   const previousId = "1022500001";
-  const facts = {
-    season: 2025,
-    isCupFinal: false,
-    away: "A",
-    home: "B",
-    start: "2025-06-01T18:00:00Z",
-  };
-  await store.identities.lookup.save(
+  const previousGame = { season: 2025, away: "A", home: "B", start: "2025-06-01T18:00:00Z" };
+  await saveGameAssociations(
+    store.identities.lookup,
     ["wnba", "espn"].map((vendor) => ({
-      type: "game",
       internalId: previousId,
       vendor,
       vendorId: vendor === "espn" ? "old-event" : previousId,
-      facts,
-      evidence: { method: "existing-id" },
+      game: previousGame,
     })),
   );
   const readEspnEvent = (/** @type {string} */ id) =>
@@ -1529,7 +1523,7 @@ test("WNBA new ESPN links wait for ledger recovery while established ESPN associ
   assert.ok((await store.saveSeason(update)).snapshot);
   assert.ok(await store.docs.read("seasons/2026"));
   restore();
-  assert.notEqual(await readEspnEvent(game.id), "new-event");
+  assert.equal(await readEspnEvent(game.id), undefined);
   assert.equal(await readEspnEvent(previousId), "old-event");
   assert.ok((await store.saveSeason(update)).snapshot);
   assert.equal(await readEspnEvent(game.id), "new-event");
