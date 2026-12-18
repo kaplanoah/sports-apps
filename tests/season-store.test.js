@@ -11,7 +11,7 @@ import { nameCountKey } from "../shared/worker/background-job.js";
 import { createDurableObjectContext, fireNextAlarm } from "./durable-object-context.js";
 import { createClaudeService } from "../services/claude/worker/src/service.js";
 import { identityPolicy as wnbaIdentityPolicy } from "../apps/wnba/worker/src/identity-policy.js";
-import { nameIdentityModeKey } from "../shared/worker/identity.js";
+import { IDENTITY_MIGRATION_KEY, nameIdentityModeKey } from "../shared/worker/identity.js";
 import { keep } from "../shared/worker/identity-migration.js";
 
 const ORIGIN = "https://app.example";
@@ -145,15 +145,18 @@ test("every reader a store with a ledger builds names a record by its minted ID 
 /**
  * A store that keeps its WNBA records under minted IDs and one record only its league knows.
  * @param {"vendor" | "internal" | undefined} storeIdMode
+ * @param {{ release?: string, stored?: Record<string, unknown> }} [options]
  */
-async function createMovingStore(storeIdMode) {
+async function createMovingStore(storeIdMode, { release, stored = {} } = {}) {
   const context = createDurableObjectContext();
   await context.ctx.storage.put({
     [nameIdentityModeKey("wnba")]: "internal",
     "lineups/2026": { starters: [] },
+    ...stored,
   });
   const Store = createSeasonStore({
     ...QUIET_LEAGUE,
+    release,
     identity: { ...wnbaIdentityPolicy, storeIdMode },
     recordRenames: [{ matches: (key) => key.startsWith("lineups/"), rename: keep }],
   });
@@ -170,10 +173,29 @@ test("a store moves its records to its league's ID mode, by its league's renames
   const { migration } = await store.identities.readStatus();
   assert.deepEqual(migration, {
     target: "vendor",
+    release: null,
     startedAt: new Date(NOW).toISOString(),
     migratedAt: new Date(NOW).toISOString(),
     changed: 1,
   });
+});
+
+test("a store on a new release moves its records at once, past the refusal an earlier release saved", async () => {
+  const refusal = {
+    target: "vendor",
+    release: "old-commit",
+    refusal: "unknown-record",
+    at: new Date(NOW - 60_000).toISOString(),
+    retryAt: new Date(NOW + 60_000).toISOString(),
+  };
+  const { context, store } = await createMovingStore("vendor", {
+    release: "new-commit",
+    stored: { [IDENTITY_MIGRATION_KEY]: refusal },
+  });
+
+  assert.equal(context.stored.get(nameIdentityModeKey("wnba")), "vendor");
+  const { migration } = await store.identities.readStatus();
+  assert.equal(migration.release, "new-commit");
 });
 
 test("a store whose league names no ID mode to move to leaves its records as they are", async () => {

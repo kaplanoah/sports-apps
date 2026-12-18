@@ -21,6 +21,7 @@ const OTHER_GAME = "1022600002";
 const UNKNOWN_GAME = "1022699999";
 const PLAYER = "1642286";
 const READ_AT = "2026-06-01T20:00:00.000Z";
+const RELEASE = "abc1234";
 
 const nameEntityKey = (type, id) => `${nameIdentityEntityPrefix(LEAGUE, type)}${id}`;
 const nameVendorKey = (type, vendorId) => `identity:vendor:${LEAGUE}:${LEAGUE}:${type}:${vendorId}`;
@@ -89,6 +90,7 @@ function moveStore(context, target, options = {}) {
     vendor: LEAGUE,
     target,
     rules: [GAME_DOCUMENTS, ...STORE_RECORD_RENAMES],
+    release: RELEASE,
     isCovered: async () => true,
     now: () => NOW,
     ...options,
@@ -231,6 +233,7 @@ test("a move to minted IDs waits for the ledger's coverage, moving nothing until
 
   assert.deepEqual(marker, {
     target: "internal",
+    release: RELEASE,
     refusal: "coverage",
     at: new Date(NOW).toISOString(),
     retryAt: new Date(NOW + HOUR_MS).toISOString(),
@@ -252,7 +255,11 @@ test("a store already in the mode a move enters stays as it is", async () => {
 });
 
 test("a move a crash left unfinished waits a day rather than trying again at once", async () => {
-  const started = { target: "internal", startedAt: new Date(NOW - 1000).toISOString() };
+  const started = {
+    target: "internal",
+    release: RELEASE,
+    startedAt: new Date(NOW - 1000).toISOString(),
+  };
   const context = seedStore({ [IDENTITY_MIGRATION_KEY]: started });
   const records = listRecords(context.stored);
 
@@ -261,6 +268,50 @@ test("a move a crash left unfinished waits a day rather than trying again at onc
   assert.equal(marker.refusal, "unfinished");
   assert.equal(marker.retryAt, new Date(NOW + 24 * HOUR_MS).toISOString());
   assert.deepEqual(listRecords(context.stored), records);
+});
+
+test("a refused move tries again as soon as another release runs, but not on the release it refused", async () => {
+  const context = seedStore({ "lineups/2026": {} });
+  const refused = await moveStore(context, "internal");
+  assert.deepEqual(
+    { release: refused.release, refusal: refused.refusal },
+    { release: RELEASE, refusal: "unknown-record" },
+  );
+  const lineups = { matches: (key) => key.startsWith("lineups/"), rename: keep };
+  const fixed = { rules: [lineups, GAME_DOCUMENTS, ...STORE_RECORD_RENAMES] };
+
+  assert.equal(await moveStore(context, "internal", fixed), null);
+  const moved = await moveStore(context, "internal", { ...fixed, release: "def5678" });
+
+  assert.deepEqual(
+    { release: moved.release, migratedAt: moved.migratedAt },
+    { release: "def5678", migratedAt: new Date(NOW).toISOString() },
+  );
+});
+
+test("a refusal saved before moves named their release waits for none", async () => {
+  const context = seedStore({
+    [IDENTITY_MIGRATION_KEY]: {
+      target: "internal",
+      refusal: "unknown-record",
+      kinds: ["news/feed"],
+      at: new Date(NOW - HOUR_MS).toISOString(),
+      retryAt: new Date(NOW + 23 * HOUR_MS).toISOString(),
+    },
+  });
+
+  assert.ok((await moveStore(context, "internal")).migratedAt);
+});
+
+test("a move a crash left unfinished on an earlier release tries again at once", async () => {
+  const started = {
+    target: "internal",
+    release: "def5678",
+    startedAt: new Date(NOW - 1000).toISOString(),
+  };
+  const context = seedStore({ [IDENTITY_MIGRATION_KEY]: started });
+
+  assert.ok((await moveStore(context, "internal")).migratedAt);
 });
 
 /**
@@ -560,6 +611,7 @@ test("a failed write is saved and thrown", async () => {
       vendor: LEAGUE,
       target: "internal",
       rules: STORE_RECORD_RENAMES,
+      release: RELEASE,
       isCovered: async () => true,
       now: () => NOW,
     }),

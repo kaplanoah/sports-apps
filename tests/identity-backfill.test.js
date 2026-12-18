@@ -301,7 +301,7 @@ test("unrelated releases preserve current coverage while an older identity write
   const harness = createMeasuredContext();
   const createStore = async (release) => {
     const Store = createSeasonStore({
-      identity: identityPolicy,
+      identity: { ...identityPolicy, storeIdMode: undefined },
       release,
       createLoadSnapshot: () => async () => ({ season: 2026 }),
       loadCurrentSnapshot: async () => ({ season: 2026 }),
