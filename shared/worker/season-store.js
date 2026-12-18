@@ -394,7 +394,7 @@ export function createSeasonStore(league) {
       const rules = [...leagueRenames, ...STORE_RECORD_RENAMES];
       this.ctx.blockConcurrencyWhile(() =>
         this.identities
-          .migrateStoreIds(target, rules)
+          .migrateStoreIds({ target, rules, release })
           .catch((error) => console.error("The store's records kept their IDs", error)),
       );
     }

@@ -681,15 +681,18 @@ export function createIdentityDocuments(storage, policy, now = Date.now) {
   }
 
   /**
-   * @param {"vendor" | "internal"} target
-   * @param {import("./identity-migration.js").StoreRecordRename[]} rules
+   * @param {object} move
+   * @param {"vendor" | "internal"} move.target
+   * @param {import("./identity-migration.js").StoreRecordRename[]} move.rules
+   * @param {string | null} move.release the commit the Worker was built from
    */
-  const moveStoreIds = (target, rules) =>
+  const moveStoreIds = ({ target, rules, release }) =>
     migrateStoreIds(storage, {
       league: policy.league,
       vendor: policy.vendor,
       target,
       rules,
+      release,
       isCovered,
       now,
     });

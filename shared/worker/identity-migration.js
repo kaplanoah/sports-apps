@@ -348,30 +348,39 @@ async function moveRecords(transaction, { league, vendor, target, rules, marker,
 
 /**
  * Moves a store's records to the target ID mode, once, recording in the ledger how it went. A
- * move to minted IDs waits for the ledger's coverage, and a refused one tries again later; each
- * refusal leaves every record as it was. A failure, a rename's bug or storage's, is saved as a
- * refusal and its error thrown, so the store logs it.
+ * move to minted IDs waits for the ledger's coverage, and a refused one tries again later, or as
+ * soon as another release runs, since a release is what changes a refusal's cause; each refusal
+ * leaves every record as it was. A failure, a rename's bug or storage's, is saved as a refusal and
+ * its error thrown, so the store logs it.
  * @param {any} storage
  * @param {object} move
  * @param {string} move.league
  * @param {string} move.vendor the league's own vendor, whose IDs the store keeps in vendor mode
  * @param {"vendor" | "internal"} move.target
  * @param {StoreRecordRename[]} move.rules every stored record's rename, the first match taking it
+ * @param {string | null} move.release the commit the Worker was built from, or null outside a
+ *   deploy
  * @param {() => Promise<boolean>} move.isCovered whether the ledger covers every stored record
  * @param {() => number} move.now
  */
-export async function migrateStoreIds(storage, { league, vendor, target, rules, isCovered, now }) {
+export async function migrateStoreIds(
+  storage,
+  { league, vendor, target, rules, release, isCovered, now },
+) {
   const mode = (await storage.get(nameIdentityModeKey(league))) ?? "vendor";
   if (mode === target) return null;
   const marker = (await storage.get(IDENTITY_MIGRATION_KEY)) ?? null;
   const at = now();
-  if (marker?.target === target && at < Date.parse(marker.retryAt ?? "")) return null;
-  if (marker?.target === target && !marker.migratedAt && !marker.refusal)
-    return saveRefusal(storage, target, new MigrationRefusal("unfinished"), at, REFUSAL_RETRY_MS);
+  const attempt = { target, release, at };
+  if (isSavedByThisRelease(marker, attempt)) {
+    if (at < Date.parse(marker.retryAt ?? "")) return null;
+    if (!marker.migratedAt && !marker.refusal)
+      return saveRefusal(storage, attempt, new MigrationRefusal("unfinished"), REFUSAL_RETRY_MS);
+  }
   if (target === "internal" && !(await isCovered()))
-    return saveRefusal(storage, target, new MigrationRefusal("coverage"), at, COVERAGE_RETRY_MS);
+    return saveRefusal(storage, attempt, new MigrationRefusal("coverage"), COVERAGE_RETRY_MS);
 
-  const started = { target, startedAt: new Date(at).toISOString() };
+  const started = { target, release, startedAt: new Date(at).toISOString() };
   await storage.put(IDENTITY_MIGRATION_KEY, started);
   try {
     return await storage.transaction((transaction) =>
@@ -379,19 +388,35 @@ export async function migrateStoreIds(storage, { league, vendor, target, rules, 
     );
   } catch (error) {
     const refusal = error instanceof MigrationRefusal ? error : new MigrationRefusal("failed");
-    const marker = await saveRefusal(storage, target, refusal, at, REFUSAL_RETRY_MS);
+    const marker = await saveRefusal(storage, attempt, refusal, REFUSAL_RETRY_MS);
     if (refusal.reason !== "failed") return marker;
     throw refusal.cause ?? error;
   }
 }
 
 /**
- * @param {any} storage @param {string} target @param {MigrationRefusal} refusal
- * @param {number} at @param {number} retryMs
+ * @typedef {object} MoveAttempt
+ * @property {"vendor" | "internal"} target
+ * @property {string | null} release
+ * @property {number} at
  */
-async function saveRefusal(storage, target, refusal, at, retryMs) {
+
+/**
+ * Whether the move last saved was this release's toward this target, so its wait or its crash
+ * holds this attempt back. One an earlier release saved never does.
+ * @param {any} marker @param {MoveAttempt} attempt
+ */
+const isSavedByThisRelease = (marker, { target, release }) =>
+  marker?.target === target && (marker.release ?? null) === release;
+
+/**
+ * @param {any} storage @param {MoveAttempt} attempt @param {MigrationRefusal} refusal
+ * @param {number} retryMs
+ */
+async function saveRefusal(storage, { target, release, at }, refusal, retryMs) {
   const marker = {
     target,
+    release,
     refusal: refusal.reason,
     ...(refusal.kinds.length ? { kinds: refusal.kinds } : {}),
     at: new Date(at).toISOString(),

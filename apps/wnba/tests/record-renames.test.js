@@ -99,6 +99,7 @@ async function moveToMintedIds(storage) {
     vendor: "wnba",
     target: "internal",
     rules: RULES,
+    release: null,
     isCovered: async () => true,
     now: () => Date.parse(retryAt),
   });
