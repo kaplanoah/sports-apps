@@ -757,6 +757,9 @@ function placeList(putBackDay) {
   markStuck();
   const top = findTopDay();
   if (top && !isStillHeld()) chooseDay(top, "instant");
+  // Days drawn before the chosen one, as when the whole schedule arrives after the record, move
+  // its date away under a strip that stays where it was, unless a finger left the strip elsewhere.
+  if (!isStripSwiped) bringBackChosenCell("instant");
   noteAnchor();
 }
 

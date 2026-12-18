@@ -207,7 +207,9 @@ async function leaveListOn(page, { today, shownDay }) {
  */
 async function expectListOn(page, day) {
   await expectWholeSeason(page);
-  await expect(page.locator("#seasonGames .day-cell.is-chosen")).toHaveAttribute("data-day", day);
+  const chosen = page.locator("#seasonGames .day-cell.is-chosen");
+  await expect(chosen).toHaveAttribute("data-day", day);
+  await expect(chosen).toBeInViewport();
   await expect(page.locator(`#seasonGames .listed-day[data-day="${day}"]`)).toBeInViewport();
 }
 
