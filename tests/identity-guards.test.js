@@ -379,7 +379,7 @@ test("a dispute committed while canonical publication waits prevents the stale w
 });
 
 for (const configured of [false, true]) {
-  test(`store identity context is ${configured ? "shared" : "null"} for snapshots, details and background jobs`, async () => {
+  test(`store identity context is ${configured ? "shared" : "null"} for snapshots, details, watched games and background jobs`, async () => {
     const harness = createDurableObjectContext();
     const continuations = [];
     harness.ctx.waitUntil = (work) => continuations.push(work);
@@ -398,6 +398,10 @@ for (const configured of [false, true]) {
       listNotifications: () => [],
       createReadDetail: (context) => {
         seen.detail = context.identityLookup;
+        return async () => null;
+      },
+      createLoadDetails: (context) => {
+        seen.watched = context.identityLookup;
         return async () => null;
       },
       backgroundJobs: {
@@ -423,7 +427,7 @@ for (const configured of [false, true]) {
     await store.alarm();
     await Promise.all(continuations);
     const expected = store.identities?.lookup ?? null;
-    for (const context of ["snapshot", "detail", "job", "history"])
+    for (const context of ["snapshot", "detail", "watched", "job", "history"])
       assert.equal(seen[context], expected, context);
     if (expected) {
       await seen.snapshot.save([ASSOCIATION]);
