@@ -12,6 +12,7 @@ import { nameStoredFeedKey } from "./feed-keeper.js";
 import { createIdentityDocuments } from "./identity-documents.js";
 import { LEAGUE_RECORD_IDS } from "./identity.js";
 import { STORE_RECORD_RENAMES } from "./store-record-renames.js";
+import { isSavedByRelease } from "./saved-release.js";
 import {
   createRequestBudget,
   RequestBudgetExhausted,
@@ -285,7 +286,7 @@ export function createSeasonStore(league) {
     league.listFeedFailures ?? ((/** @type {Snapshot} */ snapshot) => snapshot.failures ?? {});
 
   /** @param {{ release?: string | null } | undefined} schedule */
-  const isFromEarlierRelease = (schedule) => !!schedule && (schedule.release ?? null) !== release;
+  const isFromEarlierRelease = (schedule) => !!schedule && !isSavedByRelease(schedule, release);
 
   return class SeasonStore {
     constructor(

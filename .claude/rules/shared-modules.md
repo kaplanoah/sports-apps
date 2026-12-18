@@ -256,6 +256,7 @@ Pages link these before their own stylesheet, and theme them with the tokens the
 - `services.js`: the services an app may bind, and each one's binding name
 - `season-store.js`: the store's Durable Object, which each app's store hands its league
 - `background-job.js`: per-store jobs, saved documents, and past-season retry attempts
+- `saved-release.js`: whether state a store saved came from the release now running
 - `storage-batches.js`: putting and deleting more keys than a store's storage takes in one call, a batch at a time
 - `job-status.js`: run status and named feed-failure reporting
 - `upstream.js`: reading a league's feeds, how long the edge keeps live scores, and reusing a recent load

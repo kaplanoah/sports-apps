@@ -9,6 +9,7 @@ import { isMintedId, isRecordId, isStoreDocumentPath } from "../page/store-path.
 import { nameProvenanceKey, renamePartOrigins } from "./part-provenance.js";
 import { IDENTITY_TYPES } from "./sports-schema.js";
 import { deleteInBatches, putInBatches } from "./storage-batches.js";
+import { isSavedByRelease } from "./saved-release.js";
 import {
   IDENTITY_MIGRATION_KEY,
   IDENTITY_PREFIX,
@@ -407,7 +408,7 @@ export async function migrateStoreIds(
  * @param {any} marker @param {MoveAttempt} attempt
  */
 const isSavedByThisRelease = (marker, { target, release }) =>
-  marker?.target === target && (marker.release ?? null) === release;
+  marker?.target === target && isSavedByRelease(marker, release);
 
 /**
  * @param {any} storage @param {MoveAttempt} attempt @param {MigrationRefusal} refusal
