@@ -2,6 +2,7 @@ import { createHighlightsJob } from "../../../../shared/worker/highlights-job.js
 import { readCurrentSeason } from "../../../../shared/worker/store-reads.js";
 import { listStoredGames } from "./store-docs.js";
 import { createHighlightsReader, nameHighlightsKey } from "./adapters/highlights.js";
+import { createEspnGameReader } from "./adapters/lead.js";
 
 // Keeps each of the current season's finals' highlights, as the shared job reads them over the
 // hours after each game (highlights-job.js). A game from a season before is read on a tap.
@@ -28,15 +29,17 @@ export function createHighlightsUpdater() {
     listFinals: listCurrentFinals,
     gameLengthMs: GAME_LENGTH_MS,
     readHighlights: async (context, game) => ({
-      highlights: await createHighlightsReader({ fetchImpl: context.fetchImpl })(
-        {
-          id: game.id,
-          away: game.away.team,
-          home: game.home.team,
-          start: game.start,
-        },
-        context.docs.read,
-      ),
+      highlights: await createHighlightsReader({
+        espnGames: createEspnGameReader({
+          fetchImpl: context.fetchImpl,
+          identityLookup: context.identityLookup,
+        }),
+      })({
+        id: game.id,
+        away: game.away.team,
+        home: game.home.team,
+        start: game.start,
+      }),
       isFinished: true,
     }),
     nameKey: nameHighlightsKey,

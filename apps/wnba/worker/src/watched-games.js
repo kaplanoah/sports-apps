@@ -6,13 +6,14 @@ import { createEspnGameReader, describeGameLead } from "./adapters/lead.js";
 // whose final box score is saved needs no more. A read that fails keeps what was saved.
 
 /**
- * @param {{ recordIds: import("../../../../shared/worker/identity.js").RecordIds, fetchImpl?: (input: string, init: object) => Promise<Response> }} options
+ * @param {{ recordIds: import("../../../../shared/worker/identity.js").RecordIds, identityLookup: ReturnType<typeof import("../../../../shared/worker/identity.js").createIdentityLookup> | null, fetchImpl?: (input: string, init: object) => Promise<Response> }} options
  */
 export function createWatchedGameLoader({
   recordIds,
+  identityLookup,
   fetchImpl = (input, init) => fetch(input, init),
 }) {
-  const espnGames = createEspnGameReader({ fetchImpl });
+  const espnGames = createEspnGameReader({ fetchImpl, identityLookup });
   const readBoxScore = createBoxScoreReader({ recordIds, fetchImpl, espnGames });
 
   /**
@@ -25,7 +26,7 @@ export function createWatchedGameLoader({
     const game = [...snapshot.games, ...snapshot.nearestGames].find((each) => each.id === id);
     if (!game || game.state === "pre" || stored?.boxScore?.state === "final") return null;
     const teams = { away: game.away.team, home: game.home.team, start: game.start };
-    const summary = espnGames.fetchSummary({ id: game.id, ...teams }, readDoc);
+    const summary = espnGames.fetchSummary({ id: game.id, ...teams });
     const [boxScore, lead] = await Promise.all([
       readBoxScore(
         { id, season: game.season, isCupFinal: game.isCupFinal, ...teams },

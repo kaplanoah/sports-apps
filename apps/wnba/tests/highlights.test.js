@@ -8,6 +8,7 @@ import { createHighlightsUpdater } from "../worker/src/highlights-updater.js";
 import { nameScoreboardRequest, nameSummaryRequest } from "../worker/src/adapters/lead.js";
 import { assertErrorAnswer } from "../../../tests/error-answer.js";
 import { createDocs, createJobStorage } from "../../../tests/job-context.js";
+import { saveEspnEvent } from "./game-ledger.js";
 
 // Fever at Aces, Game 3 of the first round, which the Aces won 94-83, as ESPN had it the next week.
 const RECORDED = JSON.parse(
@@ -114,7 +115,12 @@ test("the route turns away an ask that names no game, and says when ESPN doesn't
   assert.match(await assertErrorAnswer(refused, 502, "upstream_error"), /^Couldn't read ESPN: /);
 });
 
-test("the store's job reads each of the season's finals in ESPN's scoreboard and summary, and saves its highlights", async () => {
+/**
+ * Runs the store's highlights job over a season with one final and one game still to play, with
+ * the store's identity ledger, and says what it asked ESPN for and saved.
+ * @param {any} identityLookup
+ */
+async function runHighlightsJob(identityLookup) {
   const schedule = {
     games: [
       {
@@ -135,20 +141,30 @@ test("the store's job reads each of the season's finals in ESPN's scoreboard and
   };
   const docs = createDocs({ "live/current": { season: 2026 }, [nameSchedulePath(2026)]: schedule });
   const espn = createEspnFetch();
-
   await createHighlightsUpdater().updateStore(
     /** @type {any} */ ({
       docs,
       storage: createJobStorage(),
       env: {},
+      identityLookup,
       fetchImpl: espn.fetchImpl,
       now: () => Date.parse("2026-10-08T12:00:00Z"),
     }),
   );
+  return { requests: espn.requests, saved: docs.stored.get(nameHighlightsKey(GAME.id)) };
+}
 
-  assert.equal(espn.requests.length, 2);
-  assert.deepEqual(
-    docs.stored.get(nameHighlightsKey(GAME.id)),
-    describeHighlights(GAME.id, RECORDED.summary),
-  );
+test("the store's job reads each of the season's finals in ESPN's scoreboard and summary, and saves its highlights", async () => {
+  const { requests, saved } = await runHighlightsJob(null);
+  assert.deepEqual(requests, [
+    nameScoreboardRequest(GAME.start),
+    nameSummaryRequest(RECORDED.eventId),
+  ]);
+  assert.deepEqual(saved, describeHighlights(GAME.id, RECORDED.summary));
+});
+
+test("the store's job reads a final's summary by the ESPN event the ledger names, with no scoreboard", async () => {
+  const { requests, saved } = await runHighlightsJob(await saveEspnEvent(GAME, RECORDED.eventId));
+  assert.deepEqual(requests, [nameSummaryRequest(RECORDED.eventId)]);
+  assert.deepEqual(saved, describeHighlights(GAME.id, RECORDED.summary));
 });

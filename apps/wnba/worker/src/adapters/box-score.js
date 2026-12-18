@@ -155,7 +155,7 @@ export function createBoxScoreReader({
   return async function readBoxScore(
     game,
     readDoc,
-    readSummary = () => espnGames.fetchSummary(game, readDoc),
+    readSummary = () => espnGames.fetchSummary(game),
   ) {
     try {
       return await fetchLeagueBoxScore(game);

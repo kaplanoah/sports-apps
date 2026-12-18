@@ -23,6 +23,7 @@ import { ESPN_MONTH_READ_MS } from "../../../shared/worker/espn-months.js";
 import { trimNetworkAnswer } from "../../../shared/worker/espn-adapter.js";
 import { ESPN, readAfternoonEspn, SEP_30 } from "./espn-fixtures.js";
 import { moveScheduleToNextSeason } from "./next-season-fixtures.js";
+import { saveEspnEvent } from "./game-ledger.js";
 import { nameSchedulePath } from "../../../shared/page/store-path.js";
 import {
   createMemoryStorage,
@@ -383,14 +384,11 @@ test("the backup and the game sheet keep a day's ESPN scoreboard at the edge as 
     ),
   );
 
-  await createEspnGameReader({ fetchImpl: league.fetchImpl }).fetchSummary(
-    {
-      away,
-      home,
-      start: game.date,
-    },
-    async () => null,
-  );
+  await createEspnGameReader({ fetchImpl: league.fetchImpl }).fetchSummary({
+    away,
+    home,
+    start: game.date,
+  });
 
   const cacheTimes = league.reads
     .filter((read) => read.url === OCT_1)
@@ -906,6 +904,20 @@ test("network listing budgets, failures and finalized answers survive loader res
   assert.equal(recovered.failures.networks, undefined);
 });
 
+/**
+ * Each of a snapshot's games the store's ledger names an ESPN event for, with that event.
+ * @param {InstanceType<typeof SeasonStore>} store
+ * @param {{ games: any[], nearestGames: any[] }} snapshot
+ */
+async function listEspnEvents(store, snapshot) {
+  const events = [];
+  for (const game of [...snapshot.games, ...snapshot.nearestGames]) {
+    const eventId = await store.identities.lookup.readVendorId("game", "espn", game.id);
+    if (eventId) events.push({ ...game, eventId });
+  }
+  return events;
+}
+
 const OLD_MONTHS = [
   { name: "without event IDs", edition: undefined, field: "id" },
   { name: "without ESPN's part of the season", edition: 2, field: "season" },
@@ -956,12 +968,12 @@ for (const oldMonth of OLD_MONTHS)
       const { ctx } = createDurableObjectContext();
       const store = new SeasonStore(ctx, {}, { now: () => now });
       await store.saveSeason(updated);
-      const matches = (await store.docs.list("espnMatches")).filter((match) =>
-        eventIds.has(match.eventId),
+      const events = (await listEspnEvents(store, updated)).filter((event) =>
+        eventIds.has(event.eventId),
       );
-      assert.ok(matches.length > 0);
-      for (const match of matches)
-        assert.equal(await store.identities.lookup.read("game", "espn", match.eventId), match.id);
+      assert.ok(events.length > 0);
+      for (const event of events)
+        assert.equal(await store.identities.lookup.read("game", "espn", event.eventId), event.id);
       const completedReads = countMonthReads();
       now += 24 * HOUR_MS;
       await restart().loadSnapshot(2026, { verify: true });
@@ -1014,7 +1026,7 @@ test("a game that ends has the slow feeds read again at once, and once more ten 
 });
 
 for (const isKept of [false, true]) {
-  test(`a game ending reuses a ${isKept ? "persisted" : "new"} ESPN match`, async () => {
+  test(`a game ending reuses ${isKept ? "the ledger's" : "a new"} ESPN event`, async () => {
     const live = structuredClone(AFTERNOON.responses.scoreboard);
     Object.assign(live.scoreboard.games[0], { gameStatus: 2, gameStatusText: "Q4 0:30" });
     const start = live.scoreboard.games[0].gameTimeUTC;
@@ -1034,10 +1046,9 @@ for (const isKept of [false, true]) {
     const loader = createSnapshotLoader({
       fetchImpl: league.fetchImpl,
       now: () => now,
-      readDoc: async (key) =>
-        isKept && key === "espnMatches/1042600132"
-          ? { away: "ATL", home: "WAS", eventId: "401" }
-          : null,
+      identityLookup: isKept
+        ? await saveEspnEvent({ id: "1042600132", away: "ATL", home: "WAS", start }, "401")
+        : null,
     });
     await loader.loadSnapshot(2026);
 
@@ -1425,12 +1436,11 @@ test("a malformed scoreboard is named before snapshot composition and leaves the
   assert.equal(snapshot.games.length, 28);
 });
 
-test("the snapshot loader keeps retry deadlines and persists ESPN matches together", async () => {
+test("the snapshot loader keeps retry deadlines and saves ESPN associations together", async () => {
   const league = createLeague({ espn: readAfternoonEspn(), refuse: { standings: "error" } });
   const storage = createMemoryStorage();
   const { ctx } = createDurableObjectContext();
   const store = new SeasonStore(ctx, {}, { now: () => NOW });
-  const docs = store.docs;
   const eventIds = new Set(
     Object.values(ESPN_SCOREBOARD.answers).flatMap((answer) =>
       answer.events.map((event) => String(event.id)),
@@ -1442,25 +1452,26 @@ test("the snapshot loader keeps retry deadlines and persists ESPN matches togeth
     assert.equal(snapshot.nextReadAt, NOW + FAILED_FEED_WAIT_MS);
     assert.ok(snapshot.identityRecords.records.length > 0);
     await store.saveSeason(snapshot);
-    const matches = await docs.list("espnMatches");
-    assert.ok(matches.length > 0);
-    for (const match of matches) {
-      assert.ok(eventIds.has(match.eventId));
-      assert.equal(await store.identities.lookup.read("game", "espn", match.eventId), match.id);
-      assert.ok(snapshot.games.concat(snapshot.nearestGames).some((game) => game.id === match.id));
+    const events = await listEspnEvents(store, snapshot);
+    assert.ok(events.length > 0);
+    for (const event of events) {
+      assert.ok(eventIds.has(event.eventId));
+      assert.equal(await store.identities.lookup.read("game", "espn", event.eventId), event.id);
+      assert.ok(snapshot.games.concat(snapshot.nearestGames).some((game) => game.id === event.id));
     }
-    const [match] = matches;
+    const [event] = events;
     const reads = [];
     const reader = createEspnGameReader({
       fetchImpl: async (url) => {
         reads.push(url);
-        return Response.json({ id: match.eventId });
+        return Response.json({ id: event.eventId });
       },
+      identityLookup: store.identities.lookup,
     });
-    assert.deepEqual(await reader.fetchSummary(match, (key) => docs.read(key)), {
-      id: match.eventId,
+    assert.deepEqual(await reader.fetchSummary(event), {
+      id: event.eventId,
     });
-    assert.deepEqual(reads, [nameSummaryRequest(match.eventId)]);
+    assert.deepEqual(reads, [nameSummaryRequest(event.eventId)]);
   }
 });
 
@@ -1474,10 +1485,10 @@ test("live snapshot identity records use existing ESPN answers and isolate malfo
   const { ctx } = createDurableObjectContext();
   const store = new SeasonStore(ctx, {}, { now: () => NOW });
   await store.saveSeason(snapshot);
-  const matches = await store.docs.list("espnMatches");
-  assert.ok(matches.length > 0);
-  for (const match of matches)
-    assert.ok(snapshot.identityRecords.records.some((record) => record.id === match.eventId));
+  const events = await listEspnEvents(store, snapshot);
+  assert.ok(events.length > 0);
+  for (const event of events)
+    assert.ok(snapshot.identityRecords.records.some((record) => record.id === event.eventId));
   const before = league.reads.length;
   await loader.loadSnapshot(2026);
   assert.equal(league.reads.length, before);

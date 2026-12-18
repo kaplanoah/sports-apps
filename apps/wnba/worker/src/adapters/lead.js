@@ -1,6 +1,7 @@
 import { createReusedLoader } from "../../../../../shared/worker/upstream.js";
 import { isRecordId } from "../../../../../shared/page/store-path.js";
 import {
+  ESPN_VENDOR,
   findEventId as findEspnEventId,
   describeBasketballLead,
   nameEspnSummaryRequest,
@@ -10,8 +11,6 @@ import { findTeamCodeByEspnId, TEAMS } from "../../../page/js/teams.js";
 
 import { ESPN_DAY_REQUEST, ESPN_SPORT, formatEspnDay } from "./wnba.js";
 import { fetchEspnDay, fetchEspnJson } from "../wnba.js";
-
-/** @typedef {import("../../../../../shared/worker/store-reads.js").ReadDoc} ReadDoc */
 
 // A live game's plays change with every basket.
 const SUMMARY_CACHE_SECONDS = 15;
@@ -50,28 +49,43 @@ export function readGame(searchParams) {
   return isValid ? { id, away, home, start } : null;
 }
 
-/** @param {string} id */
-export const nameEspnMatchKey = (id) => `espnMatches/${id}`;
-
 export { readEndTime } from "../../../../../shared/worker/espn-adapter.js";
 
 const SCOREBOARD_REUSE_MS = 15000;
 
 /**
- * Reads a saved ESPN match, or finds one from a briefly reused day scoreboard.
- * @param {{ fetchImpl?: (input: string, init: object) => Promise<Response> }} [options]
+ * Reads ESPN's summary of a game, finding its event by the store's ESPN association with the game,
+ * or, without one or while the ledger fails, on a briefly reused day scoreboard.
+ * @param {{ fetchImpl?: (input: string, init: object) => Promise<Response>, identityLookup?: ReturnType<typeof import("../../../../../shared/worker/identity.js").createIdentityLookup> | null }} [options]
  */
-export function createEspnGameReader({ fetchImpl = (input, init) => fetch(input, init) } = {}) {
+export function createEspnGameReader({
+  fetchImpl = (input, init) => fetch(input, init),
+  identityLookup = null,
+} = {}) {
   const loadDay = createReusedLoader(
     (day) => fetchEspnDay(fetchImpl, day),
     SCOREBOARD_REUSE_MS,
     () => Date.now(),
   );
 
-  /** @param {{ id?: string, away: string, home: string, start: string }} game @param {ReadDoc} readDoc */
-  async function findGameEventId(game, readDoc) {
-    const kept = game.id && (await readDoc(nameEspnMatchKey(game.id)));
-    if (kept && kept.away === game.away && kept.home === game.home) return kept.eventId;
+  /**
+   * The game's ESPN event by its association in the ledger, or null without one or while the
+   * ledger fails, either of which leaves the day's scoreboard to find it.
+   * @param {string | undefined} gameId
+   */
+  async function readAssociatedEventId(gameId) {
+    if (!gameId || !identityLookup) return null;
+    try {
+      return (await identityLookup.readVendorId("game", ESPN_VENDOR, gameId)) ?? null;
+    } catch {
+      return null;
+    }
+  }
+
+  /** @param {{ id?: string, away: string, home: string, start: string }} game */
+  async function findGameEventId(game) {
+    const associated = await readAssociatedEventId(game.id);
+    if (associated) return associated;
     const scoreboard = await loadDay(formatGameDay(game.start));
     return findEventId(scoreboard, game);
   }
@@ -80,10 +94,9 @@ export function createEspnGameReader({ fetchImpl = (input, init) => fetch(input,
     /**
      * The game's summary, or null when ESPN has no such game that day.
      * @param {{ id?: string, away: string, home: string, start: string }} game
-     * @param {ReadDoc} readDoc
      */
-    async fetchSummary(game, readDoc) {
-      const eventId = await findGameEventId(game, readDoc);
+    async fetchSummary(game) {
+      const eventId = await findGameEventId(game);
       return (
         eventId && fetchEspnJson(fetchImpl, nameSummaryRequest(eventId), SUMMARY_CACHE_SECONDS)
       );

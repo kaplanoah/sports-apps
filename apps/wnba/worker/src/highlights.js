@@ -25,8 +25,7 @@ export function createHighlightsServer({
       );
     try {
       const highlights =
-        (await readKeptDoc(readDoc, nameHighlightsKey(game.id))) ??
-        (await readHighlights(game, readDoc));
+        (await readKeptDoc(readDoc, nameHighlightsKey(game.id))) ?? (await readHighlights(game));
       if (!highlights) return respondError(404, "not_found", "ESPN has no such game that day");
       return respondJson(highlights);
     } catch (error) {
