@@ -1,8 +1,6 @@
 import { describeHighlights } from "../../../../../shared/worker/espn-adapter.js";
 import { createEspnGameReader } from "./lead.js";
 
-/** @typedef {import("../../../../../shared/worker/store-reads.js").ReadDoc} ReadDoc */
-
 const HIGHLIGHTS_COLLECTION = "highlights";
 
 /** @param {string} id */
@@ -18,9 +16,9 @@ export function createHighlightsReader({
   fetchImpl = (input, init) => fetch(input, init),
   espnGames = createEspnGameReader({ fetchImpl }),
 } = {}) {
-  /** @param {{ id: string, away: string, home: string, start: string }} game @param {ReadDoc} readDoc */
-  return async function readHighlights(game, readDoc) {
-    const summary = await espnGames.fetchSummary(game, readDoc);
+  /** @param {{ id: string, away: string, home: string, start: string }} game */
+  return async function readHighlights(game) {
+    const summary = await espnGames.fetchSummary(game);
     return summary ? describeHighlights(game.id, summary) : null;
   };
 }

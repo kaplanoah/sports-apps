@@ -25,7 +25,6 @@ function createStatusReader(harness, now) {
       saveErrors: async () => assert.fail("Status must not write errors"),
       hasFailedSources: async () => assert.fail("Status must not scan failures"),
       forgetSource: async () => assert.fail("Status must not clear source metadata"),
-      saveGameMatches: async () => assert.fail("Status must not publish matches"),
       registerObservations: async () => assert.fail("Status must not register identities"),
     },
     now,

@@ -127,6 +127,11 @@ function createStore() {
       /** @type {"game" | "player"} */ type,
       /** @type {{ vendorId: string, facts: object }[]} */ records,
     ) => store.identities.lookup.nameStoreIds(type, records),
+    readVendorId: (
+      /** @type {"game" | "player"} */ type,
+      /** @type {string} */ vendor,
+      /** @type {string} */ id,
+    ) => store.identities.lookup.readVendorId(type, vendor, id),
   };
   store = new SeasonStore(
     ctx,

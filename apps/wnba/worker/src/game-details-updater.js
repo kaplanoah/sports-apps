@@ -13,6 +13,8 @@ import { createGameDetailsJob, nameReadsKey } from "../../../../shared/worker/ga
 const NO_DETAILS = Object.fromEntries(GAME_DETAIL_FIELDS.map((field) => [field, null]));
 // Where the WNBA's own job kept each season's reads, before the shared job kept them.
 const OWN_READS_PREFIX = "reads:";
+// The collection that kept ESPN's event for each game, which the identity ledger names alone.
+export const RETIRED_MATCHES = "espnMatches";
 
 /** @typedef {import("../../../../shared/worker/season-store.js").JobContext} JobContext */
 
@@ -64,11 +66,11 @@ const isStandIn = (details) => isFromEspn(details.boxScore);
  * @param {any} stored
  */
 async function readDetails(context, game, stored) {
-  const { fetchImpl, recordIds } = context;
-  const espnGames = createEspnGameReader({ fetchImpl });
+  const { fetchImpl, recordIds, identityLookup } = context;
+  const espnGames = createEspnGameReader({ fetchImpl, identityLookup });
   const readBoxScore = createBoxScoreReader({ recordIds, fetchImpl, espnGames });
   const teams = { away: game.away.team, home: game.home.team, start: game.start };
-  const summary = espnGames.fetchSummary({ id: game.id, ...teams }, context.docs.read);
+  const summary = espnGames.fetchSummary({ id: game.id, ...teams });
   const [boxScore, lead] = await Promise.allSettled([
     readBoxScore(
       { id: game.id, season: game.season, isCupFinal: game.isCupFinal, ...teams },
@@ -101,6 +103,12 @@ async function moveOwnReads(storage) {
   }
 }
 
+/** @param {JobContext["docs"]} docs */
+async function removeRetiredMatches(docs) {
+  for (const match of await docs.list(RETIRED_MATCHES))
+    await docs.remove(`${RETIRED_MATCHES}/${match.id}`);
+}
+
 /** @returns {import("../../../../shared/worker/season-store.js").BackgroundJob} */
 export function createWnbaGameDetailsJob() {
   const job = createGameDetailsJob({
@@ -114,6 +122,7 @@ export function createWnbaGameDetailsJob() {
     chooseDelay: job.chooseDelay,
     async updateStore(context) {
       await moveOwnReads(context.storage);
+      await removeRetiredMatches(context.docs);
       await job.updateStore(context);
     },
   };

@@ -156,14 +156,11 @@ test("ingested ESPN matches survive a store restart and avoid another scoreboard
   });
   const uncertain = createHarness(LEAGUES[0], async () => new Response(null, { status: 503 }));
   await uncertain.getStore().docs.write("seasons/2026", { year: 2026, games: [game] });
+  const uncertainLookup = uncertain.getStore().identities.lookup;
   await uncertain
     .getStore()
-    .identities.saveVendorGames(
-      readIdentityGames([ambiguous], findTeamCodeByEspnId).records,
-      0,
-      uncertain.getStore().docs,
-    );
-  assert.equal((await uncertain.getStore().docs.list("espnMatches")).length, 0);
+    .identities.saveVendorGames(readIdentityGames([ambiguous], findTeamCodeByEspnId).records);
+  assert.equal(await uncertainLookup.readVendorId("game", "espn", game.id), null);
   const requests = [];
   const harness = createHarness(LEAGUES[0], async (url) => {
     requests.push(url);
@@ -177,8 +174,10 @@ test("ingested ESPN matches survive a store restart and avoid another scoreboard
   });
   const update = { ...snapshot, games: [game], identityRecords };
   await harness.getStore().saveSeason(update);
-  const match = await harness.getStore().docs.read(`espnMatches/${game.id}`);
-  assert.equal(match.eventId, String(lead.eventId));
+  assert.equal(
+    await harness.getStore().identities.lookup.readVendorId("game", "espn", game.id),
+    String(lead.eventId),
+  );
   assert.equal(
     await harness.getStore().identities.lookup.read("game", "espn", String(lead.eventId)),
     game.id,

@@ -66,7 +66,6 @@ const hasIdentifier = (value) =>
  * @property {(id: string) => object} readSeriesFacts
  * @property {string} [vendorGameSourcePrefix]
  * @property {(key: string, value: any, limit?: number) => { records: any[], rejected: number, truncated?: boolean } | null} [readSavedVendorGames]
- * @property {(id: string) => string} [nameMatchKey]
  */
 
 /**
@@ -182,33 +181,14 @@ export function createIdentityDocuments(storage, policy, now = Date.now) {
     }
   }
 
-  async function saveVendorGames(records, key = "snapshot", rejected = 0, docs = null) {
+  async function saveVendorGames(records, key = "snapshot", rejected = 0) {
     await saveErrors(key, rejected);
     if (!records?.length) return;
     await refreshNativeRevision();
     const signature = JSON.stringify(records);
     if (vendorBatches.get(key) === signature) return;
-    const results = await reconcileLiveRecords("game", records);
-    await saveGameMatches(results, docs);
+    await reconcileLiveRecords("game", records);
     vendorBatches.set(key, signature);
-  }
-
-  async function saveGameMatches(results, docs) {
-    if (docs && policy.nameMatchKey) {
-      for (const result of results) {
-        if (!result.internalId || result.disputed) continue;
-        const entry = await lookup.readEntry("game", result.internalId);
-        const facts = entry?.facts;
-        if (!facts?.away || !facts?.home || !facts?.start) continue;
-        await docs.write(policy.nameMatchKey(result.internalId), {
-          id: result.internalId,
-          eventId: result.vendorId,
-          away: facts.away,
-          home: facts.home,
-          start: facts.start,
-        });
-      }
-    }
   }
 
   /** @param {string} key @param {any} document */
@@ -217,7 +197,7 @@ export function createIdentityDocuments(storage, policy, now = Date.now) {
     const espnPlayers = [];
     let rejected = 0;
     const matched = /^(?:players|pitchers)\/(\d{4})-(.+)$/.exec(key);
-    const isGameDocument = /^(?:games|highlights|espnMatches)\/(?!status$)/.test(key);
+    const isGameDocument = /^(?:games|highlights)\/(?!status$)/.test(key);
     const rootId = isGameDocument
       ? (document?.id ?? document?.boxScore?.id ?? key.split("/")[1])
       : null;
@@ -349,24 +329,6 @@ export function createIdentityDocuments(storage, policy, now = Date.now) {
     };
   }
 
-  function listGameMatchObservations(key, document) {
-    if (!key.startsWith("espnMatches/") || !document?.eventId) return [];
-    return [
-      {
-        type: "game",
-        vendor: ESPN_VENDOR,
-        vendorId: String(document.eventId),
-        internalId: String(document.id),
-        evidence: {
-          method: "existing-id",
-          away: document.away,
-          home: document.home,
-          start: document.start,
-        },
-      },
-    ];
-  }
-
   async function invalidateFactCoverage(storage, observations, results) {
     if (
       observations.some(
@@ -379,8 +341,8 @@ export function createIdentityDocuments(storage, policy, now = Date.now) {
       await storage.put(IDENTITY_COVERAGE_KEY, crypto.randomUUID());
   }
 
-  async function registerDocument(key, sourceKey, prepared) {
-    const { document, observations, rejected, espnPlayers } = prepared;
+  async function registerDocument(sourceKey, prepared) {
+    const { observations, rejected, espnPlayers } = prepared;
     let results = [];
     const isInternal = await isInternalMode(storage);
     if (observations.length || isInternal) {
@@ -396,8 +358,6 @@ export function createIdentityDocuments(storage, policy, now = Date.now) {
     }
     await invalidateFactCoverage(storage, observations, results);
     if (espnPlayers.length) await reconcileLiveRecords("player", espnPlayers);
-    const matches = listGameMatchObservations(key, document);
-    if (matches.length) await lookup.save(matches);
     return prepared.document;
   }
   async function expandWithKnownFacts(key, document, prepared) {
@@ -451,7 +411,7 @@ export function createIdentityDocuments(storage, policy, now = Date.now) {
       async () => {
         prepared = await expandWithKnownFacts(key, document, prepared);
         retryEvidence = (await storage.get(nameRetryKey(sourceKey))) ?? null;
-        return registerDocument(key, sourceKey, {
+        return registerDocument(sourceKey, {
           ...prepared,
           espnPlayers: mergePlayerEvidence(retryEvidence, prepared.espnPlayers),
         });
@@ -590,12 +550,9 @@ export function createIdentityDocuments(storage, policy, now = Date.now) {
       cached,
       type: "player",
       document: cached ? { ...value, body: prepared.document } : prepared.document,
-      observations: [
-        ...((await isInternalMode(storage))
-          ? prepared.observations
-          : nameExistingIds(prepared.observations)),
-        ...listGameMatchObservations(key, prepared.document),
-      ],
+      observations: (await isInternalMode(storage))
+        ? prepared.observations
+        : nameExistingIds(prepared.observations),
       records: mergePlayerEvidence(retryEvidence, prepared.espnPlayers),
       retryEvidence,
       ...rejections,
@@ -640,7 +597,6 @@ export function createIdentityDocuments(storage, policy, now = Date.now) {
       saveErrors,
       hasFailedSources,
       forgetSource,
-      saveGameMatches,
       registerObservations: async (observations, source) => {
         const facts = observations.filter((observation) => observation.vendorId === undefined);
         const associations = observations.filter(
@@ -703,8 +659,8 @@ export function createIdentityDocuments(storage, policy, now = Date.now) {
     prepareDocumentWrite,
     prepareDetailWrite,
     publishDocument,
-    saveVendorGames: (records, rejected = 0, docs = null) =>
-      attemptIdentity("snapshot", () => saveVendorGames(records, "snapshot", rejected, docs)),
+    saveVendorGames: (records, rejected = 0) =>
+      attemptIdentity("snapshot", () => saveVendorGames(records, "snapshot", rejected)),
     forgetSource,
     noteFeedAnswer,
     backfill: backfill.backfill,

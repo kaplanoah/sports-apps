@@ -6,11 +6,12 @@ import { readFileSync } from "node:fs";
 import { namePlayerIndexKey } from "#shared/page-search.js";
 import { createBoxScoreServer } from "../worker/src/box-score.js";
 import { describeBoxScore, nameBoxScoreRequest } from "../worker/src/adapters/box-score.js";
-import { createWnbaGameDetailsJob } from "../worker/src/game-details-updater.js";
+import { createWnbaGameDetailsJob, RETIRED_MATCHES } from "../worker/src/game-details-updater.js";
 import { createLeadServer } from "../worker/src/lead.js";
 import { nameScoreboardRequest, nameSummaryRequest } from "../worker/src/adapters/lead.js";
 import { createDocs, createJobStorage } from "../../../tests/job-context.js";
 import { readPlayerIndex } from "./player-fixtures.js";
+import { saveEspnEvent } from "./espn-events.js";
 
 const GAMES = JSON.parse(
   readFileSync(`${import.meta.dirname}/fixtures/2026-10-01-games.json`, "utf8"),
@@ -87,7 +88,7 @@ function createLeagueFetch(answer) {
 /**
  * A store whose current season is 2026, keeping `seasons`, with each season's playoff games and any
  * nearest games, and the job that keeps its finals' details, run as the store runs it.
- * @param {{ seasons?: Record<number, any[]>, nearest?: Record<number, any[]>, kept?: Record<string, any>, answer?: (url: string) => any }} [options]
+ * @param {{ seasons?: Record<number, any[]>, nearest?: Record<number, any[]>, kept?: Record<string, any>, answer?: (url: string) => any, identityLookup?: any }} [options]
  *   `kept` is any other documents the store keeps
  */
 function createRun({
@@ -95,6 +96,7 @@ function createRun({
   nearest = {},
   kept = {},
   answer = (url) => listAnswers()[url],
+  identityLookup = null,
 } = {}) {
   const docs = createDocs({
     "live/current": { season: 2026 },
@@ -117,6 +119,7 @@ function createRun({
       createLoadSnapshot: () => async () => null,
       env: {},
       recordIds: LEAGUE_RECORD_IDS,
+      identityLookup,
       fetchImpl: league.fetchImpl,
       now: () => clock.now,
     });
@@ -215,6 +218,26 @@ test("a game that just ended is read at once, again once the league and ESPN hav
     await runJob();
     assert.deepEqual(takeRequests(), []);
   }
+});
+
+test("a final's lead reads the summary of the ESPN event the ledger names, with no scoreboard", async () => {
+  const { away, home, start } = VALKYRIES_AT_WINGS;
+  const identityLookup = await saveEspnEvent(
+    { id: VALKYRIES_AT_WINGS.id, away: away.team, home: home.team, start },
+    LEAD.eventId,
+  );
+  const { docs, runJob, takeRequests } = createRun({
+    seasons: { 2026: [{ ...VALKYRIES_AT_WINGS, end: new Date(END).toISOString() }] },
+    identityLookup,
+  });
+
+  await runJob();
+
+  assert.deepEqual(
+    takeRequests().sort(),
+    [nameBoxScoreRequest(VALKYRIES_AT_WINGS.id), nameSummaryRequest(LEAD.eventId)].sort(),
+  );
+  assert.equal((await docs.read(`games/${VALKYRIES_AT_WINGS.id}`)).lead.isOver, true);
 });
 
 test("a game the store never saw live is kept from its first read", async () => {
@@ -535,6 +558,28 @@ test("the reads the WNBA's own job kept are taken as the shared job's, so no fin
   assert.deepEqual(
     Object.keys(storage.stored.get("final-reads:2026")).sort(),
     [ACES_AT_FEVER.id, VALKYRIES_AT_WINGS.id].sort(),
+  );
+});
+
+test("the ESPN events the store kept beside each game go, since the identity ledger names them", async () => {
+  const matchKeys = [VALKYRIES_AT_WINGS, ACES_AT_FEVER].map(({ id }) => `${RETIRED_MATCHES}/${id}`);
+  const kept = Object.fromEntries(
+    [VALKYRIES_AT_WINGS, ACES_AT_FEVER].map(({ id }, index) => [
+      matchKeys[index],
+      { id, eventId: `40${index}` },
+    ]),
+  );
+  const { docs, runJob } = createRun({ kept });
+
+  await runJob();
+
+  assert.deepEqual(
+    matchKeys.filter((key) => docs.stored.has(key)),
+    [],
+  );
+  assert.deepEqual(
+    docs.removals.filter((key) => key.startsWith(`${RETIRED_MATCHES}/`)).sort(),
+    [...matchKeys].sort(),
   );
 });
 

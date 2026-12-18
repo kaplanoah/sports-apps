@@ -10,14 +10,19 @@ import { nameSchedulePath, nameSeasonPath } from "../../../../shared/page/store-
 import { namePlayerIndexKey } from "../../../../shared/page/page-search.js";
 import { readJobInnerKey } from "../../../../shared/worker/background-job.js";
 import { nameStoredFeedKey } from "../../../../shared/worker/feed-keeper.js";
-import { keep, readRecordKey, renameKeys } from "../../../../shared/worker/identity-migration.js";
+import {
+  drop,
+  keep,
+  readRecordKey,
+  renameKeys,
+} from "../../../../shared/worker/identity-migration.js";
 import { nameOvertimesKey } from "../../page/js/search-pages.js";
-import { nameEspnMatchKey } from "./adapters/lead.js";
 import { nameHighlightsKey } from "./adapters/highlights.js";
 import { nameNumbersKey, nameRanksKey } from "./adapters/player.js";
 import { nameMeetingsKey } from "./adapters/preview.js";
 import { nameRosterKey } from "./adapters/roster.js";
 import { GAME_ENDS_KEY, renameGameEnds } from "./game-ends.js";
+import { RETIRED_MATCHES } from "./game-details-updater.js";
 import { ALL_FILLED_KEY, FILLED_PREFIX } from "./player-updater.js";
 import { nameAveragesKey } from "./season-averages.js";
 import { nameGameDetailsKey } from "./store-docs.js";
@@ -174,7 +179,7 @@ export const WNBA_RECORD_RENAMES = [
   },
   { matches: matchesGameKey(nameGameDetailsKey), rename: renameGameDetails },
   { matches: matchesGameKey(nameHighlightsKey), rename: renameGameDocument(nameHighlightsKey) },
-  { matches: matchesGameKey(nameEspnMatchKey), rename: renameGameDocument(nameEspnMatchKey) },
+  { matches: (key) => key.startsWith(`${RETIRED_MATCHES}/`), rename: drop },
   { matches: (key) => key === nameStoredFeedKey(GAME_ENDS_KEY), rename: renameKeptGameEnds },
   {
     matches: (key) => {

@@ -119,8 +119,8 @@ const addEnd = (ends) => (/** @type {any} */ game) =>
  * @param {() => number} [options.now]
  * @param {import("../../../../shared/worker/feed-keeper.js").FeedStorage} [options.storage]
  * @param {import("../../../../shared/worker/store-reads.js").ReadDoc} [options.readDoc]
- * @param {any} [options.identityLookup] the store's identity lookup, which names the season's games
- *   and vouches for ESPN's
+ * @param {any} [options.identityLookup] the store's identity lookup, which names the season's games,
+ *   vouches for ESPN's, and names ESPN's event for each
  */
 export function createSnapshotLoader({
   fetchImpl = (input, init) => fetch(input, init),
@@ -130,14 +130,16 @@ export function createSnapshotLoader({
   identityLookup = null,
 } = {}) {
   const slowFeeds = createFeedKeeper({ feeds: SLOW_FEEDS, now, storage });
-  const espnGames = createEspnGameReader({ fetchImpl });
+  const espnGames = createEspnGameReader({ fetchImpl, identityLookup });
   const gameEnds = createGameEnds({
     loadEndTime: (game) =>
       espnGames
-        .fetchSummary(
-          { id: game.id, away: game.away.team, home: game.home.team, start: game.start },
-          readDoc,
-        )
+        .fetchSummary({
+          id: game.id,
+          away: game.away.team,
+          home: game.home.team,
+          start: game.start,
+        })
         .then(readEndTime),
     now,
     storage,

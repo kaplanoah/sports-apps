@@ -9,8 +9,7 @@ export function createLeadServer({
   espnGames = createEspnGameReader({ fetchImpl }),
 } = {}) {
   /** @param {{ away: string, home: string, start: string }} game */
-  const readLead = async (game, readDoc) =>
-    describeGameLead(game, await espnGames.fetchSummary(game, readDoc));
+  const readLead = async (game) => describeGameLead(game, await espnGames.fetchSummary(game));
 
   /**
    * @param {{ id: string, away: string, home: string, start: string }} game
@@ -19,7 +18,7 @@ export function createLeadServer({
   async function loadLead(game, readDoc) {
     const kept = (await readKeptDoc(readDoc, nameGameDetailsKey(game.id)))?.lead;
     if (kept?.isOver) return kept;
-    return readLead(game, readDoc);
+    return readLead(game);
   }
 
   /**

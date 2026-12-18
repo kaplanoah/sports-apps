@@ -6,7 +6,6 @@ import { createDeferred } from "../../../tests/deferred.js";
 import { createBrowserKeys, readPushMessage } from "../../../tests/push-reader.js";
 import { readIdentityGames } from "../../../shared/worker/espn-adapter.js";
 import { buildSnapshot, listReminderGames } from "../worker/src/adapters/wnba.js";
-import { nameEspnMatchKey } from "../worker/src/adapters/lead.js";
 import { readEspnSeason } from "../worker/src/adapters/espn-season.js";
 import { SeasonStore } from "../worker/src/store.js";
 import { nameSchedulePath, nameSeasonPath } from "../../../shared/page/store-path.js";
@@ -55,9 +54,9 @@ async function createWnbaFixtureStore() {
   const store = createStore();
   await store.saveSeason(snapshot);
   const lookup = store.identities.lookup;
-  const match = await store.docs.read(nameEspnMatchKey(GAME_ID));
-  assert.ok(match);
-  const guard = await lookup.readEligible("game", "espn", match.eventId);
+  const eventId = await lookup.readVendorId("game", "espn", GAME_ID);
+  assert.ok(eventId);
+  const guard = await lookup.readEligible("game", "espn", eventId);
   assert.ok(guard);
   const previous = await store.docs.read(SEASON_KEY);
   const espn = await readEspnSeason(
@@ -80,7 +79,7 @@ async function createWnbaFixtureStore() {
   const association = {
     type: "game",
     vendor: "espn",
-    vendorId: match.eventId,
+    vendorId: eventId,
     internalId: GAME_ID,
     evidence: { method: "existing-id" },
   };

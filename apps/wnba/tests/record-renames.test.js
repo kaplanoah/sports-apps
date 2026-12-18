@@ -4,7 +4,7 @@ import assert from "node:assert/strict";
 import { REQUESTS } from "../worker/src/adapters/wnba.js";
 import { nameBoxScoreRequest } from "../worker/src/adapters/box-score.js";
 import { nameHighlightsKey } from "../worker/src/adapters/highlights.js";
-import { nameEspnMatchKey } from "../worker/src/adapters/lead.js";
+import { RETIRED_MATCHES } from "../worker/src/game-details-updater.js";
 import { GAME_ENDS_KEY } from "../worker/src/game-ends.js";
 import { ALL_FILLED_KEY, FILLED_PREFIX } from "../worker/src/player-updater.js";
 import { WNBA_RECORD_RENAMES } from "../worker/src/record-renames.js";
@@ -42,7 +42,7 @@ const MINTED_ID = /\b[gp]_[0-9a-f]{12}\b/g;
 const PROVENANCE_PREFIX = nameProvenanceKey("");
 const GAME_DOCUMENT = "gameDocument";
 const DECODED_FACT_HOLDERS = new Set([GAME_DOCUMENT, "lastGame", "nextGame"]);
-const GAME_DOCUMENT_KEY = /^(?:games|highlights|espnMatches)\//;
+const GAME_DOCUMENT_KEY = /^(?:games|highlights)\//;
 const DOCUMENT_PARTS = { seasons: SEASON_RECORD_PARTS, schedules: SEASON_SCHEDULE_PARTS };
 
 const FEEDS = {
@@ -266,7 +266,7 @@ test("an old link's league ID opens the record under the minted ID it moved to",
   assert.equal(await recordIds.nameLeagueId("game", gameId), leagueGameId);
 });
 
-test("the documents a game's later reads keep move with its ID, and what names a record the ledger lacks lets it go", async () => {
+test("the documents a game's later reads keep move with its ID, and ESPN's kept match and what names a record the ledger lacks go", async () => {
   const { ctx, stored } = await buildStore("vendor");
   const [gameId, otherGameId] = listGameIdsByDetails(stored);
   const unknownGameId = "1042699999";
@@ -284,7 +284,8 @@ test("the documents a game's later reads keep move with its ID, and what names a
     },
   });
   stored.set(nameHighlightsKey(gameId), { id: gameId, recap: null, clips: [] });
-  stored.set(nameEspnMatchKey(gameId), {
+  const matchKey = `${RETIRED_MATCHES}/${gameId}`;
+  stored.set(matchKey, {
     id: gameId,
     eventId: "401918020",
     away: scheduled.away.team,
@@ -313,19 +314,12 @@ test("the documents a game's later reads keep move with its ID, and what names a
     recap: null,
     clips: [],
   });
-  assert.deepEqual(stored.get(nameEspnMatchKey(mintedGameId)), {
-    id: mintedGameId,
-    eventId: "401918020",
-    away: scheduled.away.team,
-    home: scheduled.home.team,
-    start: scheduled.start,
-  });
+  assert.equal(stored.get(`${RETIRED_MATCHES}/${mintedGameId}`), undefined);
   assert.deepEqual(stored.get(nameStoredFeedKey(GAME_ENDS_KEY)), {
     liveIds: [mintedOtherGameId],
     endings: { [mintedGameId]: ending },
   });
-  for (const key of [nameHighlightsKey(gameId), nameEspnMatchKey(gameId)])
-    assert.equal(stored.get(key), undefined);
+  for (const key of [nameHighlightsKey(gameId), matchKey]) assert.equal(stored.get(key), undefined);
 });
 
 test("what the player job kept of the seasons it filled stays as it was", async () => {

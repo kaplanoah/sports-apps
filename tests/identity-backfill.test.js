@@ -514,24 +514,6 @@ test("oversized candidate checkpoints remain errors instead of matching a trunca
   assert.equal(harness.calls.vendor, 0);
 });
 
-test("legacy saved ESPN game links populate both sides of the ledger before coverage verifies", async () => {
-  const harness = createMeasuredContext();
-  const id = "1022600001";
-  harness.stored.set(`espnMatches/${id}`, {
-    id,
-    eventId: "saved-event",
-    away: "NYL",
-    home: "LVA",
-    start: "2026-06-01T18:00:00Z",
-  });
-  const store = new WnbaStore(harness.ctx, {}, harness.options);
-  await finishBackfill(store);
-  assert.equal(await store.identities.lookup.read("game", "espn", "saved-event"), id);
-  assert.equal((await store.identities.lookup.readEntry("game", id)).vendors.espn, "saved-event");
-  assert.equal((await store.identities.readStatus()).checks.verified, true);
-  assert.equal(harness.stored.get(`espnMatches/${id}`).eventId, "saved-event");
-});
-
 for (const cached of [false, true]) {
   test(`${cached ? "cached" : "canonical"} player evidence survives a failed documents pass until facts-pass reconciliation succeeds`, async () => {
     const harness = createMeasuredContext();
@@ -978,9 +960,9 @@ test("live game matching retries a concurrent native revision before publishing 
     }
     return read(...args);
   };
-  await store.identities.saveVendorGames([{ ...facts, id: "espn-event" }], 0, store.docs);
+  await store.identities.saveVendorGames([{ ...facts, id: "espn-event" }]);
   assert.equal(await store.identities.lookup.read("game", "espn", "espn-event"), "native");
-  assert.equal((await store.docs.read("espnMatches/native")).eventId, "espn-event");
+  assert.equal(await store.identities.lookup.readVendorId("game", "espn", "native"), "espn-event");
   assert.equal((await store.identities.readStatus()).errors, 0);
 });
 

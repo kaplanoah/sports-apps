@@ -8,6 +8,7 @@ import { describeBoxScore, nameBoxScoreRequest } from "../worker/src/adapters/bo
 import { nameScoreboardRequest, nameSummaryRequest } from "../worker/src/adapters/lead.js";
 import { createWatchedGameLoader } from "../worker/src/watched-games.js";
 import { readPlayerIndex } from "./player-fixtures.js";
+import { saveEspnEvent } from "./espn-events.js";
 
 const GAMES = JSON.parse(
   readFileSync(`${import.meta.dirname}/fixtures/2026-10-01-games.json`, "utf8"),
@@ -38,9 +39,12 @@ const createGame = (state) => ({
 /** @param {string} state */
 const createSnapshot = (state) => ({ games: [createGame(state)], nearestGames: [] });
 
-/** @param {{ refuse?: boolean, answers?: Record<string, any> }} [options] */
+/**
+ * @param {{ refuse?: boolean, answers?: Record<string, any>, identityLookup?: any }} [options]
+ */
 function createLoader({
   refuse = false,
+  identityLookup = null,
   answers = {
     [nameBoxScoreRequest(ID)]: liveBoxScore,
     [nameScoreboardRequest(LEAD.game.start)]: LEAD.scoreboard,
@@ -55,7 +59,11 @@ function createLoader({
   };
   return {
     reads,
-    loadWatchedGame: createWatchedGameLoader({ recordIds: LEAGUE_RECORD_IDS, fetchImpl }),
+    loadWatchedGame: createWatchedGameLoader({
+      recordIds: LEAGUE_RECORD_IDS,
+      identityLookup,
+      fetchImpl,
+    }),
   };
 }
 
@@ -64,6 +72,20 @@ test("a live game's details are its box score and its lead", async () => {
   const details = await loadWatchedGame(ID, createSnapshot("live"), null, async () => null);
   assert.deepEqual(details.boxScore, describeBoxScore(liveBoxScore, LEAGUE_STORE_IDS));
   assert.equal(details.lead.periods, 5);
+});
+
+test("a live game's lead reads the summary of the ESPN event the ledger names, with no scoreboard", async () => {
+  const lookup = await saveEspnEvent(
+    { id: ID, away: "GSV", home: "DAL", start: LEAD.game.start },
+    LEAD.eventId,
+  );
+  const { reads, loadWatchedGame } = createLoader({ identityLookup: lookup });
+  const details = await loadWatchedGame(ID, createSnapshot("live"), null, async () => null);
+  assert.equal(details.lead.periods, 5);
+  assert.deepEqual(
+    [...reads].sort(),
+    [nameBoxScoreRequest(ID), nameSummaryRequest(LEAD.eventId)].sort(),
+  );
 });
 
 test("a team's nearest game is watched like a playoff game", async () => {

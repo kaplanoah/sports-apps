@@ -146,7 +146,7 @@ import { describeError, respondError, respondJson, respondMethodNotAllowed } fro
  * @property {string} [detailsCollection] where the details of the games pages have open are kept
  * @property {string[]} [detailFields] the fields of those details that a read settles on its own;
  *   without them a game's details are one whole
- * @property {(options: { fetchImpl: typeof fetch, recordIds: import("./identity.js").RecordIds }) => (id: string, snapshot: Snapshot, stored: any, readDoc: SeasonDocuments["read"]) => Promise<object | null>} [createLoadDetails]
+ * @property {(options: { fetchImpl: typeof fetch, recordIds: import("./identity.js").RecordIds, identityLookup: ReturnType<typeof import("./identity.js").createIdentityLookup> | null }) => (id: string, snapshot: Snapshot, stored: any, readDoc: SeasonDocuments["read"]) => Promise<object | null>} [createLoadDetails]
  *   reads a game's details, or answers null while it needs none
  * @property {(context: DetailContext) => (url: URL) => Promise<Response | null>} [createReadDetail]
  * @property {Record<string, BackgroundJob>} [backgroundJobs]
@@ -337,8 +337,11 @@ export function createSeasonStore(league) {
       this.loadSnapshot = createLoadSnapshot(this.fetchImpl);
       this.loadDetails =
         loadDetails === undefined
-          ? (league.createLoadDetails?.({ fetchImpl: this.fetchImpl, recordIds: this.recordIds }) ??
-            null)
+          ? (league.createLoadDetails?.({
+              fetchImpl: this.fetchImpl,
+              recordIds: this.recordIds,
+              identityLookup: this.identities?.lookup ?? null,
+            }) ?? null)
           : loadDetails;
       this.now = now;
       this.hasAlarm = false;
@@ -986,7 +989,6 @@ export function createSeasonStore(league) {
         await this.identities?.saveVendorGames(
           snapshot.identityRecords?.records ?? [],
           snapshot.identityRecords?.rejected ?? 0,
-          this.docs,
         );
         await this.saveCurrentSeason(snapshot.season);
       } catch (error) {
