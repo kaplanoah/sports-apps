@@ -5,8 +5,10 @@ import { formatEspnDay } from "../shared/worker/espn-adapter.js";
  * each month's scoreboard by its month like 202510, which lists no games for a month it doesn't
  * have. A day's scoreboard is its own in `days`, by its day like 20260605, or else lists the months'
  * games on that Eastern day. The standings are the conferences' table, or with `level=1` the
- * league-wide one. Each request is noted as its kind and date or season, like `month 202510` or
- * `league-standings 2026`, and one in `failing`, by that note or by its kind alone, answers 503.
+ * league-wide one. A game's summary is its own in `summaries`, by ESPN's id of the game, or else
+ * isn't found. Each request is noted as its kind and date, season, or game, like `month 202510`,
+ * `league-standings 2026`, or `summary 401918311`, and one in `failing`, by that note or by its kind
+ * alone, answers 503.
  * @param {object} options
  * @param {Record<string, any>} options.months
  * @param {any} options.standings ESPN's conference standings
@@ -19,6 +21,8 @@ export function createFakeEspn({ months, standings, leagueStandings = null }) {
     leagueStandings: structuredClone(leagueStandings),
     /** @type {Record<string, any>} */
     days: {},
+    /** @type {Record<string, any>} */
+    summaries: {},
     /** @type {Set<string>} */
     failing: new Set(),
     /** @type {string[]} */
@@ -31,6 +35,7 @@ export function createFakeEspn({ months, standings, leagueStandings = null }) {
       espn.requests.push(request);
       if (espn.failing.has(kind) || espn.failing.has(request))
         return new Response("unavailable", { status: 503 });
+      if (answer === undefined) return new Response("not found", { status: 404 });
       return Response.json(answer);
     },
   };
@@ -43,6 +48,10 @@ export function createFakeEspn({ months, standings, leagueStandings = null }) {
 
   /** @param {URL} url @returns {[string, string, any]} */
   function readRequest(url) {
+    if (url.pathname.endsWith("/summary")) {
+      const event = /** @type {string} */ (url.searchParams.get("event"));
+      return ["summary", event, espn.summaries[event]];
+    }
     if (url.pathname.endsWith("/standings")) {
       const season = /** @type {string} */ (url.searchParams.get("season"));
       if (url.searchParams.get("level") === "1")

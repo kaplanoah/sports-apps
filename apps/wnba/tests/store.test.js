@@ -152,6 +152,35 @@ test("a game keeps the store's id for it in each document from one update to the
   assert.deepEqual(listSaved(), before);
 });
 
+test("a month listing a game the store can't read keeps that game as saved, says why, and recovers", async () => {
+  const { store, clock, stored, espn } = createWnbaStore(AFTER_FINALS_GAME_5, {
+    months: rewindSeason(AFTER_FINALS_GAME_5),
+  });
+  await store.updateSeason();
+  const listGameIds = () =>
+    [nameSeasonPath(2026), nameSchedulePath(2026)].map((key) =>
+      JSON.stringify(stored.get(key)).match(/"id":"g_[0-9a-f]{12}"/g),
+    );
+  const before = listGameIds();
+  espn.months["202610"].events[0].competitions[0].date = "private-payload";
+  clock.now += ESPN_MONTH_READ_MS;
+
+  await store.updateSeason();
+
+  assert.deepEqual(listGameIds(), before);
+  const { failing } = stored.get("live/feeds");
+  assert.deepEqual(Object.keys(failing), ["months"]);
+  assert.match(failing.months.reason, /1 game the store couldn't read/);
+  assert.doesNotMatch(JSON.stringify(stored.get("live/feeds")), /private-payload/);
+
+  espn.months["202610"] = structuredClone(rewindSeason(AFTER_FINALS_GAME_5)["202610"]);
+  clock.now += ESPN_MONTH_READ_MS;
+  await store.updateSeason();
+
+  assert.deepEqual(listGameIds(), before);
+  assert.deepEqual(stored.get("live/feeds").failing, {});
+});
+
 test("the store saves the playoff games it reminds of from ESPN's season, leaving out a game only if needed", async () => {
   const { store, stored } = createWnbaStore(AFTER_FINALS_GAME_5, {
     months: rewindSeason(AFTER_FINALS_GAME_5),
@@ -198,42 +227,64 @@ test("a reminder verification reads ESPN afresh and confirms the games", async (
   assert.equal(stored.get("push:reminder-games").verifiedAt, clock.now);
 });
 
+/** @param {any} answer ESPN's standings, whose first row's wins it makes unreadable */
+function corruptStandings(answer) {
+  const table = answer.standings ?? answer.children[0].standings;
+  table.entries[0].stats.find((/** @type {any} */ stat) => stat.name === "wins").displayValue =
+    "private-payload";
+}
+
+const STANDINGS_FAILURES = {
+  /** @param {ReturnType<typeof createFakeEspn>} espn @param {string} kind */
+  unanswered: (espn, kind) => espn.failing.add(kind),
+  /** @param {ReturnType<typeof createFakeEspn>} espn @param {string} kind */
+  unreadable: (espn, kind) =>
+    corruptStandings(kind === "standings" ? espn.standings : espn.leagueStandings),
+};
+
 test("failed standings retry on the store's schedule, keep what was saved, and recover across restarts", async (t) => {
   for (const [kind, feed] of [
     ["standings", "standings"],
     ["league-standings", "leagueStandings"],
-  ]) {
-    await t.test(feed, async () => {
-      const { store, restartStore, espn, clock, stored } = createWnbaStore(AFTER_SEASON);
-      const firstDelay = (await store.updateSeasonWhenDue(clock.now)) - clock.now;
-      const saved = structuredClone(stored.get(nameSeasonPath(2026)));
-      clock.now += DAY_MS;
-      espn.failing.add(kind);
-      const failedAt = clock.now;
-      const count = () => espn.requests.filter((request) => request.startsWith(`${kind} `)).length;
+  ])
+    for (const [failure, fail] of Object.entries(STANDINGS_FAILURES))
+      await t.test(`${feed} ${failure}`, async () => {
+        const { store, restartStore, espn, clock, stored } = createWnbaStore(AFTER_SEASON);
+        const firstDelay = (await store.updateSeasonWhenDue(clock.now)) - clock.now;
+        const saved = structuredClone(stored.get(nameSeasonPath(2026)));
+        clock.now += DAY_MS;
+        fail(espn, kind);
+        const failedAt = clock.now;
+        const count = () =>
+          espn.requests.filter((request) => request.startsWith(`${kind} `)).length;
 
-      assert.equal(await store.updateSeasonWhenDue(clock.now), failedAt + FAILED_FEED_WAIT_MS);
-      assert.deepEqual(Object.keys(stored.get("live/feeds").failing), [feed]);
-      assert.deepEqual(stored.get(nameSeasonPath(2026)).standings, saved.standings);
-      const failedReads = count();
-      clock.now += FAILED_FEED_WAIT_MS - 1;
-      await restartStore().updateSeasonWhenDue(clock.now);
-      assert.equal(count(), failedReads);
-      clock.now += 1;
-      assert.equal(
-        await restartStore().updateSeasonWhenDue(clock.now),
-        clock.now + FAILED_FEED_WAIT_MS,
-      );
-      assert.equal(count(), failedReads + 1);
-      assert.equal(stored.get("live/feeds").failing[feed].since, new Date(failedAt).toISOString());
+        assert.equal(await store.updateSeasonWhenDue(clock.now), failedAt + FAILED_FEED_WAIT_MS);
+        assert.deepEqual(Object.keys(stored.get("live/feeds").failing), [feed]);
+        assert.doesNotMatch(JSON.stringify(stored.get("live/feeds")), /private-payload/);
+        assert.deepEqual(stored.get(nameSeasonPath(2026)).standings, saved.standings);
+        const failedReads = count();
+        clock.now += FAILED_FEED_WAIT_MS - 1;
+        await restartStore().updateSeasonWhenDue(clock.now);
+        assert.equal(count(), failedReads);
+        clock.now += 1;
+        assert.equal(
+          await restartStore().updateSeasonWhenDue(clock.now),
+          clock.now + FAILED_FEED_WAIT_MS,
+        );
+        assert.equal(count(), failedReads + 1);
+        assert.equal(
+          stored.get("live/feeds").failing[feed].since,
+          new Date(failedAt).toISOString(),
+        );
 
-      espn.failing.clear();
-      clock.now += FAILED_FEED_WAIT_MS;
-      assert.equal(await restartStore().updateSeasonWhenDue(clock.now), clock.now + firstDelay);
-      assert.deepEqual(stored.get("live/feeds").failing, {});
-      assert.equal(count(), failedReads + 2);
-    });
-  }
+        espn.failing.clear();
+        espn.standings = structuredClone(SEASON.standings.conferences);
+        espn.leagueStandings = structuredClone(SEASON.standings.league);
+        clock.now += FAILED_FEED_WAIT_MS;
+        assert.equal(await restartStore().updateSeasonWhenDue(clock.now), clock.now + firstDelay);
+        assert.deepEqual(stored.get("live/feeds").failing, {});
+        assert.equal(count(), failedReads + 2);
+      });
 });
 
 test("feed deadlines preserve faster live polling and do not turn unrelated failures into retries", async () => {

@@ -317,8 +317,8 @@ const isListedGame = (game) => !!game.allStar || hasBothTeams(game);
 
 /**
  * A season's games between two known teams, and its All-Star Game, from ESPN's month scoreboards,
- * each as a day scoreboard read now has it where one lists it, counting once each game that either
- * read couldn't read.
+ * each as a day scoreboard read now has it where one lists it, and how many games each kind of
+ * scoreboard listed that it couldn't read.
  * @param {any[]} months
  * @param {any[]} days
  * @param {(id: string) => string | null} findTeam
@@ -331,7 +331,7 @@ export function listEspnSeasonGames(months, days, findTeam, readLeagueGame) {
   for (const game of daily.records) byId.set(game.id, game);
   return {
     games: [...byId.values()].filter(isListedGame),
-    rejected: new Set([...monthly.rejected, ...daily.rejected]).size,
+    rejected: { months: monthly.rejected.size, days: daily.rejected.size },
   };
 }
 

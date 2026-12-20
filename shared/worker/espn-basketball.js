@@ -17,6 +17,7 @@ import {
 import { createEspnMonthReader } from "./espn-months.js";
 import {
   nameEspnStandingsRequest,
+  readEspnStandings,
   readEspnStandingsTables,
   trimEspnStandings,
 } from "./espn-standings.js";
@@ -95,7 +96,10 @@ const FIRST_ROUND_SEED_SUM = 9;
  * Why each of ESPN's reads that didn't answer failed.
  * @param {Record<string, string>} failures
  */
-export const describeFailures = (failures) => describeFeedFailures(failures, FAILURE_ORDER);
+const describeFailures = (failures) => describeFeedFailures(failures, FAILURE_ORDER);
+
+/** @param {number} count @param {string} noun */
+const countItems = (count, noun) => `${count} ${noun}${count === 1 ? "" : "s"}`;
 
 // ESPN names an All-Star team for its captain, as "Team Coop", where a fan says "Coop".
 /** @param {string | null} name */
@@ -137,7 +141,8 @@ export function createEspnBasketball(league) {
 
   /**
    * The season's games, by ESPN's ids, each from a day's scoreboard read now where one lists it
-   * and otherwise from its month's, counting each game it couldn't read.
+   * and otherwise from its month's, counting the games each kind of scoreboard listed that it
+   * couldn't read.
    * @param {any[]} months
    * @param {any[]} days
    */
@@ -145,9 +150,10 @@ export function createEspnBasketball(league) {
     listEspnSeasonGames(months, days, league.findTeam, readCompetitionGame);
 
   /**
-   * ESPN's games of the season, its preseason's left out, and how many it couldn't read. ESPN
-   * lists the season's games once the league releases its schedule, and the season has no
-   * standings until one has started.
+   * ESPN's games of the season, its preseason's left out, how many it couldn't read, and whether
+   * it has them all: every month answered, listing no game it couldn't read. ESPN lists the
+   * season's games once the league releases its schedule, and the season has no standings until
+   * one has started.
    * @param {any[]} months ESPN's scoreboards of the season's months, each null when not read
    * @param {any[]} days ESPN's day scoreboards read now
    */
@@ -157,7 +163,7 @@ export function createEspnBasketball(league) {
     return {
       games,
       rejected: espn.rejected,
-      hasEveryMonth: months.every(Boolean),
+      listsEveryGame: months.every(Boolean) && espn.rejected.months === 0,
       listsSeason: games.length > 0,
       hasSeasonBegun: games.some((game) => game.state !== "pre"),
     };
@@ -262,12 +268,13 @@ export function createEspnBasketball(league) {
     });
 
   /**
-   * The reads ESPN didn't answer: its standings once the season has begun, or any of its months.
+   * The reads ESPN didn't answer whole: its standings once the season has begun, or its months
+   * while they don't list every game.
    * @param {{ espn: ReturnType<typeof readEspnSeason>, standings: EspnStandingsAnswers | null }} responses
    */
   const listMissingReads = ({ espn, standings }) => [
     ...(standings || !espn.hasSeasonBegun ? [] : ["standings"]),
-    ...(espn.hasEveryMonth ? [] : ["months"]),
+    ...(espn.listsEveryGame ? [] : ["months"]),
   ];
 
   /**
@@ -311,7 +318,6 @@ export function createEspnBasketball(league) {
       standings,
       listsSeason: espn.listsSeason,
       missing: listMissingReads(responses),
-      rejected: espn.rejected + read.rejected,
     });
   }
 
@@ -421,6 +427,18 @@ export function createEspnBasketball(league) {
       return answers;
     }
 
+    // A table with a row the store can't read can't place every team, so the last whole one stays.
+    /** @param {any} answer @param {number} season */
+    function validateStandings(answer, season) {
+      if (!isSeasonStandings(answer, season))
+        throw new Error(`ESPN's standings weren't of the ${season} season`);
+      const { rejected } = readEspnStandings(answer, league.findTeam);
+      if (rejected)
+        throw new Error(
+          `ESPN's standings had ${countItems(rejected, "row")} the store couldn't read`,
+        );
+    }
+
     /**
      * @param {"standings" | "leagueStandings"} feed
      * @param {string} url
@@ -432,10 +450,7 @@ export function createEspnBasketball(league) {
         .readFeed(feed, url, async () => trimEspnStandings(await fetchEspn(url)), {
           onFailure: status.noteFailure(feed),
           onNextRead: status.noteNextRead,
-          validate: (answer) => {
-            if (!isSeasonStandings(answer, season))
-              throw new Error(`ESPN's standings weren't of the ${season} season`);
-          },
+          validate: (answer) => validateStandings(answer, season),
         })
         .catch(status.noteFailedRead(feed));
 
@@ -460,6 +475,21 @@ export function createEspnBasketball(league) {
       return leagueTable ? { conferences, league: leagueTable } : null;
     }
 
+    // A scoreboard that lists a game the store can't read still gives the rest, but isn't whole,
+    // so the merge won't take a game away by it. A read that failed outright says so first.
+    /**
+     * @param {{ months: number, days: number }} rejected
+     * @param {ReturnType<typeof createFeedReadStatus>} status
+     */
+    function noteUnreadGames(rejected, status) {
+      for (const feed of /** @type {const} */ (["months", "days"])) {
+        if (rejected[feed] && !status.failures[feed])
+          status.noteFailure(feed)(
+            `ESPN listed ${countItems(rejected[feed], "game")} the store couldn't read`,
+          );
+      }
+    }
+
     // The store names each of ESPN's games by the id the ledger gives it when it first sees it.
     /** @param {any[]} games ESPN's games @param {number} season */
     function readGameIds(games, season) {
@@ -481,6 +511,7 @@ export function createEspnBasketball(league) {
       const days = await readDays(season, status);
       if (days.length) await standingsFeeds.noteFinalCount(countFinals(days));
       const espn = readEspnSeason(months, days);
+      noteUnreadGames(espn.rejected, status);
       const standings = espn.hasSeasonBegun ? await readStandings(season, status) : null;
       const snapshot = buildSnapshot(
         { espn, standings },

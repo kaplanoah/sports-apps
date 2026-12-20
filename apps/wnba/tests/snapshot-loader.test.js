@@ -75,10 +75,15 @@ test("the season's playoffs are seeded league-wide, its first place facing its e
     [opener.top.team, opener.top.seed, opener.bottom.team, opener.bottom.seed],
     ["MIN", 1, "NYL", 8],
   );
-  assert.deepEqual(
-    snapshot.series.map((/** @type {any} */ series) => series.id).toSorted(),
-    ["1-0", "1-1", "1-2", "1-3", "2-0", "2-1", "3-0"],
-  );
+  assert.deepEqual(snapshot.series.map((/** @type {any} */ series) => series.id).toSorted(), [
+    "1-0",
+    "1-1",
+    "1-2",
+    "1-3",
+    "2-0",
+    "2-1",
+    "3-0",
+  ]);
   assert.equal(snapshot.series.at(-1).winner, "GSV");
 });
 
@@ -104,7 +109,9 @@ for (const table of ["standings", "league-standings"]) {
 }
 
 test("a season none of whose games has started asks for no standings, and misses none", async () => {
-  const espn = createFakeEspn({ months: { 202705: createMonth("401900001", "2027-05-15T23:30Z") } });
+  const espn = createFakeEspn({
+    months: { 202705: createMonth("401900001", "2027-05-15T23:30Z") },
+  });
   const snapshot = await createLoader(espn, DECEMBER).loadSnapshot(2027);
   assert.equal(snapshot.listsSeason, true);
   assert.deepEqual(snapshot.missing, []);
@@ -171,10 +178,96 @@ test("the Worker's read lists each upcoming game's two teams' finished meetings"
     identityLookup: createLookup(storage),
   });
   const snapshot = await loader.loadSnapshot(2027);
-  const [upcoming] = snapshot.nearestGames.filter((/** @type {any} */ game) => game.state === "pre");
+  const [upcoming] = snapshot.nearestGames.filter(
+    (/** @type {any} */ game) => game.state === "pre",
+  );
   assert.deepEqual(
     snapshot.meetings.map((/** @type {any} */ pair) => pair.teams),
     [[upcoming.away.team, upcoming.home.team].sort()],
   );
   assert.equal(snapshot.meetings[0].meetings.length, 1);
+});
+
+/**
+ * The Worker's read, as of each time `clock.now` is set to.
+ * @param {ReturnType<typeof createFakeEspn>} espn
+ * @param {{ now: number }} clock
+ */
+function createWorkerLoader(espn, clock) {
+  const { storage } = createDurableObjectContext().ctx;
+  return createSnapshotLoader({
+    fetchImpl: espn.fetchImpl,
+    now: () => clock.now,
+    storage,
+    identityLookup: createLookup(storage),
+  });
+}
+
+/**
+ * Sets a month's one game under way in its fourth quarter, or final.
+ * @param {any} month
+ * @param {"in" | "post"} state
+ */
+function setGameState(month, state) {
+  const competition = month.events[0].competitions[0];
+  competition.status = {
+    period: 4,
+    displayClock: state === "in" ? "1:12" : "0.0",
+    type: {
+      state,
+      completed: state === "post",
+      shortDetail: state === "in" ? "1:12 - 4th" : "Final",
+    },
+  };
+  competition.competitors[0].score = "80";
+  competition.competitors[1].score = "78";
+}
+
+test("a game seen under way and then final carries when it ended, from ESPN's summary of it", async () => {
+  const start = "2027-06-01T23:30Z";
+  const espn = createFakeEspn({ months: { 202706: createMonth("401900001", start) } });
+  espn.summaries["401900001"] = {
+    plays: [
+      { type: { text: "End Period" }, wallclock: "2027-06-02T01:20:00Z" },
+      { type: { text: "End Game" }, wallclock: "2027-06-02T01:31:07Z" },
+    ],
+  };
+  const clock = { now: Date.parse("2027-06-02T01:25Z") };
+  const loader = createWorkerLoader(espn, clock);
+  setGameState(espn.months[202706], "in");
+  const live = await loader.loadSnapshot(2027);
+  assert.deepEqual(
+    live.nearestGames.map((/** @type {any} */ game) => [game.state, game.end]),
+    [["live", undefined]],
+  );
+
+  setGameState(espn.months[202706], "post");
+  clock.now = Date.parse("2027-06-02T01:35Z");
+  espn.requests.length = 0;
+  const final = await loader.loadSnapshot(2027);
+  assert.deepEqual(
+    final.nearestGames.map((/** @type {any} */ game) => [game.state, game.end]),
+    [["final", "2027-06-02T01:31:07Z"]],
+  );
+  assert.deepEqual(
+    espn.requests.filter((request) => !/^(month|day|standings|league-standings) /.test(request)),
+    ["summary 401900001"],
+  );
+});
+
+test("reads moments apart share one trip to ESPN, but one to verify reads afresh", async () => {
+  const espn = createFakeEspn();
+  const clock = { now: DURING_FINALS };
+  const loader = createWorkerLoader(espn, clock);
+  await loader.loadSnapshot(2026);
+  const read = espn.requests.length;
+  clock.now += 4000;
+  await loader.loadSnapshot(2026);
+  assert.equal(espn.requests.length, read);
+  await loader.loadSnapshot(2026, { verify: true });
+  assert.ok(espn.requests.length > read);
+  const verified = espn.requests.length;
+  clock.now += 2000;
+  await loader.loadSnapshot(2026);
+  assert.ok(espn.requests.length > verified);
 });

@@ -305,11 +305,19 @@ test("a season game ESPN's scoreboard can't say is counted and left out, and the
   assert.ok(!records.some((game) => game.id === PLAYOFF_ID));
 });
 
-test("a season game ESPN's month and day scoreboards both can't say is counted once", () => {
+test("a season game ESPN's scoreboards can't say is counted against each kind that listed it", () => {
   const month = structuredClone(SEASON.months["202610"]);
   findEvent(month, PLAYOFF_ID).competitions[0].date = "private-payload";
   const day = { events: [findEvent(month, PLAYOFF_ID)] };
-  assert.equal(listEspnSeasonGames([month], [day], findTeamCodeByEspnId).rejected, 1);
+  const read = (/** @type {any[]} */ days) =>
+    listEspnSeasonGames([month], days, findTeamCodeByEspnId).rejected;
+  assert.deepEqual(
+    [read([day]), read([])],
+    [
+      { months: 1, days: 1 },
+      { months: 1, days: 0 },
+    ],
+  );
 });
 
 test("a game ESPN postponed or canceled, which it marks over but not completed, reads as yet to be played", () => {

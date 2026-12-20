@@ -27,7 +27,7 @@ const isBetweenNbaTeams = (event) =>
 
 test("ESPN's NBA season lists every game between two NBA teams, each in its phase", () => {
   const { games, rejected } = listNbaGames(MONTHS, []);
-  assert.equal(rejected, 0);
+  assert.deepEqual(rejected, { months: 0, days: 0 });
   assert.equal(
     games.length,
     MONTHS.flatMap((month) => month.events).filter(isBetweenNbaTeams).length,
@@ -117,7 +117,7 @@ test("a game in a part of the season the app doesn't know is counted and left ou
   const month = structuredClone(SEASON.months["202606"]);
   findEvent(month, FINALS_OPENER).season.type = 4;
   const { games, rejected } = listNbaGames([month], []);
-  assert.equal(rejected, 1);
+  assert.deepEqual(rejected, { months: 1, days: 0 });
   assert.equal(games.length, month.events.length - 1);
 });
 
