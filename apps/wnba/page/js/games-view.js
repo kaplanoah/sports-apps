@@ -13,7 +13,7 @@ import { hasBothTeams, isCalledOff, mapById } from "#shared/nearest-games.js";
 import { countWinsNeeded, listSeasonGames, ROUNDS } from "./snapshot.js";
 
 /** @typedef {import("./series.js").Series} Series */
-/** @typedef {{ team: string | null, seed: number | null, score: number | null, isInBonus: boolean }} GameSide */
+/** @typedef {{ team: string | null, seed: number | null, score: number | null }} GameSide */
 /** @typedef {{ id: string, season: number, isCupFinal: boolean, round: number | null, series: string | null, number: number | null, start: string | null, state: string, status: string, isTimeSet: boolean, period: number | null, clock: string | null, isIfNeeded: boolean, away: GameSide, home: GameSide, end?: string, finalAt?: string, networks?: string[], allStar?: { away: string, home: string }, arena?: { name: string, city: string, state: string }, isNeutral?: boolean }} Game */
 
 /**
@@ -145,22 +145,15 @@ function renderSeriesLabel(game, games) {
 /** @param {Game} game */
 const canOpen = (game) => hasBothTeams(game) && !game.allStar;
 
-// Every game holds a line for Bonus under each team, so the teams stay put as it comes and goes.
 // A row that opens its game opens it wherever it's tapped, so its teams are plain.
 /**
  * @param {Game} game
  * @param {"away" | "home"} place
  */
-function describeSide(game, place) {
-  const side = game[place];
-  const bonus =
-    game.state === "live" && side.isInBonus && html`<span class="chip outlined bonus">Bonus</span>`;
-  return {
-    lines: renderSideClub(game, place),
-    classes: [findLoser(game) === place && "lost"],
-    extra: html`${bonus}`,
-  };
-}
+const describeSide = (game, place) => ({
+  lines: renderSideClub(game, place),
+  classes: [findLoser(game) === place && "lost"],
+});
 
 /**
  * @param {Game} game

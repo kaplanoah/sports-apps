@@ -7,22 +7,28 @@ export const FEVER_AT_ACES = "Game details: Fever at Aces, First Round Game 3";
 export const VALKYRIES_AT_WINGS = "Game details: Valkyries at Wings, First Round Game 2";
 
 /**
- * Valkyries at Wings, Game 2, under way in the third quarter: the store's game, and the league's
- * box score as it would read then.
+ * Valkyries at Wings, Game 2, under way in the third quarter, as the store's season has it.
  * @param {any} season
  */
 export function startValkyriesAtWings(season) {
   const game = season.games.find((each) => each.id === "1042600112");
   Object.assign(game, { state: "live", status: "Q3 4:32", period: 3, clock: "4:32" });
   Object.assign(game.away, { score: 74 });
-  Object.assign(game.home, { score: 72, isInBonus: true });
+  Object.assign(game.home, { score: 72 });
   return season;
 }
 
-/** ESPN's summary of Valkyries at Wings, Game 2, as it would read in the third quarter. */
+/**
+ * ESPN's summary of Valkyries at Wings, Game 2, as it would read in the third quarter, with the
+ * Wings in the bonus.
+ */
 export const liveSummary = readLiveSummary("1042600112");
-for (const competitor of liveSummary.header.competitions[0].competitors)
+const liveCompetition = liveSummary.header.competitions[0];
+liveCompetition.timeoutsAvailable = true;
+for (const competitor of liveCompetition.competitors) {
   competitor.linescores = competitor.linescores.slice(0, 3);
+  competitor.fouls = { bonusState: competitor.homeAway === "home" ? "DOUBLE" : "NONE" };
+}
 
 /** The box score the Worker makes from ESPN's summary of Valkyries at Wings in the third quarter. */
 export const readLiveBoxScore = () =>

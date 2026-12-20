@@ -1,7 +1,7 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 import { renderBoxScore, renderPendingBoxScore } from "../page/js/box-score-view.js";
-import { isEarlierBoxScore, isSeasonSeriesOver } from "../page/js/game-sheet.js";
+import { isEarlierBoxScore, isSeasonSeriesOver, isShownInBonus } from "../page/js/game-sheet.js";
 import { listSeasonDays } from "../page/js/games-view.js";
 import { renderPreview } from "../page/js/preview-view.js";
 import { addSeasonLeaders } from "./player-fixtures.js";
@@ -205,7 +205,22 @@ test("each team's top five scorers show in one table, minutes last, a tie going 
   assert.ok(!finalWings.some((row) => /fouls/.test(row)));
 });
 
-test("a live game's timeouts left name only a team the league counts them for, and none leaves the line out", () => {
+test("Bonus shows beside a side only while its game is live and its box score says the side is in it", () => {
+  const box = readLiveBoxScore();
+  box.home.isInBonus = true;
+  box.away.isInBonus = false;
+  const live = { state: "live" };
+  assert.deepEqual(
+    [isShownInBonus(live, box, "home"), isShownInBonus(live, box, "away")],
+    [true, false],
+  );
+  assert.equal(isShownInBonus({ state: "final" }, box, "home"), false);
+  assert.equal(isShownInBonus(live, null, "home"), false);
+  delete box.home.isInBonus;
+  assert.equal(isShownInBonus(live, box, "home"), false);
+});
+
+test("a live game's timeouts left name only a team ESPN counts them for, and none leaves the line out", () => {
   const live = readLiveBoxScore();
   live.home.timeouts = null;
   assert.match(readText(renderBoxScore(live)), /Timeouts left: Valkyries 0(?!,)/);

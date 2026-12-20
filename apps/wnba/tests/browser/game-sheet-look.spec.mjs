@@ -244,7 +244,7 @@ test("on a phone, a game's teams sit at one height under its title whether it's 
   page,
 }) => {
   await page.setViewportSize({ width: 390, height: 844 });
-  const app = await openApp(page);
+  const app = await openApp(page, { league: { summaries: { 1042600112: liveSummary } } });
   await app.changeSeason(startValkyriesAtWings);
   /** @param {string} name */
   const measureBand = async (name) => {
@@ -293,7 +293,7 @@ test("on a phone, Bonus hangs under its own team's record, at its side's edge", 
   page,
 }) => {
   await page.setViewportSize({ width: 390, height: 844 });
-  const app = await openApp(page);
+  const app = await openApp(page, { league: { summaries: { 1042600112: liveSummary } } });
   await app.changeSeason(startValkyriesAtWings);
   const sheet = await openGameSheet(page, VALKYRIES_AT_WINGS);
   const side = sheet.locator(".faceoff-side.home");

@@ -102,8 +102,8 @@ const LIVE_TONIGHT = replaceGame(SEASON, "1042600132", {
   status: "Q4 3:48",
   period: 4,
   clock: "3:48",
-  away: { team: "ATL", seed: 4, score: 71, seriesWins: 1, isInBonus: false, timeouts: 2 },
-  home: { team: "WAS", seed: 5, score: 68, seriesWins: 0, isInBonus: true, timeouts: 1 },
+  away: { team: "ATL", seed: 4, score: 71, seriesWins: 1, timeouts: 2 },
+  home: { team: "WAS", seed: 5, score: 68, seriesWins: 0, timeouts: 1 },
 });
 
 test("a team's dot shows its logo's colors, top then bottom, with a lighter half given less room", () => {
@@ -193,10 +193,10 @@ test("a game without a set time falls on the league's day, even out west", () =>
   assert.deepEqual(checkInTimeZone("America/Los_Angeles", readDay), [10, 4]);
 });
 
-test("a live game shows its clock and who's in the bonus", () =>
+test("a live game shows its clock", () =>
   inEastern(() => {
     const text = readDay(LIVE_TONIGHT, "2026-09-30");
-    assert.match(text, /^Sep 30 Wed 4 Dream 1st Rd 1-0 71 68 Q4 3:48 5 Mystics Bonus 2 Valkyries /);
+    assert.match(text, /^Sep 30 Wed 4 Dream 1st Rd 1-0 71 68 Q4 3:48 5 Mystics 2 Valkyries /);
   }));
 
 test("a game still under way past midnight stays on the day it began, which the list opens on", () =>
@@ -478,8 +478,8 @@ test("a series with a game under way says its score, top team first, and where t
     assert.match(text, /4 seed Dream 1 5 seed Mystics 0 71-68 with 3:48 in Q4 /);
     assert.match(renderBracket(LIVE_TONIGHT, NOW).text, /class="card-note live"/);
     const dreamAtHome = replaceGame(LIVE_TONIGHT, "1042600132", {
-      away: { team: "WAS", seed: 5, score: 68, seriesWins: 0, isInBonus: false, timeouts: 1 },
-      home: { team: "ATL", seed: 4, score: 71, seriesWins: 1, isInBonus: true, timeouts: 2 },
+      away: { team: "WAS", seed: 5, score: 68, seriesWins: 0, timeouts: 1 },
+      home: { team: "ATL", seed: 4, score: 71, seriesWins: 1, timeouts: 2 },
     });
     assert.match(readText(renderBracket(dreamAtHome, NOW)), /Mystics 0 71-68 with 3:48 in Q4 /);
   }));
@@ -500,8 +500,8 @@ test("a live game's note says where the game is in overtime, at halftime, and af
 test("a live game without its score yet still says where it is", () =>
   inEastern(() => {
     const noScores = replaceGame(LIVE_TONIGHT, "1042600132", {
-      away: { team: "ATL", seed: 4, score: null, seriesWins: 1, isInBonus: false, timeouts: 2 },
-      home: { team: "WAS", seed: 5, score: null, seriesWins: 0, isInBonus: false, timeouts: 1 },
+      away: { team: "ATL", seed: 4, score: null, seriesWins: 1, timeouts: 2 },
+      home: { team: "WAS", seed: 5, score: null, seriesWins: 0, timeouts: 1 },
     });
     assert.match(readText(renderBracket(noScores, NOW)), /Mystics 0 Live with 3:48 in Q4 /);
   }));
@@ -922,7 +922,7 @@ test("a team's sheet shows its nearest games, its playoffs across from the field
  * @param {{ number: number, day: number, place: "home" | "away", own: number, theirs: number, state?: string }} game
  */
 function makeAtlantaGame({ number, day, place, own, theirs, state = "final" }) {
-  const side = { seriesWins: 0, isInBonus: false, timeouts: null };
+  const side = { seriesWins: 0, timeouts: null };
   const atlanta = { ...side, team: "ATL", seed: 4, score: own };
   const washington = { ...side, team: "WAS", seed: 5, score: theirs };
   return {

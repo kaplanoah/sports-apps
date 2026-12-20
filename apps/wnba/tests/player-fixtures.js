@@ -177,6 +177,7 @@ export function readSummaryUnderKeptIds(summary) {
 const describeBoxScoreSide = ({ team, score, players = [] }) => ({
   team,
   score,
+  timeouts: null,
   periods: [],
   stats: {
     fieldGoals: [0, 0],
@@ -236,8 +237,8 @@ export function describeStoredFinal({
     period,
     clock: null,
     isIfNeeded: false,
-    away: { team: away.team, seed: null, score: away.score, isInBonus: false },
-    home: { team: home.team, seed: null, score: home.score, isInBonus: false },
+    away: { team: away.team, seed: null, score: away.score },
+    home: { team: home.team, seed: null, score: home.score },
     ...(allStar && { allStar: { away: "Team Clark", home: "Team Collier" } }),
   };
   const boxScore = {

@@ -817,15 +817,31 @@ function describeEspnPlayer({ athlete, stats }, keys, playerIds) {
 }
 
 /**
- * A team's timeouts left, which ESPN counts only while it follows a game live, and otherwise sends as
- * zeros or leaves out.
+ * Whether ESPN follows a game live, counting each team's timeouts and fouls, which it otherwise sends
+ * as placeholders or leaves out.
+ * @param {any} competition the summary's competition
+ */
+const isFollowedLive = (competition) => competition.timeoutsAvailable === true;
+
+/**
  * @param {any} competition the summary's competition
  * @param {any} competitor
  */
 const readTimeouts = (competition, competitor) =>
-  competition.timeoutsAvailable === true && Number.isInteger(competitor.timeoutsRemaining)
+  isFollowedLive(competition) && Number.isInteger(competitor.timeoutsRemaining)
     ? competitor.timeoutsRemaining
     : null;
+
+/**
+ * Whether a team shoots free throws on each foul the other team commits, which ESPN marks on the
+ * team that shoots.
+ * @param {any} competition the summary's competition
+ * @param {any} competitor
+ */
+const isInBonus = (competition, competitor) => {
+  const state = competitor.fouls?.bonusState;
+  return isFollowedLive(competition) && typeof state === "string" && state !== "NONE";
+};
 
 /**
  * @param {any} summary ESPN's game summary
@@ -853,6 +869,7 @@ function describeEspnTeam(summary, competition, competitor, playerIds, findTeam)
       Number(period.displayValue),
     ),
     timeouts: readTimeouts(competition, competitor),
+    isInBonus: isInBonus(competition, competitor),
     stats: {
       fieldGoals: readShooting(statistics, "fieldGoalsMade-fieldGoalsAttempted"),
       threePointers: readShooting(

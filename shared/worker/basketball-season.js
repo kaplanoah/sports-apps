@@ -81,7 +81,6 @@ const readScheduledSide = ({ team, seed, score }, isFinal) => ({
   team,
   seed,
   score: isFinal ? score : null,
-  isInBonus: false,
 });
 
 /** @param {any} game */

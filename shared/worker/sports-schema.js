@@ -66,7 +66,6 @@ const BasketballSide = z.looseObject({
   team: Identifier.nullable(),
   seed: NullableCount,
   score: NullableCount,
-  isInBonus: z.boolean(),
 });
 
 export const BasketballGame = z.looseObject({
@@ -626,6 +625,8 @@ const BoxScoreSide = z.looseObject({
   score: Count,
   periods: z.array(Count),
   timeouts: NullableCount,
+  // Box scores kept for good from before the bonus was read have none, and none was live.
+  isInBonus: z.boolean().optional(),
   stats: z.object({
     fieldGoals: z.tuple([Count, Count]).refine(([made, attempted]) => made <= attempted),
     threePointers: z.tuple([Count, Count]).refine(([made, attempted]) => made <= attempted),

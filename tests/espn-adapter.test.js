@@ -398,3 +398,12 @@ test("a game ESPN follows live gives each team's timeouts left, and one it doesn
   const box = describeLiveBoxScore(unfollowed);
   assert.deepEqual([box.away.timeouts, box.home.timeouts], [null, null]);
 });
+
+test("a game ESPN follows live says which team is in the bonus, and one it doesn't says neither", () => {
+  const live = describeLiveBoxScore(LIVE_GAME.summary);
+  assert.deepEqual([live.away.isInBonus, live.home.isInBonus], [true, false]);
+  const unfollowed = structuredClone(LIVE_GAME.summary);
+  unfollowed.header.competitions[0].timeoutsAvailable = false;
+  const box = describeLiveBoxScore(unfollowed);
+  assert.deepEqual([box.away.isInBonus, box.home.isInBonus], [false, false]);
+});

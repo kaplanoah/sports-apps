@@ -220,7 +220,6 @@ export function createEspnBasketball(league) {
       team: side.team,
       seed: isPlayoff ? (places.get(side.team)?.seed ?? null) : null,
       score: side.score,
-      isInBonus: false,
     });
     return {
       id,
