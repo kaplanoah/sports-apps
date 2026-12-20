@@ -34,12 +34,15 @@ import {
   LOCKED_PAGE_PATH,
 } from "../../../../tests/browser/harness.mjs";
 import { holdStore } from "../../../../tests/browser/hold-store.mjs";
-import { KEPT_ROSTERS, listPlayerAnswersUnderKeptIds } from "../player-fixtures.js";
+import {
+  KEPT_ROSTERS,
+  listPlayerAnswersUnderKeptIds,
+  readSummaryUnderKeptIds,
+} from "../player-fixtures.js";
 import { ESPN_BOX_SCORES } from "../espn-box-score-fixtures.js";
 import { nameRosterKey } from "../../worker/src/adapters/roster.js";
-import { describeEspnBoxScore } from "../../worker/src/adapters/espn-box-score.js";
+import { createBoxScoreReader, describeBoxScoreGame } from "../../worker/src/adapters/box-score.js";
 import { nameGameDetailsKey } from "../../worker/src/store-docs.js";
-import { namePlayerIndexKey } from "#shared/page-search.js";
 
 const NOW = AFTERNOON_NOW;
 // ESPN's box score of each of the season's playoff finals the recorded summaries leave out.
@@ -179,14 +182,20 @@ async function createAfternoonStore(league = {}) {
  */
 async function rerunPlayersOverWholeSeason(store, league) {
   const schedule = readWholeSeasonSchedule();
-  const index = await store.docs.read(namePlayerIndexKey(2026));
+  const readBoxScore = createBoxScoreReader({ recordIds: store.recordIds });
   const playoffFinals = new Map(
-    schedule.games
-      .filter((game) => game.id in PLAYOFF_FINALS.games)
-      .map((game) => [
-        nameGameDetailsKey(game.id),
-        { boxScore: describeEspnBoxScore(PLAYOFF_FINALS.games[game.id], game, index) },
-      ]),
+    await Promise.all(
+      schedule.games
+        .filter((game) => game.id in PLAYOFF_FINALS.games)
+        .map(async (game) => [
+          nameGameDetailsKey(game.id),
+          {
+            boxScore: await readBoxScore(describeBoxScoreGame(game, 2026), async () =>
+              readSummaryUnderKeptIds(PLAYOFF_FINALS.games[game.id]),
+            ),
+          },
+        ]),
+    ),
   );
   await createPlayerJob().updateStore({
     docs: {

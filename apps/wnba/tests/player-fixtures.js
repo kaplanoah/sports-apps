@@ -136,6 +136,32 @@ export function listPlayerAnswersUnderKeptIds() {
 }
 
 /**
+ * ESPN's game summary as that store reads it: each player in its box score under the id the
+ * rosters it kept from the league name her by.
+ *
+ * @param {any} summary
+ */
+export function readSummaryUnderKeptIds(summary) {
+  const ids = indexKeptIdsByEspnId();
+  return {
+    ...summary,
+    boxscore: {
+      ...summary.boxscore,
+      players: summary.boxscore.players.map((/** @type {any} */ side) => ({
+        ...side,
+        statistics: side.statistics.map((/** @type {any} */ table) => ({
+          ...table,
+          athletes: table.athletes.map((/** @type {any} */ row) => ({
+            ...row,
+            athlete: { ...row.athlete, id: ids.get(row.athlete.id) ?? row.athlete.id },
+          })),
+        })),
+      })),
+    },
+  };
+}
+
+/**
  * @typedef {object} TestLine
  * @property {string | null} id
  * @property {string} [firstName]

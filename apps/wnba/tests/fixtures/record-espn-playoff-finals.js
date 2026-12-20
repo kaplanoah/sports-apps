@@ -34,7 +34,7 @@ const trimSummary = ({ header, boxscore }) => ({
         {
           keys: lines.keys,
           athletes: lines.athletes.map(({ athlete, starter, didNotPlay, stats }) => ({
-            athlete: { displayName: athlete.displayName },
+            athlete: { id: athlete.id, displayName: athlete.displayName, jersey: athlete.jersey },
             starter,
             didNotPlay,
             stats,

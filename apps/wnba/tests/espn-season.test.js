@@ -25,7 +25,7 @@ const isBetweenWnbaTeams = (event) =>
 
 test("ESPN's WNBA season lists every game between two WNBA teams, and the All-Star Game, each in its phase", () => {
   const { games, rejected } = listWnbaGames(MONTHS, []);
-  assert.equal(rejected, 0);
+  assert.deepEqual(rejected, { months: 0, days: 0 });
   const events = MONTHS.flatMap((month) => month.events);
   assert.equal(games.length, events.filter(isBetweenWnbaTeams).length + 1);
   assert.deepEqual(

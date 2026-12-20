@@ -638,7 +638,7 @@ const BoxScoreSide = z.looseObject({
   }),
   players: z.array(
     z.looseObject({
-      id: PlayerRecordId,
+      id: PlayerRecordId.nullable(),
       firstName: z.string(),
       lastName: z.string(),
       minutes: z.number().nonnegative(),
