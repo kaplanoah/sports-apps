@@ -213,6 +213,32 @@ test("her last game has its day and score, her numbers over her season's average
   assert.match(text, /Shooting 8-15 FG \| 1-4 3PT \| 4-5 FT Defense 2 STL \| 1 BLK/);
 });
 
+test("her last game leaves out the shooting and defense its box score doesn't count, and the lines' box when it counts none", () => {
+  const player = createPlayer();
+  for (const field of ["fieldGoalsMade", "fieldGoalsAttempted", "threesMade", "threesAttempted"])
+    player.lastGame[field] = null;
+  player.lastGame.freeThrowsMade = null;
+  player.lastGame.freeThrowsAttempted = null;
+  const withoutShooting = renderBody(player);
+  assert.doesNotMatch(withoutShooting, /Shooting/);
+  assert.match(withoutShooting, /33\.0 Defense 2 STL \| 1 BLK Playoffs/);
+  player.lastGame.steals = null;
+  player.lastGame.blocks = null;
+  const markup = String(
+    renderPlayerBody({
+      player,
+      isLoading: false,
+      failure: null,
+      season: SEASON,
+      isPastSeason: false,
+      showsOut: true,
+      now: NOW,
+    }).text,
+  );
+  assert.doesNotMatch(readText(markup), /Defense|Shooting|null/);
+  assert.doesNotMatch(markup, /player-lines/);
+});
+
 test("her turnovers follow her defense on a line of their own, and rank from the fewest, once the store keeps them", () => {
   const player = createPlayer();
   player.lastGame.turnovers = 3;

@@ -296,10 +296,11 @@ export const BaseballHighlights = z.object({
 
 const Day = z.iso.date();
 export const PositiveId = Count.positive();
-export const PlayerId = z.string().regex(VENDOR_ID);
+const PlayerId = z.string().regex(VENDOR_ID);
 const PlayerRecordId = z.string().refine((id) => isRecordId("player", id));
 const GameRecordId = z.string().refine((id) => isRecordId("game", id));
 export const EspnRoster = z.object({
+  season: Count.positive().nullable(),
   coach: z.string().min(1).nullable(),
   players: z.array(
     z.object({
@@ -311,10 +312,38 @@ export const EspnRoster = z.object({
       position: z.string().min(1).nullable(),
       inches: Count.positive().nullable(),
       birthday: Day.nullable(),
+      college: z.string().min(1).nullable(),
+      country: z.string().min(1).nullable(),
+      seasonsPlayed: NullableCount,
     }),
   ),
 });
 const Nonnegative = z.number().nonnegative();
+const MadeAttempted = z.tuple([Count, Count]).refine(([made, attempted]) => made <= attempted);
+export const EspnPlayerStats = z.object({
+  season: Count.positive().nullable(),
+  pages: Count,
+  players: z.array(
+    z.object({
+      id: PlayerId,
+      firstName: z.string(),
+      lastName: z.string(),
+      displayName: z.string().min(1),
+      team: z.string().regex(VENDOR_ID).nullable(),
+      games: Count,
+      minutes: Nonnegative,
+      points: Count,
+      rebounds: Count,
+      assists: Count,
+      steals: Count,
+      blocks: Count,
+      turnovers: Count,
+      fieldGoals: MadeAttempted,
+      threePointers: MadeAttempted,
+      freeThrows: MadeAttempted,
+    }),
+  ),
+});
 const Innings = z.string().regex(/^\d+(?:\.[012])?$/);
 export const BaseballRate = z
   .union([
@@ -441,7 +470,7 @@ export const BasketballPlayerTotals = z
       [line.FTM, line.FTA],
     ].every(([made, attempted]) => made == null || attempted == null || made <= attempted),
   );
-export const BasketballPlayerGame = z.object({
+const BasketballPlayerGame = z.object({
   gameId: GameRecordId,
   day: Day,
   isPlayoffs: z.boolean(),
@@ -461,14 +490,6 @@ export const BasketballPlayerGame = z.object({
   threesAttempted: Count.nullish(),
   freeThrowsMade: Count.nullish(),
   freeThrowsAttempted: Count.nullish(),
-});
-export const BasketballTeamGame = z.object({
-  teamId: PositiveId,
-  gameId: Identifier,
-  points: Count,
-  plusMinus: z.number().int(),
-  opponentPoints: Count,
-  minutes: Nonnegative,
 });
 export const BasketballPlayerNumbers = z.object({
   name: BasketballPlayerName.nullable(),
@@ -755,6 +776,7 @@ export const ReportedPlayers = z.record(
 /** @typedef {z.infer<typeof BaseballRotationPitcher>} RotationPitcherRecord */
 /** @typedef {z.infer<typeof BasketballRanks>} BasketballRanksRecord */
 /** @typedef {z.infer<typeof BasketballPlayerNumbers>} PlayerNumbersRecord */
+/** @typedef {z.infer<typeof BasketballBoxScore>} BasketballBoxScoreRecord */
 
 /**
  * Reject invalid adapter output without putting vendor payloads in health or logs.

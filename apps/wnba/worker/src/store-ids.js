@@ -1,31 +1,49 @@
-// The ids the store keeps the players and games a read of the league names under.
+// The ids the store keeps the players and games a read of the source names under.
 import { createStoreIds, nameStoreGameIds } from "../../../../shared/worker/basketball-season.js";
 import { VENDOR_ID } from "../../../../shared/page/store-path.js";
 import { identityPolicy } from "./identity-policy.js";
 
-/** @typedef {{ id: string | number, name?: { firstName: string, lastName: string } }} LeaguePlayer */
+/**
+ * A player by the source's id, with her name, and any other facts that tell her apart, where the
+ * read gives them.
+ * @typedef {{ id: string | number, name?: { firstName: string, lastName: string }, facts?: Record<string, unknown> }} SourcePlayer
+ */
 
 /** @param {unknown} id */
-const isLeagueId = (id) => VENDOR_ID.test(String(id));
+const isSourceId = (id) => VENDOR_ID.test(String(id));
 
 /**
- * The store's ids for the players and games a read of the league names: the league's while the
- * store names its records by the league's ids, and otherwise the ledger's, minted for each record
- * it first sees. A record whose id isn't the league's is never named, so no ID is minted for it.
+ * Each player once, with every fact her reads give. A batch that named one player twice would
+ * leave the ledger two candidates for her, and match neither.
+ * @param {SourcePlayer[]} players
+ */
+function mergePlayers(players) {
+  /** @type {Map<string, Record<string, unknown>>} */
+  const byId = new Map();
+  for (const { id, name, facts } of players.filter((player) => isSourceId(player.id))) {
+    byId.set(String(id), { ...byId.get(String(id)), ...name, ...facts });
+  }
+  return [...byId].map(([vendorId, facts]) => ({ vendorId, facts }));
+}
+
+/**
+ * The store's ids for the players and games a read of the source names: the source's while the
+ * store names its records by the source's ids, and otherwise the ledger's, minted for each record
+ * it first sees. A record whose id isn't the source's is never named, so no ID is minted for it.
  * @param {Pick<import("../../../../shared/worker/identity.js").RecordIds, "nameStoreIds">} recordIds
  * @param {number} season
- * @param {{ players: LeaguePlayer[], games: string[] }} records each by the league's id, a player
- *   with her name where the read gives it
+ * @param {{ players: SourcePlayer[], games: string[] }} records each by the source's id
  * @returns {Promise<import("../../../../shared/worker/basketball-season.js").StoreIds>}
  */
 export async function nameStoreRecords(recordIds, season, { players, games }) {
   const player = await recordIds.nameStoreIds(
     "player",
-    players
-      .filter(({ id }) => isLeagueId(id))
-      .map(({ id, name }) => ({ vendorId: String(id), facts: { ...name, season } })),
+    mergePlayers(players).map(({ vendorId, facts }) => ({
+      vendorId,
+      facts: { ...facts, season },
+    })),
   );
-  const gameRecords = games.filter(isLeagueId).map((id) => ({ id }));
+  const gameRecords = games.filter(isSourceId).map((id) => ({ id }));
   const game = await nameStoreGameIds(recordIds, identityPolicy, gameRecords, season);
   return createStoreIds({ player, game });
 }

@@ -405,7 +405,7 @@ test("a team's leading scorers set their shooting and minutes a step back, a sma
     .locator("#teamSheet table.players tbody tr:not(.players-head)")
     .first()
     .locator("td.quiet-stat");
-  await expect(quiet).toHaveText(["46.2", "32.6"]);
+  await expect(quiet).toHaveText(["46.3", "32.6"]);
   const minutes = quiet.last();
   await expect(page.locator("#teamSheet table.players .first-name").first()).toHaveCSS(
     "margin-right",

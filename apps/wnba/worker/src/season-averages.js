@@ -1,5 +1,4 @@
-import { findTeamCode, TEAMS } from "../../page/js/teams.js";
-import { readTable } from "./wnba.js";
+import { TEAMS } from "../../page/js/teams.js";
 
 // Every player's averages a game, for her team's Roster, and each team's leading scorers, worked
 // out from the season's totals, the one read each player's sheet is worked out from too, with the
@@ -16,8 +15,6 @@ const LEADERS_PER_TEAM = 5;
  */
 export const nameAveragesKey = (year) => `averages/${year}`;
 
-/** @typedef {import("../../../../shared/worker/basketball-season.js").StoreIds} StoreIds */
-
 /**
  * @typedef {object} PlayerAverages
  * @property {string} team
@@ -31,15 +28,6 @@ export const nameAveragesKey = (year) => `averages/${year}`;
  * @property {number} assists
  * @property {number | null} fieldGoalShare
  */
-
-/**
- * The feeds write a player's name whole; everything after the first space is her last name.
- * @param {string} name
- */
-export function splitName(name) {
-  const [firstName, ...rest] = String(name).split(" ");
-  return { firstName, lastName: rest.join(" ") };
-}
 
 /**
  * Her number a game of a total, or null before she has played or for a column her totals lack.
@@ -71,34 +59,41 @@ export const averageTotals = (row) => ({
 });
 
 /**
- * Every player who has played this season, with her averages a game, under the team she last
- * played for.
- * @param {any} totals the stats site's season totals
- * @param {StoreIds} ids
+ * A player's regular season, under the store's id for her and the team she plays for.
+ * @typedef {object} SeasonPlayer
+ * @property {string} id
+ * @property {string} team
+ * @property {string} firstName
+ * @property {string} lastName
+ * @property {Record<string, number>} totals her season's totals, as her numbers keep them
+ */
+
+/**
+ * Every player who has played this season, with her averages a game.
+ * @param {SeasonPlayer[]} players
  * @returns {PlayerAverages[]}
  */
-export function describeAverages(totals, ids) {
-  return readTable(totals, "LeagueDashPlayerStats")
-    .filter((row) => row.GP > 0 && findTeamCode(row.TEAM_ID))
-    .map((row) => ({
-      team: /** @type {string} */ (findTeamCode(row.TEAM_ID)),
-      id: ids.player(row.PLAYER_ID),
-      ...splitName(row.PLAYER_NAME),
-      games: row.GP,
-      ...averageTotals(row),
-      fieldGoalShare: readShare("FGM", "FGA")(row),
+export const describeAverages = (players) =>
+  players
+    .filter(({ totals }) => totals.GP > 0)
+    .map(({ id, team, firstName, lastName, totals }) => ({
+      team,
+      id,
+      firstName,
+      lastName,
+      games: totals.GP,
+      ...averageTotals(totals),
+      fieldGoalShare: readShare("FGM", "FGA")(totals),
     }));
-}
 
 /**
  * Every player's averages a season as the store keeps them.
  * @param {number} year
- * @param {any} totals the stats site's season totals
- * @param {StoreIds} ids
+ * @param {SeasonPlayer[]} players
  */
-export const describeAveragesDoc = (year, totals, ids) => ({
+export const describeAveragesDoc = (year, players) => ({
   year,
-  players: describeAverages(totals, ids),
+  players: describeAverages(players),
 });
 
 /**

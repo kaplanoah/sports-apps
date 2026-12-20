@@ -17,21 +17,9 @@ import {
   nameSummaryRequest,
 } from "../../worker/src/adapters/lead.js";
 import { createPlayerServer } from "../../worker/src/player.js";
-import {
-  PLAYOFFS,
-  REGULAR_SEASON,
-  nameGameLogRequest,
-  nameTeamGameLogRequest,
-  nameTotalsRequest,
-} from "../../worker/src/adapters/player.js";
 import { createPreviewServer } from "../../worker/src/preview.js";
 import { listUpcomingMeetings } from "../../worker/src/adapters/preview.js";
-import { nameInjuriesRequest } from "../../worker/src/injuries.js";
 import { createRosterServer } from "../../worker/src/roster.js";
-import {
-  nameLeagueRosterRequest,
-  namePlayerListRequest,
-} from "../../worker/src/adapters/roster.js";
 import { SeasonStore } from "../../worker/src/store.js";
 import worker from "../../worker/src/index.js";
 import {
@@ -46,67 +34,18 @@ import {
   LOCKED_PAGE_PATH,
 } from "../../../../tests/browser/harness.mjs";
 import { holdStore } from "../../../../tests/browser/hold-store.mjs";
-import { joinGameLogs } from "../player-fixtures.js";
+import { KEPT_ROSTERS, listPlayerAnswersUnderKeptIds } from "../player-fixtures.js";
 import { ESPN_BOX_SCORES } from "../espn-box-score-fixtures.js";
+import { nameRosterKey } from "../../worker/src/adapters/roster.js";
+import { describeEspnBoxScore } from "../../worker/src/adapters/espn-box-score.js";
+import { nameGameDetailsKey } from "../../worker/src/store-docs.js";
+import { namePlayerIndexKey } from "#shared/page-search.js";
 
 const NOW = AFTERNOON_NOW;
-// The league's rosters of the Liberty, Dream, Aces, Fever, and Wings this season and the Liberty's
-// last, and its list of every player trimmed to theirs, as they were.
-const ROSTERS = JSON.parse(
-  readFileSync(new URL("../fixtures/2026-10-06-league-rosters.json", import.meta.url), "utf8"),
+// ESPN's box score of each of the season's playoff finals the recorded summaries leave out.
+const PLAYOFF_FINALS = JSON.parse(
+  readFileSync(new URL("../fixtures/2026-12-20-espn-playoff-finals.json", import.meta.url), "utf8"),
 );
-// ESPN's injury report, which says who is out and why.
-const INJURIES = JSON.parse(
-  readFileSync(new URL("../fixtures/2026-10-11-espn-injuries.json", import.meta.url), "utf8"),
-);
-
-const listRosterAnswers = () => [
-  ...Object.entries(ROSTERS.rosters).map(([key, roster]) => {
-    const [team, season] = key.split(":");
-    return /** @type {[string, any]} */ ([nameLeagueRosterRequest(team, Number(season)), roster]);
-  }),
-  ...[2025, 2026].map(
-    (season) => /** @type {[string, any]} */ ([namePlayerListRequest(season), ROSTERS.playerList]),
-  ),
-  /** @type {[string, any]} */ ([nameInjuriesRequest(), INJURIES.report]),
-];
-
-// The league's totals, team game logs, and the game logs of a few players, as a player's sheet
-// reads them: the Liberty's Stewart, Fiebich, Sabally, Balogun, and Astier, the Aces' Wilson, and
-// the Fever's Boston this season, and the Liberty's Ionescu last.
-const PLAYERS = JSON.parse(
-  readFileSync(new URL("../fixtures/2026-10-06-players.json", import.meta.url), "utf8"),
-);
-
-const listPlayerAnswers = () => [
-  ...Object.keys(PLAYERS.totals).flatMap((season) =>
-    [REGULAR_SEASON, PLAYOFFS].map(
-      (seasonType) =>
-        /** @type {[string, any]} */ ([
-          nameGameLogRequest(Number(season), seasonType),
-          joinGameLogs(PLAYERS.gameLogs, Number(season), seasonType),
-        ]),
-    ),
-  ),
-  ...Object.entries(PLAYERS.totals).map(
-    ([season, totals]) =>
-      /** @type {[string, any]} */ ([nameTotalsRequest(Number(season)), totals]),
-  ),
-  ...Object.entries(PLAYERS.teamGames).map(([key, games]) => {
-    const [season, seasonType] = key.split(":");
-    return /** @type {[string, any]} */ ([
-      nameTeamGameLogRequest(Number(season), seasonType),
-      games,
-    ]);
-  }),
-  ...Object.entries(PLAYERS.gameLogs).map(([key, games]) => {
-    const [id, season, seasonType] = key.split(":");
-    return /** @type {[string, any]} */ ([
-      nameGameLogRequest(Number(season), seasonType, id),
-      games,
-    ]);
-  }),
-];
 
 export { test, expect, matchPath, NOW, LOCKED_PAGE_PATH };
 
@@ -120,7 +59,8 @@ export const formatRgb = (hex) =>
 /**
  * The answers to the game sheet's routes, and to what the store reads ahead of them: ESPN's day
  * scoreboard and summary of each game its box score was recorded for, Aces at Fever and Valkyries
- * at Wings, each Game 2, with any summary changed, and the league's rosters and players.
+ * at Wings, each Game 2, with any summary changed, and ESPN's rosters, every player's totals, and
+ * its injury report, each player under the store's id for her, as its rosters name her.
  * @param {{ summaries?: Record<string, any> }} league
  */
 function listLeagueAnswers({ summaries = {} }) {
@@ -132,8 +72,7 @@ function listLeagueAnswers({ summaries = {} }) {
           [nameSummaryRequest(eventId), summaries[id] ?? summary],
         ]),
     ),
-    ...listRosterAnswers(),
-    ...listPlayerAnswers(),
+    ...Object.entries(listPlayerAnswersUnderKeptIds()),
   ]);
 }
 
@@ -168,12 +107,11 @@ async function answerFromWorker(route, serve) {
   await route.fulfill({ status: answer.status, json: await answer.json() });
 }
 
-
 /**
- * What the store's jobs read: ESPN's recorded summaries, and the league's rosters and players'
- * numbers. Anything else, like the news, answers with nothing. The store's ledger takes each
- * game's id for ESPN's, as a store naming its games by ESPN's ids does, so ESPN answers the
- * summary of each recorded game by its id too.
+ * What the store's jobs read: ESPN's recorded summaries, rosters, and players' totals. Anything
+ * else, like the news, answers with nothing. The store's ledger takes each game's id for ESPN's,
+ * as a store naming its games by ESPN's ids does, so ESPN answers the summary of each recorded
+ * game by its id too.
  * @param {Parameters<typeof listLeagueAnswers>[0]} league
  */
 function createStoreFetch(league) {
@@ -207,8 +145,9 @@ function readAfternoonSnapshot(season) {
 }
 
 /**
- * The Worker's store, already updated once from the afternoon's feeds, with each upcoming game's
- * meetings from the season's games, and what its jobs keep: the rosters, players' numbers, every
+ * The Worker's store, keeping the rosters it kept from the league, already updated once from the
+ * afternoon's feeds, with each upcoming game's meetings from the season's games, and what its jobs
+ * keep: the rosters, players' numbers, every
  * player's averages with each team's leading scorers, and finals' box scores and leads.
  * @param {Parameters<typeof listLeagueAnswers>[0]} [league]
  */
@@ -219,12 +158,53 @@ async function createAfternoonStore(league = {}) {
     now: NOW,
     fetchImpl: createStoreFetch(league),
   });
+  for (const roster of Object.values(KEPT_ROSTERS.rosters[2026]))
+    await testStore.context.ctx.storage.put(nameRosterKey(2026, roster.team), roster);
   await testStore.store.alarm();
   // The store's jobs run beside the update, and finish before the page opens, so they never
   // overwrite what a test writes.
   await Promise.all(testStore.store.jobRuns.values());
   await testStore.store.historyRun;
+  await rerunPlayersOverWholeSeason(testStore.store, league);
   return testStore;
+}
+
+/**
+ * Runs the players' job again as if the store kept every game of the season, and a box score of
+ * each of the playoffs' finals, as the Worker's does, so the leaders' rule counts the regular
+ * season's games and her sheet her playoff games, while the Games list and the game sheets keep the
+ * afternoon's.
+ * @param {any} store
+ * @param {Parameters<typeof listLeagueAnswers>[0]} league
+ */
+async function rerunPlayersOverWholeSeason(store, league) {
+  const schedule = readWholeSeasonSchedule();
+  const index = await store.docs.read(namePlayerIndexKey(2026));
+  const playoffFinals = new Map(
+    schedule.games
+      .filter((game) => game.id in PLAYOFF_FINALS.games)
+      .map((game) => [
+        nameGameDetailsKey(game.id),
+        { boxScore: describeEspnBoxScore(PLAYOFF_FINALS.games[game.id], game, index) },
+      ]),
+  );
+  await createPlayerJob().updateStore({
+    docs: {
+      ...store.docs,
+      read: (/** @type {string} */ key) => {
+        if (key === "schedules/2026") return structuredClone(schedule);
+        return playoffFinals.get(key) ?? store.docs.read(key);
+      },
+    },
+    storage: store.createJobStorage("players"),
+    createLoadSnapshot: store.createLoadSnapshot,
+    identityLookup: store.identities?.lookup ?? null,
+    recordIds: store.recordIds,
+    env: {},
+    fetchImpl: createStoreFetch(league),
+    now: () => Date.parse(NOW),
+    saveFeedFailures: async () => {},
+  });
 }
 
 /**
@@ -270,7 +250,8 @@ async function prepareUpdatesBox(page, updatesBox) {
  * finals, and `"new"` keeps nothing, as a phone new to the app, or one whose storage refuses the
  * harness's writes.
  * @param {import("@playwright/test").Page} page
- * A past season's record is built from the afternoon's by its change in `pastSeasons`, by year.
+ * A past season's record is built from the afternoon's by its change in `pastSeasons`, by year,
+ * with the rosters the store kept for it from the league.
  * The store keeps the afternoon's list of the season's games, its playoffs', or every game of the
  * season, regular season and all, for `isWholeSeason`.
  * @param {{ league?: Parameters<typeof listLeagueAnswers>[0], isLeagueDownForPage?: boolean, updatesBox?: UpdatesBoxStart, isShowingWelcome?: boolean, pastSeasons?: Record<number, (season: any) => any>, isWholeSeason?: boolean, path?: string }} [options]
@@ -291,11 +272,14 @@ export async function openApp(
   const testStore = await createAfternoonStore(league);
   const { context, store } = testStore;
   const readSeason = async () => structuredClone(await context.ctx.storage.get("seasons/2026"));
-  for (const [year, change] of Object.entries(pastSeasons))
+  for (const [year, change] of Object.entries(pastSeasons)) {
     await context.ctx.storage.put(`seasons/${year}`, {
       ...change(await readSeason()),
       year: Number(year),
     });
+    for (const roster of Object.values(KEPT_ROSTERS.rosters[year] ?? {}))
+      await context.ctx.storage.put(nameRosterKey(Number(year), roster.team), roster);
+  }
   if (isWholeSeason) await context.ctx.storage.put("schedules/2026", readWholeSeasonSchedule());
   const openSockets = await connectToStore(page, testStore);
   const fetchImpl = isLeagueDownForPage
@@ -308,17 +292,8 @@ export async function openApp(
   const previews = createPreviewServer({ now: () => Date.parse(NOW) });
   const leads = createLeadServer({ fetchImpl });
   const highlights = createHighlightsServer({ fetchImpl });
-  const rosters = createRosterServer({
-    recordIds: LEAGUE_RECORD_IDS,
-    fetchImpl,
-    now: () => Date.parse(NOW),
-  });
-  const players = createPlayerServer({
-    recordIds: LEAGUE_RECORD_IDS,
-    loadRoster: rosters.loadRoster,
-    fetchImpl,
-    now: () => Date.parse(NOW),
-  });
+  const rosters = createRosterServer({ now: () => Date.parse(NOW) });
+  const players = createPlayerServer({ now: () => Date.parse(NOW) });
   const historyJob = createPlayerJob();
   if (Object.keys(pastSeasons).length) await store.createJobStorage("players").delete("allFilled");
   for (let index = 0; index < Object.keys(pastSeasons).length; index += 1) {
@@ -327,7 +302,7 @@ export async function openApp(
       storage: store.createJobStorage("players"),
       createLoadSnapshot: store.createLoadSnapshot,
       env: {},
-      recordIds: LEAGUE_RECORD_IDS,
+      recordIds: store.recordIds,
       fetchImpl,
       now: () => Date.parse(NOW),
     });

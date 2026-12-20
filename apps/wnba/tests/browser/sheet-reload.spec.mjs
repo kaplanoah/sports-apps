@@ -69,7 +69,7 @@ const SHEETS = [
     open: async (/** @type {import("@playwright/test").Page} */ page) => {
       await openTeamRoster(page, "Liberty");
       await page.locator("#rosterSection").getByRole("button", { name: "Breanna Stewart" }).click();
-      await expect(page.locator("#playerSheet .player-curve b")).toHaveCount(8);
+      await expect(page.locator("#playerSheet .player-curve b")).toHaveCount(9);
     },
   },
   {

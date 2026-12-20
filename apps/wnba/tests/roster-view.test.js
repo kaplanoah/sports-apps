@@ -1,7 +1,7 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
-import { LEAGUE_STORE_IDS } from "../../../shared/worker/basketball-season.js";
+import { readNameLetters } from "../../../shared/worker/player-name.js";
 import {
   chooseSort,
   DEFAULT_SORT,
@@ -14,31 +14,26 @@ import {
 import { isStillPlaying } from "../page/js/series.js";
 import { readAfternoonSeason } from "./season-fixtures.js";
 import { listOutPlayers } from "../worker/src/injuries.js";
-import { describeRoster } from "../worker/src/adapters/roster.js";
 import { convertToText, Markup } from "../../../shared/page/html.js";
 import { stripTags } from "../../../tests/text.js";
-import { readSeasonAverages } from "./player-fixtures.js";
+import { KEPT_ROSTERS, readSeasonAverages } from "./player-fixtures.js";
 
-const ROSTERS = JSON.parse(
-  readFileSync(`${import.meta.dirname}/fixtures/2026-10-06-league-rosters.json`, "utf8"),
-);
 const INJURIES = JSON.parse(
   readFileSync(`${import.meta.dirname}/fixtures/2026-10-11-espn-injuries.json`, "utf8"),
 );
 const { series: SERIES } = readAfternoonSeason();
 const { averages: AVERAGES } = readSeasonAverages();
-const LIBERTY = describeRoster({
-  ids: LEAGUE_STORE_IDS,
-  onPlayerFailure: (error) => {
-    throw error;
-  },
-  team: "NYL",
-  season: 2026,
-  leagueRoster: ROSTERS.rosters["NYL:2026"],
-  playerList: ROSTERS.playerList,
-  outPlayers: listOutPlayers(INJURIES.report).NYL,
-  now: Date.parse(ROSTERS.recordedAt),
-});
+// The Liberty's roster as the store keeps it, with who ESPN's injury report says is out.
+const OUT_BY_NAME = new Map(
+  listOutPlayers(INJURIES.report).NYL.map(({ name, ...out }) => [name, out]),
+);
+const LIBERTY = {
+  ...KEPT_ROSTERS.rosters[2026].NYL,
+  players: KEPT_ROSTERS.rosters[2026].NYL.players.map((/** @type {any} */ player) => ({
+    ...player,
+    out: OUT_BY_NAME.get(readNameLetters(`${player.firstName} ${player.lastName}`)) ?? null,
+  })),
+};
 
 /** @param {{ sort?: any, isLoading?: boolean, roster?: any, failure?: any, showsOut?: boolean }} [options] */
 const renderText = ({
@@ -165,7 +160,7 @@ test("the roster lists its players by last name with their facts, their points, 
   assert.match(markup, /class="roster-player" aria-sort="ascending"/);
   assert.deepEqual(
     [...readCells(markup, "1627668"), ...readCells(markup, "1627668:facts")],
-    ["30", "F", `6'4"`, "Connecticut", "32", "2016", "42", "32.9", "20.8", "8.3", "3.3"],
+    ["30", "F", `6'4"`, "Connecticut", "32", "2016", "42", "33.0", "20.8", "8.3", "3.3"],
   );
   assert.doesNotMatch(markup, /Steals|Blocks/);
 });

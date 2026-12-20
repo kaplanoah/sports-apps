@@ -1,176 +1,113 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { readFileSync } from "node:fs";
-import { LEAGUE_STORE_IDS } from "../../../shared/worker/basketball-season.js";
-import { ESPN_VENDOR, readEspnRoster } from "../../../shared/worker/espn-adapter.js";
-import { LEAGUE_RECORD_IDS } from "../../../shared/worker/identity.js";
-import { describeEspnLeagueRoster, mapEspnPlayers } from "../worker/src/adapters/espn-roster.js";
-import { describeRoster } from "../worker/src/adapters/roster.js";
-
-// Every team's roster as ESPN answered it on December 16, and every team's as the league answered
-// it on October 13, with the league's list of every player it has had.
-const ESPN = JSON.parse(
-  readFileSync(`${import.meta.dirname}/fixtures/2026-12-16-espn-rosters.json`, "utf8"),
-);
-const LEAGUE = JSON.parse(
-  readFileSync(`${import.meta.dirname}/fixtures/2026-10-13-every-roster.json`, "utf8"),
-);
-const NOW = Date.parse(ESPN.recordedAt);
-const PLAYER_LIST = LEAGUE.playerList;
-
-/** @param {Record<string, any>} answer */
-const listsPlayers = (answer) => (answer.athletes ?? []).length > 0;
+import { readEspnRoster } from "../../../shared/worker/espn-adapter.js";
+import {
+  fetchEspnPlayerStats,
+  fetchEspnRoster,
+  nameEspnRosterRequest,
+  nameEspnStatsRequest,
+} from "../worker/src/adapters/espn-roster.js";
+import { ESPN_ROSTERS, ESPN_TOTALS } from "./player-fixtures.js";
 
 /**
- * @param {string} team
- * @param {any} leagueRoster
+ * A fetch that answers each address from `answers`, and the addresses it was asked for.
+ * @param {Record<string, any>} answers
  */
-const describeTeamRoster = (team, leagueRoster) =>
-  describeRoster({
-    ids: LEAGUE_STORE_IDS,
-    team,
-    season: 2026,
-    leagueRoster,
-    playerList: PLAYER_LIST,
-    outPlayers: [],
-    now: NOW,
-    onPlayerFailure: (error) => {
-      throw error;
-    },
-  });
-
-/** @param {any} roster @param {object} [reads] */
-const mapPlayers = (roster, reads) =>
-  mapEspnPlayers(roster, {
-    playerList: PLAYER_LIST,
-    kept: null,
-    lookup: null,
-    recordIds: LEAGUE_RECORD_IDS,
-    ...reads,
-  });
-
-/** @param {string} birthday as YYYY-MM-DD */
-function measureAge(birthday) {
-  const [year, month, day] = birthday.split("-").map(Number);
-  const today = new Date(NOW);
-  const hasHad =
-    today.getUTCMonth() + 1 > month ||
-    (today.getUTCMonth() + 1 === month && today.getUTCDate() >= day);
-  return today.getUTCFullYear() - year - (hasHad ? 0 : 1);
+function createFetch(answers) {
+  /** @type {string[]} */
+  const asked = [];
+  /** @param {string} url */
+  const fetchImpl = async (url) => {
+    asked.push(url);
+    return Object.hasOwn(answers, url)
+      ? Response.json(answers[url])
+      : new Response("Not found", { status: 404 });
+  };
+  return { asked, fetchImpl };
 }
+
+/** @param {string} name */
+const findNewYorker = (name) =>
+  readEspnRoster(ESPN_ROSTERS.rosters["NYL:2026"]).players.find(
+    (player) => player.displayName === name,
+  );
+
+test("ESPN's roster reads its season, coach, and each player's facts as ESPN has them", async () => {
+  const { asked, fetchImpl } = createFetch({
+    [nameEspnRosterRequest("NYL", 2026)]: ESPN_ROSTERS.rosters["NYL:2026"],
+  });
+  const roster = await fetchEspnRoster(fetchImpl, "NYL", 2026);
+  assert.deepEqual(asked, [nameEspnRosterRequest("NYL", 2026)]);
+  assert.equal(roster.season, 2026);
+  assert.equal(roster.coach, "James Wade");
+  assert.equal(roster.players.length, 15);
+  assert.deepEqual(findNewYorker("Breanna Stewart"), {
+    id: "2998928",
+    firstName: "Breanna",
+    lastName: "Stewart",
+    displayName: "Breanna Stewart",
+    jersey: "30",
+    position: "F",
+    inches: 76,
+    birthday: "1994-08-27",
+    college: "UConn",
+    country: "USA",
+    seasonsPlayed: 10,
+  });
+  assert.equal(findNewYorker("Raquel Carrera")?.country, "Spain");
+  assert.deepEqual(
+    [findNewYorker("Pauline Astier")?.college, findNewYorker("Pauline Astier")?.country],
+    [null, null],
+  );
+});
 
 test("ESPN's roster of a team that lists no one reads as a roster of no one", () => {
-  const empty = Object.entries(ESPN.rosters).filter(([, answer]) => !listsPlayers(answer));
-  assert.ok(empty.length > 0);
-  for (const [, answer] of empty) assert.deepEqual(readEspnRoster(answer).players, []);
+  assert.deepEqual(readEspnRoster(ESPN_ROSTERS.rosters["CON:2026"]).players, []);
 });
 
-test("every player on ESPN's rosters takes the id the league's roster has for her, but where the league's list hasn't caught up with her signing", async () => {
-  const unmapped = [];
-  for (const [key, answer] of Object.entries(ESPN.rosters)) {
-    if (!listsPlayers(answer)) continue;
-    const team = key.split(":")[0];
-    const roster = readEspnRoster(answer);
-    const ids = await mapPlayers(roster).catch((error) => {
-      unmapped.push(`${team}: ${error.message}`);
-      return null;
-    });
-    if (!ids) continue;
-    const listed = new Set(
-      describeTeamRoster(team, LEAGUE.rosters[key]).players.map((player) => player.id),
-    );
-    for (const id of ids) assert.ok(listed.has(id), `${team}'s ${id}`);
-  }
-  assert.deepEqual(unmapped, ["MIN: A player has no league id"]);
-});
-
-test("ESPN's roster, written as the league writes its own, reads as ESPN has it", async () => {
-  for (const [key, answer] of Object.entries(ESPN.rosters)) {
-    if (!listsPlayers(answer)) continue;
-    const team = key.split(":")[0];
-    const roster = readEspnRoster(answer);
-    const ids = await mapPlayers(roster).catch(() => null);
-    if (!ids) continue;
-    const described = describeTeamRoster(team, describeEspnLeagueRoster(roster, ids));
-    assert.equal(described.coach, roster.coach, `${team}'s coach`);
-    for (const [index, player] of roster.players.entries()) {
-      const shown = described.players[index];
-      assert.equal(shown.id, ids[index]);
-      assert.equal(shown.number, player.jersey);
-      assert.equal(shown.position, player.position);
-      assert.equal(
-        shown.height,
-        player.inches ? `${Math.floor(player.inches / 12)}'${player.inches % 12}"` : null,
-        `${player.displayName}'s height`,
-      );
-      assert.equal(
-        shown.age,
-        player.birthday ? measureAge(player.birthday) : null,
-        `${player.displayName}'s age`,
-      );
-    }
-  }
-});
-
-/** A team whose recorded ESPN roster maps whole, and that roster. */
-function readMappedRoster() {
-  return readEspnRoster(ESPN.rosters["ATL:2026"]);
-}
-
-test("a name two of the league's players share takes the one the team's saved roster holds, and no one without it", async () => {
-  const roster = readMappedRoster();
-  const ids = await mapPlayers(roster);
-  const listTable = PLAYER_LIST.resultSets.find(
-    (/** @type {any} */ table) => table.name === "PlayerIndex",
-  );
-  const idColumn = listTable.headers.indexOf("PERSON_ID");
-  const namesake = structuredClone(
-    listTable.rowSet.find((/** @type {any[]} */ row) => String(row[idColumn]) === ids[0]),
-  );
-  namesake[idColumn] = 999999999;
-  const playerList = structuredClone(PLAYER_LIST);
-  playerList.resultSets
-    .find((/** @type {any} */ table) => table.name === "PlayerIndex")
-    .rowSet.push(namesake);
-  const kept = describeTeamRoster("ATL", LEAGUE.rosters["ATL:2026"]);
-
-  await assert.rejects(mapPlayers(roster, { playerList }), /A player has no league id/);
-  assert.deepEqual(await mapPlayers(roster, { playerList, kept }), ids);
-});
-
-test("ESPN's association with a player names her league id over her name, while the league lists it", async () => {
-  const roster = readMappedRoster();
-  const ids = await mapPlayers(roster);
-  const renamed = {
-    ...roster,
-    players: roster.players.map((player, index) =>
-      index === 0 ? { ...player, firstName: "Someone", lastName: "Unlisted" } : player,
-    ),
-  };
-  /** @param {string} internalId */
-  const guardFirst = (internalId) => ({
-    /** @param {string} type @param {string} vendor @param {string} espnId */
-    readEligible: async (type, vendor, espnId) =>
-      type === "player" && vendor === ESPN_VENDOR && espnId === roster.players[0].id
-        ? { internalId }
-        : null,
+test("every player's season comes from each page ESPN's statistics take", async () => {
+  const answer = ESPN_TOTALS.totals[2026];
+  const half = Math.ceil(answer.athletes.length / 2);
+  const pages = [answer.athletes.slice(0, half), answer.athletes.slice(half)].map((athletes) => ({
+    ...answer,
+    pagination: { ...answer.pagination, pages: 2 },
+    athletes,
+  }));
+  const { asked, fetchImpl } = createFetch({
+    [nameEspnStatsRequest(2026, 1)]: pages[0],
+    [nameEspnStatsRequest(2026, 2)]: pages[1],
   });
+  const stats = await fetchEspnPlayerStats(fetchImpl, 2026);
+  assert.deepEqual(asked, [nameEspnStatsRequest(2026, 1), nameEspnStatsRequest(2026, 2)]);
+  assert.equal(stats.season, 2026);
+  assert.equal(stats.players.length, answer.athletes.length);
+  assert.equal(new Set(stats.players.map((player) => player.id)).size, answer.athletes.length);
 
-  await assert.rejects(mapPlayers(renamed), /A player has no league id/);
-  assert.deepEqual(await mapPlayers(renamed, { lookup: guardFirst(ids[0]) }), ids);
-  assert.deepEqual(await mapPlayers(roster, { lookup: guardFirst("999999999") }), ids);
-  await assert.rejects(
-    mapPlayers(renamed, { lookup: guardFirst("999999999") }),
-    /A player has no league id/,
-  );
+  const onePage = createFetch({ [nameEspnStatsRequest(2025, 1)]: ESPN_TOTALS.totals[2025] });
+  const past = await fetchEspnPlayerStats(onePage.fetchImpl, 2025);
+  assert.deepEqual(onePage.asked, [nameEspnStatsRequest(2025, 1)]);
+  assert.equal(past.players.length, ESPN_TOTALS.totals[2025].athletes.length);
+
+  const missing = createFetch({ [nameEspnStatsRequest(2026, 1)]: pages[0] });
+  await assert.rejects(fetchEspnPlayerStats(missing.fetchImpl, 2026));
 });
 
-test("two of ESPN's players that would take one league id stand in for no one", async () => {
-  const roster = readMappedRoster();
-  const twice = {
-    ...roster,
-    players: [...roster.players, { ...roster.players[0], id: "999999999" }],
-  };
+test("ESPN's statistics for a season other than the one asked read as no answer", async () => {
+  const { fetchImpl } = createFetch({ [nameEspnStatsRequest(2024, 1)]: ESPN_TOTALS.totals[2025] });
+  await assert.rejects(fetchEspnPlayerStats(fetchImpl, 2024), /another season/);
+});
 
-  await assert.rejects(mapPlayers(twice), /Two players share a league id/);
+test("a player's season reads her counts from ESPN's averages over her games", async () => {
+  const { fetchImpl } = createFetch({ [nameEspnStatsRequest(2026, 1)]: ESPN_TOTALS.totals[2026] });
+  const stats = await fetchEspnPlayerStats(fetchImpl, 2026);
+  const stewart = stats.players.find((player) => player.id === "2998928");
+  assert.equal(stewart?.games, 42);
+  assert.equal(stewart?.team, "9");
+  const entry = ESPN_TOTALS.totals[2026].athletes.find(
+    (/** @type {any} */ each) => each.athlete.id === "2998928",
+  );
+  const offensive = entry.categories.find((/** @type {any} */ each) => each.name === "offensive");
+  assert.equal(stewart?.points, offensive.values[0]);
+  assert.equal(stewart?.assists, Math.round(offensive.values[11] * 42));
+  assert.equal(stewart?.turnovers, Math.round(offensive.values[12] * 42));
 });

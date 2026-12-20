@@ -17,6 +17,10 @@ const trimAthlete = ({
   position,
   height,
   dateOfBirth,
+  college,
+  birthPlace,
+  citizenship,
+  experience,
 }) => ({
   id,
   firstName,
@@ -26,10 +30,15 @@ const trimAthlete = ({
   position: { abbreviation: position?.abbreviation },
   height,
   dateOfBirth,
+  college: college && { name: college.name },
+  birthPlace: birthPlace && { country: birthPlace.country },
+  citizenship,
+  experience: experience && { years: experience.years },
 });
 
 /** @param {any} answer */
-const trimRoster = ({ coach, athletes }) => ({
+const trimRoster = ({ season, coach, athletes }) => ({
+  season: { year: season?.year },
   coach: (coach ?? []).map((/** @type {any} */ { firstName, lastName }) => ({
     firstName,
     lastName,

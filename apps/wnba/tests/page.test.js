@@ -902,7 +902,7 @@ test("a team's sheet shows its nearest games, its playoffs across from the field
         "Regular season range for all teams Playoffs range, beyond regular season range " +
         "Regular season 44 games PPG 91.3 3rd of 15 Opp PPG 84.5 4th of 15 Margin +6.9 3rd of 15 " +
         "Home 15-7 3rd of 15 Road 15-7 3rd of 15 Last 10 9-1 Streak W 5 " +
-        "Leading scorers Per game Player Pts Reb Ast FG% Min Allisha Gray 19.0 3.5 2.6 46.2 32.6 " +
+        "Leading scorers Per game Player Pts Reb Ast FG% Min Allisha Gray 19.0 3.5 2.6 46.3 32.6 " +
         "Rhyne Howard 17.7 3.8 3.7 40.5 34.2 Angel Reese 16.4 12.1 2.8 45.1 31.0 " +
         "Jordin Canada 11.6 3.5 7.3 43.1 31.1 DeWanna Bonner 10.4 6.0 1.6 40.2 26.8 Titles None yet",
     );
@@ -1183,7 +1183,7 @@ test("a game's row that opens the game names its teams plainly, and a row still 
 test("a team's leading scorers set their shooting and minutes apart, and a leader saved without them shows dashes", () => {
   assert.match(
     renderTeamSheet(SEASON, "ATL", { year: 2026, now: NOW }).body.text,
-    /<td>2\.6<\/td>\s*<td class="quiet-stat">46\.2<\/td>\s*<td class="quiet-stat">32\.6<\/td>/,
+    /<td>2\.6<\/td>\s*<td class="quiet-stat">46\.3<\/td>\s*<td class="quiet-stat">32\.6<\/td>/,
   );
   const leaders = SEASON.leaders.map(({ minutes, fieldGoalShare, ...leader }) => leader);
   assert.match(readTeam({ ...SEASON, leaders }, "ATL").body, / Allisha Gray 19\.0 3\.5 2\.6 - - /);

@@ -1,28 +1,14 @@
 import {
-  PlayerId,
-  PositiveId,
+  BasketballBoxScore,
   BasketballPlayerNumbers,
   BasketballPlayerTotals,
-  BasketballPlayerGame,
-  BasketballTeamGame,
   BasketballRanks,
   validateSportsData,
 } from "../../../../../shared/worker/sports-schema.js";
-import { createReusedLoader } from "../../../../../shared/worker/upstream.js";
 import { isRecordId } from "../../../../../shared/page/store-path.js";
+import { readLeagueDate } from "../../../page/js/days.js";
 
-import { averageTotals, readPerGame, readShare, splitName } from "../season-averages.js";
-import { nameStoreRecords } from "../store-ids.js";
-import { fetchWnbaJson, hasTable, isCurrentSeason, readRequiredTable, readTable } from "../wnba.js";
-
-const WNBA_STATS = "https://stats.wnba.com/stats";
-export const REGULAR_SEASON = "Regular Season";
-export const PLAYOFFS = "Playoffs";
-// The season's logs and totals change after each game, and a past season's never.
-const CACHE_SECONDS = 10 * 60;
-const PAST_CACHE_SECONDS = 24 * 60 * 60;
-// A sheet opened again soon, on this phone or another, reuses what was just read.
-const REUSE_MS = 5 * 60 * 1000;
+import { averageTotals, readPerGame, readShare } from "../season-averages.js";
 
 // The WNBA ranks a player among its leaders once she has played 31 of the season's 44 games or
 // reached a season's total in that stat, and in a percentage once she has made enough shots. Part
@@ -79,137 +65,6 @@ const RANKED_STATS = [
 // Two numbers this close are the same, however the division rounds.
 const SAME_NUMBER = 1e-9;
 
-// The columns each feed's rows are kept with: only what the sheet reads. A stored player's totals
-// keep her stats, and the store's ID for her names her, not the league's.
-const TOTALS_COLUMNS = [
-  "PLAYER_NAME",
-  "GP",
-  "MIN",
-  "PTS",
-  "REB",
-  "AST",
-  "STL",
-  "BLK",
-  "TOV",
-  "FGM",
-  "FGA",
-  "FG3M",
-  "FG3A",
-  "FTM",
-  "FTA",
-];
-// The totals are read with each player's team too, for her team's Roster and its leading scorers.
-export const TOTALS_FEED_COLUMNS = ["PLAYER_ID", ...TOTALS_COLUMNS, "TEAM_ID"];
-export const GAME_LOG_COLUMNS = [
-  "PLAYER_ID",
-  ...TOTALS_COLUMNS.filter((column) => column !== "GP"),
-  "TEAM_ID",
-  "GAME_ID",
-  "GAME_DATE",
-  "WL",
-];
-export const TEAM_GAME_COLUMNS = ["TEAM_ID", "GAME_ID", "PTS", "PLUS_MINUS", "MIN"];
-
-/**
- * @param {any} answer
- * @param {string} table
- */
-export function validatePlayerFeed(answer, table) {
-  for (const row of readRequiredTable(answer, table)) {
-    if (table === "LeagueGameLog") {
-      validateSportsData(BasketballTeamGame, {
-        teamId: row.TEAM_ID,
-        gameId: row.GAME_ID,
-        points: row.PTS,
-        plusMinus: row.PLUS_MINUS,
-        opponentPoints: row.PTS - row.PLUS_MINUS,
-        minutes: row.MIN,
-      });
-    } else {
-      validateSportsData(PositiveId, row.PLAYER_ID);
-      validateSportsData(BasketballPlayerTotals.shape.PLAYER_NAME, row.PLAYER_NAME);
-      validateSportsData(BasketballPlayerNumbers.shape.name, splitName(row.PLAYER_NAME));
-      if (table === "LeagueDashPlayerStats") validateSportsData(BasketballPlayerTotals, row);
-      else validateSportsData(BasketballPlayerGame, describeGame(row, row.GAME_ID, false, []));
-    }
-  }
-  return answer;
-}
-
-/**
- * A season's game logs: one player's, or every player's when no player is named.
- * @param {number} season
- * @param {string} seasonType
- * @param {string} [playerId]
- */
-export const nameGameLogRequest = (season, seasonType, playerId) =>
-  `${WNBA_STATS}/playergamelogs?${new URLSearchParams({
-    LeagueID: "10",
-    ...(playerId && { PlayerID: playerId }),
-    Season: String(season),
-    SeasonType: seasonType,
-  })}`;
-
-/**
- * Every team's games in a season.
- * @param {number} season
- * @param {string} seasonType
- */
-export const nameTeamGameLogRequest = (season, seasonType) =>
-  `${WNBA_STATS}/leaguegamelog?${new URLSearchParams({
-    Counter: "0",
-    Direction: "DESC",
-    LeagueID: "10",
-    PlayerOrTeam: "T",
-    Season: String(season),
-    SeasonType: seasonType,
-    Sorter: "DATE",
-  })}`;
-
-/**
- * Every player's totals in a regular season, which her sheet, her team's Roster, and its leading
- * scorers are all worked out from.
- * @param {number} season
- */
-export const nameTotalsRequest = (season) =>
-  `${WNBA_STATS}/leaguedashplayerstats?${new URLSearchParams({
-    College: "",
-    Conference: "",
-    Country: "",
-    DateFrom: "",
-    DateTo: "",
-    Division: "",
-    DraftPick: "",
-    DraftYear: "",
-    GameScope: "",
-    GameSegment: "",
-    Height: "",
-    LastNGames: "0",
-    LeagueID: "10",
-    Location: "",
-    MeasureType: "Base",
-    Month: "0",
-    OpponentTeamID: "0",
-    Outcome: "",
-    PORound: "0",
-    PaceAdjust: "N",
-    PerMode: "Totals",
-    Period: "0",
-    PlayerExperience: "",
-    PlayerPosition: "",
-    PlusMinus: "N",
-    Rank: "N",
-    Season: String(season),
-    SeasonSegment: "",
-    SeasonType: REGULAR_SEASON,
-    ShotClockRange: "",
-    StarterBench: "",
-    TeamID: "0",
-    VsConference: "",
-    VsDivision: "",
-    Weight: "",
-  })}`;
-
 /**
  * Where the store keeps a player's numbers for a season.
  * @param {number} season
@@ -224,14 +79,54 @@ export const nameNumbersKey = (season, id) => `players/${season}-${id}`;
  */
 export const nameRanksKey = (season) => `ranks/${season}`;
 
+/** @typedef {import("./espn-roster.js").EspnPlayerStats["players"][number]} StatsPlayer */
+/** @typedef {import("../../../page/js/games-view.js").Game} Game */
+
 /**
- * The most games any team has played, which the rule's share of a season counts from.
- * @param {Record<string, any>[]} teamGames
+ * A player's regular-season totals as the store keeps them, from her season in ESPN's statistics.
+ * @param {StatsPlayer} player
  */
-function countSeasonGames(teamGames) {
-  /** @type {Map<number, number>} */
+export const describeTotals = (player) =>
+  validateSportsData(BasketballPlayerTotals, {
+    PLAYER_NAME: player.displayName,
+    GP: player.games,
+    MIN: player.minutes,
+    PTS: player.points,
+    REB: player.rebounds,
+    AST: player.assists,
+    STL: player.steals,
+    BLK: player.blocks,
+    TOV: player.turnovers,
+    FGM: player.fieldGoals[0],
+    FGA: player.fieldGoals[1],
+    FG3M: player.threePointers[0],
+    FG3A: player.threePointers[1],
+    FTM: player.freeThrows[0],
+    FTA: player.freeThrows[1],
+  });
+
+/**
+ * Whether a game counts toward a player's season: a final of the regular season or the playoffs,
+ * on a known day. The All-Star Game and the Commissioner's Cup final count toward neither.
+ * @param {Game} game
+ */
+const isCountedFinal = (game) =>
+  game.state === "final" && !game.allStar && !game.isCupFinal && readLeagueDate(game.start) != null;
+
+/** @param {Game} game */
+const isPlayoffGame = (game) => game.round != null;
+
+/**
+ * The most regular-season games any team has finished, which the rule's share of a season counts
+ * from.
+ * @param {Game[]} games every game the store keeps for the season
+ */
+export function countSeasonGames(games) {
+  /** @type {Map<string, number>} */
   const counts = new Map();
-  for (const game of teamGames) counts.set(game.TEAM_ID, (counts.get(game.TEAM_ID) ?? 0) + 1);
+  for (const game of games.filter((each) => isCountedFinal(each) && !isPlayoffGame(each)))
+    for (const team of [game.away.team, game.home.team])
+      if (team) counts.set(team, (counts.get(team) ?? 0) + 1);
   return Math.max(0, ...counts.values());
 }
 
@@ -269,15 +164,11 @@ function meetsRule(row, stat, seasonGames) {
  */
 
 /**
- * @param {any} totals every player's totals in the regular season
- * @param {any} teamGames every team's games in it
+ * @param {NumericTotals[]} everyone every player's totals in the regular season
+ * @param {number} seasonGames
  * @returns {Ranks}
  */
-export function describeRanks(totals, teamGames) {
-  validatePlayerFeed(totals, "LeagueDashPlayerStats");
-  validatePlayerFeed(teamGames, "LeagueGameLog");
-  const everyone = readTable(totals, "LeagueDashPlayerStats");
-  const seasonGames = countSeasonGames(readTable(teamGames, "LeagueGameLog"));
+export function describeRanks(everyone, seasonGames) {
   /** @param {RankedStat} stat */
   const listValues = (stat) =>
     everyone
@@ -373,157 +264,138 @@ export function describeRegularSeason(her, ranks) {
   };
 }
 
+/** @typedef {import("../../../../../shared/worker/sports-schema.js").PlayerNumbersRecord} PlayerNumbers */
+/** @typedef {NonNullable<PlayerNumbers["lastGame"]>} PlayerGame */
+/** @typedef {{ firstName: string, lastName: string }} PlayerName */
+
 /**
- * Her team's score and the other team's in a game, from every team's log, or nulls when the log
- * doesn't have it yet.
- * @param {Record<string, any>} game her row in her game log
- * @param {Record<string, any>[]} teamGames
+ * A player's games in a season, each in order of its start, from the box scores the store keeps.
+ * @typedef {object} PlayerLog
+ * @property {PlayerName} name as the box scores write it
+ * @property {PlayerGame[]} regularGames
+ * @property {PlayerGame[]} playoffGames
  */
-function readScore(game, teamGames) {
-  const row = teamGames.find(
-    (each) => each.GAME_ID === game.GAME_ID && each.TEAM_ID === game.TEAM_ID,
-  );
-  if (!row) return { teamScore: null, opponentScore: null };
-  return { teamScore: row.PTS, opponentScore: row.PTS - row.PLUS_MINUS };
+
+/**
+ * A made and attempted pair from a box score's line, where the line has one.
+ * @param {unknown} pair
+ */
+const readMadeAttempted = (pair) =>
+  Array.isArray(pair) && pair.length === 2 ? { made: pair[0], attempted: pair[1] } : null;
+
+/**
+ * The counts beyond points, rebounds, and assists that a box score's line carries, each only where
+ * it has it.
+ * @param {Record<string, any>} player
+ */
+function describeLineExtras(player) {
+  const fieldGoals = readMadeAttempted(player.fieldGoals);
+  const threes = readMadeAttempted(player.threePointers);
+  const freeThrows = readMadeAttempted(player.freeThrows);
+  return {
+    ...(player.steals != null && { steals: player.steals }),
+    ...(player.blocks != null && { blocks: player.blocks }),
+    ...(player.turnovers != null && { turnovers: player.turnovers }),
+    ...(fieldGoals && {
+      fieldGoalsMade: fieldGoals.made,
+      fieldGoalsAttempted: fieldGoals.attempted,
+    }),
+    ...(threes && { threesMade: threes.made, threesAttempted: threes.attempted }),
+    ...(freeThrows && {
+      freeThrowsMade: freeThrows.made,
+      freeThrowsAttempted: freeThrows.attempted,
+    }),
+  };
 }
 
 /**
- * Her line in a game and how it ended.
- * @param {Record<string, any>} game her row in her game log
- * @param {string} gameId the store's id for the game
- * @param {boolean} isPlayoffs
- * @param {Record<string, any>[]} teamGames every team's games of that kind
+ * Each player who played in a final, by the store's id for her, with her line in it.
+ * @param {Game} game
+ * @param {import("../../../../../shared/worker/sports-schema.js").BasketballBoxScoreRecord} boxScore
  */
-const describeGame = (game, gameId, isPlayoffs, teamGames) => ({
-  gameId,
-  day: String(game.GAME_DATE).slice(0, 10),
-  isPlayoffs,
-  isWin: game.WL === "W",
-  ...readScore(game, teamGames),
-  points: game.PTS,
-  rebounds: game.REB,
-  assists: game.AST,
-  minutes: game.MIN,
-  steals: game.STL,
-  blocks: game.BLK,
-  turnovers: game.TOV,
-  fieldGoalsMade: game.FGM,
-  fieldGoalsAttempted: game.FGA,
-  threesMade: game.FG3M,
-  threesAttempted: game.FG3A,
-  freeThrowsMade: game.FTM,
-  freeThrowsAttempted: game.FTA,
-});
-
-/** @param {Record<string, any>[]} games */
-const findLatest = (games) =>
-  games.reduce(
-    (latest, game) => (!latest || game.GAME_DATE > latest.GAME_DATE ? game : latest),
-    /** @type {Record<string, any> | null} */ (null),
+function listPlayerLines(game, boxScore) {
+  const sides = [
+    [boxScore.away, boxScore.home],
+    [boxScore.home, boxScore.away],
+  ];
+  return sides.flatMap(([side, other]) =>
+    side.players
+      .filter((player) => player.id && player.minutes > 0)
+      .map((player) => ({
+        id: /** @type {string} */ (player.id),
+        name: { firstName: player.firstName, lastName: player.lastName },
+        line: /** @type {PlayerGame} */ ({
+          gameId: game.id,
+          day: readLeagueDate(game.start),
+          isPlayoffs: isPlayoffGame(game),
+          isWin: side.score > other.score,
+          teamScore: side.score,
+          opponentScore: other.score,
+          points: player.points,
+          rebounds: player.rebounds,
+          assists: player.assists,
+          minutes: player.minutes,
+          ...describeLineExtras(player),
+        }),
+      })),
   );
+}
 
-/** @typedef {import("../../../../../shared/worker/basketball-season.js").StoreIds} StoreIds */
+/** @param {unknown} boxScore */
+const isFinalBoxScore = (boxScore) =>
+  BasketballBoxScore.safeParse(boxScore).success &&
+  /** @type {{ state: string }} */ (boxScore).state === "final";
 
 /**
- * A player's numbers in a season, as the store keeps them: her name as the feeds write it, her
- * regular season's totals, her last game, and her points in each playoff game.
- * @typedef {import("../../../../../shared/worker/sports-schema.js").PlayerNumbersRecord} PlayerNumbers
+ * Every player's games in a season, from the final box score the store keeps for each counted
+ * final, and whether it keeps one for every such final.
+ * @param {Game[]} games every game the store keeps for the season, in order of its start
+ * @param {Map<string, any>} boxScores each final's stored box score, by the store's id for it
+ * @returns {{ isWhole: boolean, logs: Map<string, PlayerLog> }}
  */
+export function describeGameLogs(games, boxScores) {
+  /** @type {Map<string, PlayerLog>} */
+  const logs = new Map();
+  let isWhole = true;
+  for (const game of games.filter(isCountedFinal)) {
+    const boxScore = boxScores.get(game.id);
+    if (!isFinalBoxScore(boxScore)) {
+      isWhole = false;
+      continue;
+    }
+    for (const { id, name, line } of listPlayerLines(game, boxScore)) {
+      const log = logs.get(id) ?? { name, regularGames: [], playoffGames: [] };
+      (line.isPlayoffs ? log.playoffGames : log.regularGames).push(line);
+      logs.set(id, log);
+    }
+  }
+  return { isWhole, logs };
+}
 
 /**
- * @param {object} rows
- * @param {Record<string, any> | null} rows.totals her row in every player's totals
- * @param {Record<string, any>[]} rows.regularGames her regular season's games
- * @param {Record<string, any>[]} rows.playoffGames her playoff games
- * @param {(isPlayoffs: boolean) => Record<string, any>[]} teamGames every team's games of a kind
- * @param {StoreIds} ids
+ * A player's numbers in a season, as the store keeps them: her name, her regular season's totals,
+ * her last game, and her points in each playoff game. Her last game is her latest in the playoffs
+ * once she has played in them.
+ * @param {object} read
+ * @param {PlayerName | null} read.name as the statistics write it
+ * @param {PlayerNumbers["totals"]} read.totals
+ * @param {PlayerLog | null} read.log
  * @returns {PlayerNumbers}
  */
-function describePlayerNumbers({ totals, regularGames, playoffGames }, teamGames, ids) {
-  const isPlayoffs = playoffGames.length > 0;
-  const latest = findLatest(isPlayoffs ? playoffGames : regularGames);
-  const named = [...playoffGames, ...regularGames, totals].find((row) => row?.PLAYER_NAME);
+export function describePlayerNumbers({ name, totals, log }) {
+  const playoffGames = log?.playoffGames ?? [];
+  const games = playoffGames.length > 0 ? playoffGames : (log?.regularGames ?? []);
   return validateSportsData(BasketballPlayerNumbers, {
-    name: named ? splitName(named.PLAYER_NAME) : null,
-    totals:
-      totals &&
-      /** @type {PlayerNumbers["totals"]} */ (
-        Object.fromEntries(TOTALS_COLUMNS.map((column) => [column, totals[column]]))
-      ),
-    lastGame:
-      latest && describeGame(latest, ids.game(latest.GAME_ID), isPlayoffs, teamGames(isPlayoffs)),
-    playoffPoints: Object.fromEntries(
-      playoffGames.map((game) => [ids.game(game.GAME_ID), game.PTS]),
-    ),
+    name: log?.name ?? name,
+    totals,
+    lastGame: games.at(-1) ?? null,
+    playoffPoints: Object.fromEntries(playoffGames.map((game) => [game.gameId, game.points])),
   });
 }
 
 /**
- * @param {Record<string, any>[]} rows
- * @param {StoreIds} ids
- * @returns {Map<string, Record<string, any>[]>}
- */
-function groupByPlayer(rows, ids) {
-  const groups = new Map();
-  for (const row of rows) {
-    validateSportsData(PlayerId, String(row.PLAYER_ID));
-    const id = ids.player(row.PLAYER_ID);
-    if (!groups.has(id)) groups.set(id, []);
-    groups.get(id).push(row);
-  }
-  return groups;
-}
-
-/**
- * Every player's numbers in a season, under the store's id for her, and its ranked numbers, from
- * every player's totals and game logs and every team's games.
- * @param {{ totals: any, regularGames: any, playoffGames: any, teamRegularGames: any, teamPlayoffGames: any }} answers
- * @param {StoreIds} ids
- */
-export function describeSeasonPlayers(
-  { totals, regularGames, playoffGames, teamRegularGames, teamPlayoffGames },
-  ids,
-) {
-  for (const [answer, table] of [
-    [regularGames, "PlayerGameLogs"],
-    [playoffGames, "PlayerGameLogs"],
-    [teamPlayoffGames, "LeagueGameLog"],
-  ])
-    validatePlayerFeed(answer, table);
-  const totalsById = new Map(
-    readRequiredTable(totals, "LeagueDashPlayerStats").map((row) => [
-      ids.player(row.PLAYER_ID),
-      row,
-    ]),
-  );
-  const regularById = groupByPlayer(readRequiredTable(regularGames, "PlayerGameLogs"), ids);
-  const playoffsById = groupByPlayer(readRequiredTable(playoffGames, "PlayerGameLogs"), ids);
-  const teamGames = {
-    regular: readTable(teamRegularGames, "LeagueGameLog"),
-    playoffs: readTable(teamPlayoffGames, "LeagueGameLog"),
-  };
-  const playerIds = new Set([...totalsById.keys(), ...regularById.keys(), ...playoffsById.keys()]);
-  /** @type {Map<string, PlayerNumbers>} */
-  const players = new Map();
-  for (const id of playerIds)
-    players.set(
-      id,
-      describePlayerNumbers(
-        {
-          totals: totalsById.get(id) ?? null,
-          regularGames: regularById.get(id) ?? [],
-          playoffGames: playoffsById.get(id) ?? [],
-        },
-        (isPlayoffs) => (isPlayoffs ? teamGames.playoffs : teamGames.regular),
-        ids,
-      ),
-    );
-  return { ranks: describeRanks(totals, teamRegularGames), players };
-}
-
-/**
  * What her sheet shows, from her numbers, her team's roster, and the season's ranked numbers, or
- * null when neither her roster nor the feeds have her.
+ * null when neither her roster nor her numbers have her.
  * @param {object} saved
  * @param {string} saved.id
  * @param {string} saved.team
@@ -552,96 +424,4 @@ export function composePlayer({ id, team, season, numbers, roster, ranks }) {
 export function readId(searchParams) {
   const id = searchParams.get("id");
   return isRecordId("player", id) ? id : null;
-}
-
-/**
- * @param {object} options
- * @param {Pick<import("../../../../../shared/worker/identity.js").RecordIds, "nameStoreIds">} options.recordIds
- *   how the store names the games her logs list
- * @param {(key: string) => Promise<{ players: any[] }>} options.loadRoster a team's roster for a
- *   season, keyed as NYL:2026, naming each player by the store's id
- * @param {(input: string, init: object) => Promise<Response>} [options.fetchImpl]
- * @param {() => number} [options.now]
- */
-export function createPlayerReader({
-  recordIds,
-  loadRoster,
-  fetchImpl = (input, init) => fetch(input, init),
-  now = () => Date.now(),
-}) {
-  /**
-   * @param {string} url
-   * @param {number} season
-   * @param {string} table
-   */
-  const readFeed = (url, season, table) =>
-    fetchWnbaJson(
-      fetchImpl,
-      url,
-      isCurrentSeason(season, now()) ? CACHE_SECONDS : PAST_CACHE_SECONDS,
-      hasTable(table),
-    );
-
-  // Each key is a season, or a season and the kind of games, as 2026:Playoffs.
-  const loadTotals = createReusedLoader(
-    (/** @type {number} */ season) =>
-      readFeed(nameTotalsRequest(season), season, "LeagueDashPlayerStats"),
-    REUSE_MS,
-    now,
-  );
-  const loadTeamGames = createReusedLoader(
-    (/** @type {string} */ key) => {
-      const [season, seasonType] = key.split(":");
-      return readFeed(
-        nameTeamGameLogRequest(Number(season), seasonType),
-        Number(season),
-        "LeagueGameLog",
-      );
-    },
-    REUSE_MS,
-    now,
-  );
-
-  /**
-   * @param {string} id
-   * @param {number} season
-   * @param {string} seasonType
-   */
-  const readGameLog = async (id, season, seasonType) =>
-    readTable(
-      await readFeed(nameGameLogRequest(season, seasonType, id), season, "PlayerGameLogs"),
-      "PlayerGameLogs",
-    );
-
-  /**
-   * Her sheet read from the league, for a season the store doesn't keep, under the store's ID.
-   * @param {{ id: string, leagueId: string, team: string, season: number }} asked
-   */
-  async function readPlayerFromLeague({ id, leagueId, team, season }) {
-    const [roster, regularGames, playoffGames, totals, teamRegularGames] = await Promise.all([
-      loadRoster(`${team}:${season}`),
-      readGameLog(leagueId, season, REGULAR_SEASON),
-      readGameLog(leagueId, season, PLAYOFFS),
-      loadTotals(season),
-      loadTeamGames(`${season}:${REGULAR_SEASON}`),
-    ]);
-    const isPlayoffs = playoffGames.length > 0;
-    const teamGames = isPlayoffs ? await loadTeamGames(`${season}:${PLAYOFFS}`) : teamRegularGames;
-    const her = readTable(totals, "LeagueDashPlayerStats").find(
-      (row) => String(row.PLAYER_ID) === leagueId,
-    );
-    const ids = await nameStoreRecords(recordIds, season, {
-      players: [],
-      games: [...regularGames, ...playoffGames].map((game) => String(game.GAME_ID)),
-    });
-    const numbers = describePlayerNumbers(
-      { totals: her ?? null, regularGames, playoffGames },
-      () => readTable(teamGames, "LeagueGameLog"),
-      ids,
-    );
-    const ranks = describeRanks(totals, teamRegularGames);
-    return composePlayer({ id, team, season, numbers, roster, ranks });
-  }
-
-  return readPlayerFromLeague;
 }

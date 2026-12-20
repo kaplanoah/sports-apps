@@ -301,6 +301,43 @@ test("MLB historical highlights fill newest season first in the remaining budget
   assert.deepEqual(publications, []);
 });
 
+test("mlb: concurrent store-gap reads update the local diagnostics counter", async () => {
+  let reads = 0;
+  const harness = createHarness(LEAGUES[1], async () => {
+    reads += 1;
+    return new Response(null, { status: 503 });
+  });
+  const store = harness.getStore();
+  await store.docs.write("live/current", { season: 2026 });
+  const paths = [
+    "pitcher?id=1&season=2026",
+    "pitcher?id=2&season=2026",
+    "rotation?club=CLE&date=2026-10-30",
+  ];
+  const responses = await Promise.all(paths.map((path) => harness.request(path)));
+  assert.ok(responses.every((response) => response.status === 502));
+  assert.ok(reads > 0);
+  assert.equal(await store.createJobStorage("pitchers").get("count:leagueReads"), paths.length);
+});
+
+test("wnba: a player sheet the store hasn't filled answers Try again without a vendor read", async () => {
+  let reads = 0;
+  const harness = createHarness(LEAGUES[0], async () => {
+    reads += 1;
+    return new Response(null, { status: 503 });
+  });
+  const store = harness.getStore();
+  await store.docs.write("live/current", { season: 2026 });
+  const paths = ["player?id=1627668&team=NYL&season=2026", "roster?team=NYL&season=2026"];
+  const responses = await Promise.all(paths.map((path) => harness.request(path)));
+  assert.deepEqual(
+    responses.map((response) => response.status),
+    [503, 503],
+  );
+  assert.equal(reads, 0);
+  assert.equal(await store.createJobStorage("players").get("count:leagueReads"), undefined);
+});
+
 function createHarness(league, fetchImpl) {
   const context = createDurableObjectContext();
   let now = NOW;
@@ -365,29 +402,6 @@ for (const league of LEAGUES) {
       assert.equal((await response.json()).error.code, "store_unavailable");
     }
     assert.equal(requests, 0);
-  });
-
-  test(`${league.app}: concurrent store-gap reads update the local diagnostics counter`, async () => {
-    let reads = 0;
-    const harness = createHarness(league, async () => {
-      reads += 1;
-      return new Response(null, { status: 503 });
-    });
-    const store = harness.getStore();
-    await store.docs.write("live/current", { season: 2026 });
-    const paths =
-      league.app === "wnba"
-        ? ["player?id=1627668&team=NYL&season=2026", "player?id=1629477&team=NYL&season=2026"]
-        : [
-            "pitcher?id=1&season=2026",
-            "pitcher?id=2&season=2026",
-            "rotation?club=CLE&date=2026-10-30",
-          ];
-    const responses = await Promise.all(paths.map((path) => harness.request(path)));
-    assert.ok(responses.every((response) => response.status === 502));
-    assert.ok(reads > 0);
-    const job = league.app === "wnba" ? "players" : "pitchers";
-    assert.equal(await store.createJobStorage(job).get("count:leagueReads"), paths.length);
   });
 
   test(`${league.app}: every detail route reaches the store before validation or adapter work`, async () => {

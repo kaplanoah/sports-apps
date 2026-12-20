@@ -1,16 +1,29 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { readFileSync } from "node:fs";
-import { LEAGUE_STORE_IDS } from "../../../shared/worker/basketball-season.js";
-import { describeRanks, describeRegularSeason } from "../worker/src/adapters/player.js";
+import { readEspnPlayerStats } from "../../../shared/worker/espn-adapter.js";
+import {
+  describeRanks,
+  describeRegularSeason,
+  describeTotals,
+} from "../worker/src/adapters/player.js";
 import { describeAverages, listLeaders } from "../worker/src/season-averages.js";
-import { readTable } from "../worker/src/wnba.js";
+import { findTeamCodeByEspnId } from "../page/js/teams.js";
+import { ESPN_TOTALS } from "./player-fixtures.js";
 
-// Every player's totals as the league answered the morning after the Liberty's last game.
-const PLAYERS = JSON.parse(
-  readFileSync(`${import.meta.dirname}/fixtures/2026-10-06-players.json`, "utf8"),
-);
-const TOTALS = PLAYERS.totals[2026];
+const FULL_SEASON_GAMES = 44;
+
+/**
+ * Every player's 2026 regular season as the job keeps it, by ESPN's id for her.
+ * @param {(totals: Record<string, any>, player: any) => Record<string, any>} [change]
+ */
+const listSeasonPlayers = (change = (totals) => totals) =>
+  readEspnPlayerStats(ESPN_TOTALS.totals[2026]).players.map((player) => ({
+    id: player.id,
+    team: /** @type {string} */ (findTeamCodeByEspnId(/** @type {string} */ (player.team))),
+    firstName: player.firstName,
+    lastName: player.lastName,
+    totals: change(describeTotals(player), player),
+  }));
 
 /**
  * @param {any} averages
@@ -20,10 +33,11 @@ const findPlayer = (averages, lastName) =>
   averages.find((/** @type {any} */ player) => player.lastName === lastName);
 
 test("every player who has played has her averages a game, worked out from her season's totals", () => {
-  const averages = describeAverages(TOTALS, LEAGUE_STORE_IDS);
+  const players = listSeasonPlayers();
+  const averages = describeAverages(players);
   const stewart = findPlayer(averages, "Stewart");
 
-  assert.equal(averages.length, TOTALS.resultSets[0].rowSet.length);
+  assert.equal(averages.length, players.filter(({ totals }) => totals.GP > 0).length);
   assert.deepEqual(
     {
       ...stewart,
@@ -35,11 +49,11 @@ test("every player who has played has her averages a game, worked out from her s
     },
     {
       team: "NYL",
-      id: "1627668",
+      id: "2998928",
       firstName: "Breanna",
       lastName: "Stewart",
       games: 42,
-      minutes: "32.9",
+      minutes: "33.0",
       points: "20.8",
       rebounds: "8.3",
       assists: "3.3",
@@ -49,7 +63,7 @@ test("every player who has played has her averages a game, worked out from her s
 });
 
 test("each team's five leading scorers are those with the most points a game who played most of its games", () => {
-  const leaders = listLeaders(describeAverages(TOTALS, LEAGUE_STORE_IDS));
+  const leaders = listLeaders(describeAverages(listSeasonPlayers()));
 
   assert.equal(leaders.length, 75);
   assert.deepEqual(
@@ -58,35 +72,27 @@ test("each team's five leading scorers are those with the most points a game who
   );
   assert.equal(leaders.find((leader) => leader.team === "LVA")?.lastName, "Wilson");
 
-  const fewGames = structuredClone(TOTALS);
-  const table = fewGames.resultSets[0];
-  const column = Object.fromEntries(
-    table.headers.map((/** @type {string} */ header, /** @type {number} */ index) => [
-      header,
-      index,
-    ]),
+  const fewGames = listSeasonPlayers((totals, player) =>
+    player.lastName === "Mitchell" && player.firstName === "Kelsey"
+      ? { ...totals, GP: 10, PTS: Math.round((totals.PTS / totals.GP) * 10) }
+      : totals,
   );
-  const mitchell = table.rowSet.find(
-    (/** @type {any[]} */ row) => row[column.PLAYER_NAME] === "Kelsey Mitchell",
-  );
-  mitchell[column.PTS] = Math.round((mitchell[column.PTS] / mitchell[column.GP]) * 10);
-  mitchell[column.GP] = 10;
-  const withoutMitchell = listLeaders(describeAverages(fewGames, LEAGUE_STORE_IDS));
+  const withoutMitchell = listLeaders(describeAverages(fewGames));
   assert.ok(!withoutMitchell.some((leader) => leader.lastName === "Mitchell"));
   assert.equal(withoutMitchell.filter((leader) => leader.team === "IND").length, 5);
 });
 
 test("every player's averages on her team's Roster are the ones her sheet shows, from the same totals", () => {
-  const ranks = describeRanks(TOTALS, PLAYERS.teamGames["2026:Regular Season"]);
-  const averages = describeAverages(TOTALS, LEAGUE_STORE_IDS);
+  const players = listSeasonPlayers();
+  const ranks = describeRanks(
+    players.map(({ totals }) => totals),
+    FULL_SEASON_GAMES,
+  );
+  const averages = describeAverages(players);
 
-  for (const row of readTable(TOTALS, "LeagueDashPlayerStats")) {
-    const kept = averages.find(
-      (player) =>
-        player.id === String(row.PLAYER_ID) &&
-        `${player.firstName} ${player.lastName}` === row.PLAYER_NAME,
-    );
-    const sheet = /** @type {any} */ (describeRegularSeason(row, ranks));
+  for (const { id, totals } of players.filter((player) => player.totals.GP > 0)) {
+    const kept = averages.find((player) => player.id === id);
+    const sheet = /** @type {any} */ (describeRegularSeason(totals, ranks));
     const { minutes, points, rebounds, assists } = /** @type {any} */ (kept);
     assert.deepEqual({ minutes, points, rebounds, assists }, sheet.averages);
     const shooting = sheet.stats.find((/** @type {any} */ stat) => stat.key === "fieldGoalShare");
@@ -94,7 +100,7 @@ test("every player's averages on her team's Roster are the ones her sheet shows,
   }
 });
 
-test("a feed with no totals has no averages and no leaders", () => {
-  assert.deepEqual(describeAverages(null, LEAGUE_STORE_IDS), []);
+test("a season with no totals has no averages and no leaders", () => {
+  assert.deepEqual(describeAverages([]), []);
   assert.deepEqual(listLeaders([]), []);
 });

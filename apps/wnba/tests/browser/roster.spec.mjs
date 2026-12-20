@@ -92,16 +92,16 @@ test("a team's Roster pill shows its roster beside its stats: each player by las
   await expect(stewart.facts.locator("td")).toHaveText([
     "F",
     `6'4"`,
-    "Connecticut",
+    "UConn",
     "32",
     "2016",
     "42",
-    "32.9",
+    "33.0",
     "20.8",
     "8.3",
     "3.3",
   ]);
-  await expect(section.locator(".roster-coach")).toHaveText(/Head coach\s*Chris DeMarco/);
+  await expect(section.locator(".roster-coach")).toHaveText(/Head coach\s*James Wade/);
   const astier = await findRows(section, "Astier");
   await expect(astier.facts.locator(".roster-country")).toHaveText("France");
   expect(await listTextOffRoles(page)).toEqual([]);
