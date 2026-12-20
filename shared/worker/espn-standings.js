@@ -29,7 +29,7 @@ function readStandingsText(text) {
   return value && value !== "-" ? value : null;
 }
 
-// ESPN writes a streak as "W5", and the league as "W 5".
+// ESPN writes a streak as "W5", and the standings show it as "W 5".
 /** @param {unknown} text */
 const readStreak = (text) => readStandingsText(text)?.replace(/^([WL])(\d+)$/, "$1 $2") ?? null;
 

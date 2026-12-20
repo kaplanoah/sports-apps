@@ -152,7 +152,7 @@ function renderDetails(opened, game) {
     });
   }
   if (opened.error?.status === 404)
-    return renderSheetMessage("The league hasn't posted a box score for this game yet");
+    return renderSheetMessage("No box score for this game yet");
   if (opened.error) return renderRetryBlock("box score", classifyReadFailure(opened.error));
   return opened.details
     ? renderBoxScore(opened.details, opened, isGameToday(game, Date.now()))
@@ -218,8 +218,8 @@ const isLiveBoxScore = (opened) => opened.kind === "box" && findGame(opened.id)?
  */
 const hasLead = (game, kind) => kind === "box" && Boolean(game.start);
 
-// The lead comes from ESPN, beside the league's box score, so the box score never waits on it, and
-// a read that fails keeps the chart already showing, or none.
+// The lead is a read of its own, beside the box score's, so the box score never waits on it, and a
+// read that fails keeps the chart already showing, or none.
 /**
  * @param {ShownGame} opened
  * @param {Game} game

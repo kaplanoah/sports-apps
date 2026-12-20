@@ -155,7 +155,7 @@ test("team stats face off with each side's shooting, and the better side leads e
   assert.deepEqual(readTapeBars(markup, "Points in the paint"), ["45", "lead 100"]);
 });
 
-test("with the lead through the game on the sheet, Biggest lead says what its chart marks, not the league's count", () => {
+test("with the lead through the game on the sheet, Biggest lead says what its chart marks, not the box score's count", () => {
   /** @type {import("../page/js/lead-chart.js").Lead} */
   const lead = {
     periods: 4,

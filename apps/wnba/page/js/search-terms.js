@@ -15,7 +15,7 @@ import { TEAMS } from "./teams.js";
 /** @typedef {import("#shared/game-search.js").SearchPlace} SearchPlace */
 /** @typedef {import("./games-view.js").Game} Game */
 
-// The city of each team's own arena, as the league's schedule names it.
+// The city of each team's own arena, as the schedule names it.
 const HOME_CITIES = {
   ATL: "Atlanta",
   CHI: "Chicago",

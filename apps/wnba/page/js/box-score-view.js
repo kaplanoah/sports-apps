@@ -155,7 +155,7 @@ function describeCount(box, { key, label, isLowerBetter }) {
 
 /**
  * The biggest lead each side had: as the lead chart marks them while the sheet has the lead, so
- * the two agree, and otherwise as the league counts them.
+ * the two agree, and otherwise as the box score counts them.
  * @param {BoxScore} box
  * @param {import("./lead-chart.js").Lead | null} lead
  */
@@ -222,8 +222,8 @@ function renderFouls({ fouls }, isLive) {
 }
 
 /**
- * A player's name, which opens her sheet when the season's list of players names her, as one ESPN
- * names while the league isn't answering may not be.
+ * A player's name, which opens her sheet when the season's list of players names her, which one
+ * signed since the store last read the rosters may not be.
  * @param {BoxPlayer} player
  * @param {string} team
  * @param {boolean} isPlayingNow

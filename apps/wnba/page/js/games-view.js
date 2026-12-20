@@ -30,7 +30,7 @@ export function findLoser(game) {
 const findWinningTeam = (game) =>
   game.away.score > game.home.score ? game.away.team : game.home.team;
 
-// Between periods the clock stops at zero, and the league's own status says which break it is.
+// Between periods the clock stops at zero, so the period alone says which break it is.
 /** @param {Pick<Game, "period" | "clock">} game */
 const isClockRunning = (game) => !!(game.clock && game.clock !== "0.0" && game.period);
 

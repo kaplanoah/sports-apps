@@ -155,7 +155,7 @@ test("a game ESPN has no box score for says so, and a preview whose meetings can
   );
   const sheet = await openGameSheet(page, "Game details: Fever at Aces, First Round Game 1");
   await expect(sheet.locator("#gameSection .sheet-message")).toHaveText(
-    "The league hasn't posted a box score for this game yet",
+    "No box score for this game yet",
   );
   await expect(sheet.locator("#gameSection [data-retry]")).toHaveCount(0);
   expect(await listStrayPeriods(page)).toEqual([]);
