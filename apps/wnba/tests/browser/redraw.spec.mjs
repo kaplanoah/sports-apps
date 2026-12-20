@@ -118,7 +118,7 @@ test("a problem the store reports eases the header to its new height", async ({ 
 
   await app.writeDocument("live/status", { error: "upstream_error" });
 
-  await expect(stamp).toContainText("The WNBA isn't answering right now");
+  await expect(stamp).toContainText("ESPN isn't answering right now");
   const growth = (await readAnimations()).find(({ classes }) => classes.includes("stamp"));
   expect(parseFloat(String(growth.last.height))).toBeGreaterThan(
     parseFloat(String(growth.first.height)),

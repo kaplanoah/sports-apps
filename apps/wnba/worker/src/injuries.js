@@ -1,11 +1,10 @@
-import { ESPN_SPORT as SPORT } from "./adapters/wnba.js";
+import { ESPN_HEADERS, ESPN_SPORT as SPORT } from "./espn.js";
 import { findTeamCodeByEspnId } from "../../page/js/teams.js";
 import {
   fetchInjuryReport,
   listReportedPlayers,
   nameInjuryReportRequest,
 } from "../../../../shared/worker/espn-adapter.js";
-import { ESPN_HEADERS } from "./wnba.js";
 
 // Who ESPN's injury report lists as out across the league, whether she's out for the rest of the
 // season, and why (shared/worker/espn-adapter.js). Only today's report exists, so only today's

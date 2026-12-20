@@ -56,20 +56,14 @@ test("a score the Worker saves shows up without a reload", async ({ page }) => {
   await expect(page.locator("#stamp")).toHaveCSS("font-size", `${detail.size}px`);
 });
 
-test("the header says the WNBA stopped sending today's scores, but not while the Worker says it has none to send", async ({
-  page,
-}) => {
+test("the header says ESPN stopped sending scores", async ({ page }) => {
   const app = await openApp(page);
-  const missingScores = {
+  await app.writeDocument("live/status", {
     at: new Date(NOW).toISOString(),
     error: "wnba_feeds_missing",
-    detail: "scoreboard",
-  };
-  await app.writeDocument("live/status", missingScores);
-  const problem = page.locator("#stamp .stamp-err");
-  await expect(problem).toHaveText("The WNBA stopped sending today's scores");
-  await app.writeDocument("live/status", { ...missingScores, idle: "scoreboard" });
-  await expect(problem).toHaveCount(0);
+    detail: "months",
+  });
+  await expect(page.locator("#stamp .stamp-err")).toHaveText("ESPN stopped sending scores");
 });
 
 test("a team stays put as Bonus comes and goes, level with the score", async ({ page }) => {

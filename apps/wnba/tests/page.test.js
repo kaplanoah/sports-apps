@@ -1520,34 +1520,20 @@ test("the header never names a game the league put off as the next tip-off", () 
     assert.doesNotMatch(readStampLines(putOff, NOW)[1] ?? "", /Dream @ Mystics/);
   }));
 
-test("the header names a problem with the page's server or the league's feeds", () => {
+test("the header names a problem with the page's server or ESPN's feeds", () => {
   assert.equal(
     describeStampProblem({ status: null, problem: "Can't reach the page's server right now" }),
     "Can't reach the page's server right now",
   );
   assert.equal(describeStampProblem({ status: null, problem: "" }), "");
-  const status = { error: "wnba_feeds_missing", detail: "bracket, standings" };
+  assert.equal(
+    describeStampProblem({ status: { error: "upstream_error" }, problem: "" }),
+    "ESPN isn't answering right now",
+  );
+  const status = { error: "wnba_feeds_missing", detail: "standings, months" };
   assert.equal(
     describeStampProblem({ status, problem: "" }),
-    "The WNBA stopped sending the bracket and the standings",
-  );
-});
-
-test("the header says nothing of the scoreboard while ESPN's scores stand in for it", () => {
-  const standingIn = { error: "wnba_feeds_missing", detail: "scoreboard", standIn: "espn" };
-  assert.equal(describeStampProblem({ status: standingIn, problem: "" }), "");
-  assert.equal(
-    describeStampProblem({ status: { ...standingIn, detail: "bracket, scoreboard" }, problem: "" }),
-    "The WNBA stopped sending the bracket",
-  );
-});
-
-test("the header leaves out a feed the store's status says has nothing to send", () => {
-  const idle = { error: "wnba_feeds_missing", detail: "scoreboard", idle: "scoreboard" };
-  assert.equal(describeStampProblem({ status: idle, problem: "" }), "");
-  assert.equal(
-    describeStampProblem({ status: { ...idle, detail: "scoreboard, standings" }, problem: "" }),
-    "The WNBA stopped sending the standings",
+    "ESPN stopped sending the standings and scores",
   );
 });
 

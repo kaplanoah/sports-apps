@@ -230,6 +230,7 @@ function readEspnSeasonGame(event, findTeam) {
     away,
     arena: readEspnArena(competition.venue),
     isNeutral: competition.neutralSite === true,
+    networks: listEspnNetworks(competition),
   });
 }
 
@@ -240,6 +241,8 @@ function readEspnSeasonGame(event, findTeam) {
  * @property {string | null} competitionType ESPN's abbreviation for the kind of game, like a round
  *   or a final
  * @property {number | null} gameNumber a series game's number, which only its note's headline gives
+ * @property {{ home: string | null, away: string | null }} teamNames each side's name as ESPN
+ *   writes it, which only a game between teams of no club, like an All-Star Game's, needs
  */
 
 /**
@@ -251,10 +254,16 @@ function readEspnCompetitionFacts(event) {
   const competition = event.competitions?.[0] ?? {};
   const [, gameNumber] =
     String(competition.notes?.[0]?.headline ?? "").match(/ - Game (\d+)$/) ?? [];
+  /** @param {string} homeAway */
+  const readTeamName = (homeAway) =>
+    (competition.competitors ?? [])
+      .find((/** @type {any} */ competitor) => competitor.homeAway === homeAway)
+      ?.team?.location?.trim() || null;
   return {
     seasonType: event.season?.type ?? null,
     competitionType: competition.type?.abbreviation ?? null,
     gameNumber: gameNumber === undefined ? null : Number(gameNumber),
+    teamNames: { home: readTeamName("home"), away: readTeamName("away") },
   };
 }
 
@@ -302,9 +311,14 @@ const readMonthGame = (game) =>
       }
     : game;
 
+// An All-Star Game is between teams of no club, which the league reads by their names.
+/** @param {any} game */
+const isListedGame = (game) => !!game.allStar || hasBothTeams(game);
+
 /**
- * A season's games between two known teams from ESPN's month scoreboards, each as a day scoreboard
- * read now has it where one lists it, counting once each game that either read couldn't read.
+ * A season's games between two known teams, and its All-Star Game, from ESPN's month scoreboards,
+ * each as a day scoreboard read now has it where one lists it, counting once each game that either
+ * read couldn't read.
  * @param {any[]} months
  * @param {any[]} days
  * @param {(id: string) => string | null} findTeam
@@ -316,7 +330,7 @@ export function listEspnSeasonGames(months, days, findTeam, readLeagueGame) {
   const byId = mapById(monthly.records.map(readMonthGame));
   for (const game of daily.records) byId.set(game.id, game);
   return {
-    games: [...byId.values()].filter(hasBothTeams),
+    games: [...byId.values()].filter(isListedGame),
     rejected: new Set([...monthly.rejected, ...daily.rejected]).size,
   };
 }
@@ -374,16 +388,21 @@ const isNational = (broadcast) => broadcast.market === "national";
 const isLocal = (broadcast) => !isNational(broadcast);
 
 // What an ESPN scoreboard game is on, its national channels first.
-export function readNetworkGame(event, findTeam) {
-  const { competition, start, home, away } = readEspnEvent(event, () => ({}), findTeam);
+/** @param {any} competition */
+function listEspnNetworks(competition) {
   const broadcasts = competition.broadcasts ?? [];
   const ordered = [...broadcasts.filter(isNational), ...broadcasts.filter(isLocal)];
+  return [...new Set(ordered.flatMap((broadcast) => broadcast.names ?? []))];
+}
+
+export function readNetworkGame(event, findTeam) {
+  const { competition, start, home, away } = readEspnEvent(event, () => ({}), findTeam);
   return validateSportsData(GameListing, {
     start,
     isTimeSet: competition.timeValid === true,
     home,
     away,
-    networks: [...new Set(ordered.flatMap((broadcast) => broadcast.names ?? []))],
+    networks: listEspnNetworks(competition),
   });
 }
 
@@ -418,10 +437,11 @@ export function trimNetworkAnswer(answer) {
         series: competition.series && {
           competitors: (competition.series.competitors ?? []).map(({ id, wins }) => ({ id, wins })),
         },
-        competitors: (competition.competitors ?? []).map(({ id, homeAway, score }) => ({
+        competitors: (competition.competitors ?? []).map(({ id, homeAway, score, team }) => ({
           id,
           homeAway,
           score,
+          team: team && { location: team.location },
         })),
         broadcasts: (competition.broadcasts ?? []).map(({ market, names }) => ({ market, names })),
       })),

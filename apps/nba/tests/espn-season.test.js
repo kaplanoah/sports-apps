@@ -1,16 +1,13 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import {
-  isSeasonStandings,
-  listNbaGames,
-  listSeasonMonths,
-  nameDayRequest,
-  nameMonthRequest,
-  nameStandingsRequest,
-  readStandings,
-} from "../worker/src/adapters/espn-season.js";
-import { findTeamCodeByEspnId } from "../page/js/teams.js";
+import { listSeasonMonths, nba } from "../worker/src/espn-season.js";
+import { findTeamCodeByEspnId, TEAMS } from "../page/js/teams.js";
 import { SEASON } from "./espn-fake.js";
+
+const { isSeasonStandings, nameDayRequest, nameMonthRequest, nameStandingsRequest } = nba;
+const listNbaGames = nba.listGames;
+/** @param {any} answers @param {any[] | undefined} saved */
+const readStandings = (answers, saved) => nba.readStandings(answers, saved, Object.keys(TEAMS));
 
 const MONTHS = Object.values(SEASON.months);
 const FINALS_OPENER = "401859963";
@@ -41,7 +38,7 @@ test("ESPN's NBA season lists every game between two NBA teams, each in its phas
   );
 });
 
-test("a playoff game reads its round, its number in the series, and each team's series wins", () => {
+test("a playoff game reads its round, its number in the series, each team's series wins, and its networks", () => {
   assert.deepEqual(readGamesById(MONTHS).get(FINALS_OPENER), {
     id: FINALS_OPENER,
     start: "2026-06-04T00:30Z",
@@ -54,6 +51,7 @@ test("a playoff game reads its round, its number in the series, and each team's 
     away: { team: "NYK", score: 105, seriesWins: 1 },
     arena: { name: "Frost Bank Center", city: "San Antonio", state: "TX" },
     isNeutral: false,
+    networks: ["ABC"],
     phase: "playoffs",
     isCupFinal: false,
     round: 4,

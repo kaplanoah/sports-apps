@@ -1,15 +1,13 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { buildSnapshot, readEspnSeason } from "../worker/src/adapters/nba.js";
-import {
-  describeSnapshotStatus,
-  loadCurrentSnapshot,
-  saveSnapshot,
-} from "../worker/src/season-updater.js";
+import { nba } from "../worker/src/espn-season.js";
 import { createDocs } from "../../../tests/job-context.js";
 import { testSeasonUpdater } from "../../../tests/season-updater-contract.js";
 import { nameSchedulePath, nameSeasonPath } from "../../../shared/page/store-path.js";
 import { SEASON } from "./espn-fake.js";
+
+const { buildSnapshot, describeSnapshotStatus, loadCurrentSnapshot, readEspnSeason, saveSnapshot } =
+  nba;
 
 const MONTHS = Object.values(SEASON.months);
 const GAME_IDS = new Map(

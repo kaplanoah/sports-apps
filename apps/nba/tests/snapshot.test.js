@@ -1,8 +1,12 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { buildSnapshot, choosePollDelay, readEspnSeason } from "../worker/src/adapters/nba.js";
-import { readStandings } from "../worker/src/adapters/espn-season.js";
+import { nba } from "../worker/src/espn-season.js";
+import { TEAMS } from "../page/js/teams.js";
 import { SEASON } from "./espn-fake.js";
+
+const { buildSnapshot, choosePollDelay, readEspnSeason } = nba;
+/** @param {any} answers @param {any[] | undefined} saved */
+const readStandings = (answers, saved) => nba.readStandings(answers, saved, Object.keys(TEAMS));
 
 const MONTHS = Object.values(SEASON.months);
 const EVENTS = MONTHS.flatMap((month) => month.events);

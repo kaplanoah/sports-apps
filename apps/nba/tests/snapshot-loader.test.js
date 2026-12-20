@@ -3,9 +3,7 @@ import assert from "node:assert/strict";
 import { createDurableObjectContext } from "../../../tests/durable-object-context.js";
 import { ESPN_VENDOR } from "../../../shared/worker/espn-adapter.js";
 import { createIdentityLookup } from "../../../shared/worker/identity.js";
-import { listSeasonMonths } from "../worker/src/adapters/espn-season.js";
-import { loadCurrentSnapshot } from "../worker/src/season-updater.js";
-import { createSnapshotLoader } from "../worker/src/snapshot.js";
+import { listSeasonMonths, nba } from "../worker/src/espn-season.js";
 import { createFakeEspn, createMonth } from "./espn-fake.js";
 
 // Two days into the Finals, Eastern.
@@ -18,7 +16,7 @@ const DURING_FINALS = Date.parse("2026-06-05T16:00Z");
  * @param {any} [options.storage] the Durable Object's storage, which the store's identities share
  */
 function createLoader(espn, now, { storage = createDurableObjectContext().ctx.storage } = {}) {
-  return createSnapshotLoader({
+  return nba.createSnapshotLoader({
     fetchImpl: espn.fetchImpl,
     now: () => now,
     storage,
@@ -79,7 +77,7 @@ test("a season whose months ESPN doesn't answer for leaves the season before cur
   for (const month of listSeasonMonths(2026)) espn.failing.add(`month ${month}`);
   const august = Date.parse("2026-08-15T16:00Z");
   const loader = createLoader(espn, august);
-  const snapshot = await loadCurrentSnapshot(loader.loadSnapshot, august);
+  const snapshot = await nba.loadCurrentSnapshot(loader.loadSnapshot, august);
   assert.equal(snapshot.season, 2025);
   assert.equal(snapshot.listsSeason, true);
 });
@@ -120,7 +118,7 @@ test("loaders sharing the store's identities name each game alike, even loading 
 });
 
 test("a loader without the store's identities can't name the season's games", async () => {
-  const loader = createSnapshotLoader({
+  const loader = nba.createSnapshotLoader({
     fetchImpl: createFakeEspn().fetchImpl,
     now: () => DURING_FINALS,
   });

@@ -11,7 +11,7 @@ const DAY_MS = 24 * HOUR_MS;
 export const ESPN_MONTH_READ_MS = 6 * HOUR_MS;
 // Raised whenever what a month keeps of ESPN's answer changes, so a kept answer without it reads
 // again.
-const EDITION = 3;
+const EDITION = 4;
 
 /** @param {string} month like 202612 */
 export const nameEspnMonthKey = (month) => `networks:${month}`;

@@ -23,9 +23,7 @@ import { listSeasonGames } from "./snapshot.js";
 /** @typedef {import("#shared/diagnostics.js").UpdateStatus} UpdateStatus */
 
 const FEED_NAMES = {
-  scoreboard: "today's scores",
-  schedule: "the schedule",
-  bracket: "the bracket",
+  months: "scores",
   standings: "the standings",
 };
 
@@ -187,29 +185,14 @@ export function renderStampLines(season, now) {
 }
 
 /**
- * The feeds that didn't answer, but those with nothing to send, like the scoreboard before a game
- * is due, and the scoreboard while ESPN covers it, answering for any of the league's
- * games, started or not, since fans still see scores then.
- * @param {UpdateStatus} status
- */
-function listMissedFeeds(status) {
-  const covered = String(status.idle ?? "").split(", ");
-  if (status.standIn) covered.push("scoreboard");
-  return String(status.detail ?? "")
-    .split(", ")
-    .filter((feed) => !covered.includes(feed));
-}
-
-/**
  * @param {UpdateStatus | null} status
  * @returns {string}
  */
 function describeFeedProblem(status) {
   if (!status?.error) return "";
-  if (status.error !== "wnba_feeds_missing") return "The WNBA isn't answering right now";
-  const feeds = listMissedFeeds(status);
-  if (!feeds.length) return "";
-  return `The WNBA stopped sending ${joinNames(
+  if (status.error !== "wnba_feeds_missing") return "ESPN isn't answering right now";
+  const feeds = String(status.detail ?? "").split(", ");
+  return `ESPN stopped sending ${joinNames(
     feeds.map((feed) => FEED_NAMES[feed] ?? feed),
     "and",
   )}`;

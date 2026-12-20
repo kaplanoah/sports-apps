@@ -182,6 +182,7 @@ export const EspnSeasonGame = EspnGameState.extend({
   away: EspnScoredSide,
   arena: z.object({ name: z.string(), city: z.string(), state: z.string() }).nullable(),
   isNeutral: z.boolean(),
+  networks: z.array(z.string()),
 });
 export const EspnCompetitionGame = EspnSeasonGame.extend({
   phase: z.enum(["preseason", "regular", "play-in", "playoffs"]),

@@ -5,7 +5,7 @@ import { ESPN_MONTH_READ_MS } from "../../../shared/worker/espn-months.js";
 import { nameSchedulePath, nameSeasonPath } from "../../../shared/page/store-path.js";
 import { ESPN_VENDOR } from "../../../shared/worker/espn-adapter.js";
 import { createIdentityLookup } from "../../../shared/worker/identity.js";
-import { createSnapshotLoader } from "../worker/src/snapshot.js";
+import { nba } from "../worker/src/espn-season.js";
 import { SeasonStore } from "../worker/src/store.js";
 import { createFakeEspn, createMonth } from "./espn-fake.js";
 
@@ -29,7 +29,7 @@ function createNbaStore(now) {
   const espn = createFakeEspn();
   const clock = { now };
   const createLoadSnapshot = (/** @type {any} */ fetchImpl) =>
-    createSnapshotLoader({
+    nba.createSnapshotLoader({
       fetchImpl,
       now: () => clock.now,
       storage: ctx.storage,
