@@ -7,15 +7,13 @@ paths:
 
 - `apps/wnba/` is the WNBA, Worker `wnba-app`.
 - The record and reads:
-  - The Worker reads:
-    - the league's own feeds (`worker/src/adapters/wnba.js` says which), with the browser headers they require (`worker/src/wnba.js`)
-    - ESPN's scoreboard, for where each game is on
-    - ESPN's day scoreboards while the league's scoreboard isn't answering, or while the league's schedule still holds a game as under way once its scoreboard no longer lists it, reading the schedule again every five minutes until it catches up. The league's answer then leaves each game it may be behind on, one the schedule holds as under way or, without the scoreboard, one whose score is due (`behindGames` in `worker/src/adapters/wnba.js`), with the teams' nearest games and the series, to ESPN's season answer below, or as saved.
-    - while any of the league's feeds fails, or the read above runs, ESPN's scoreboards for each month of the season's games, the day scoreboards the read above took, if it ran, and ESPN's standings while the league's fail, which the season's merge takes as ESPN's answer (`worker/src/adapters/espn-season.js`):
-      - a game, only where its ESPN association guards it and ESPN has it further along, or differs in status, clock, score, or series wins; a game ESPN postponed or canceled reads as not yet played
-      - the standings, as the league writes them, only once ESPN's tables list every team once and count more games played than the saved ones
-    - ESPN's scores and clocks once an hour even while the league's scoreboard answers, so a backup that stopped answering shows in the health's `feeds` before it's needed, and again five minutes after a read of them fails until one answers (`worker/src/backup-probe.js`)
-  - The health's `feeds` counts the league's scoreboard as failing only while a score is due, so an idle scoreboard never reads as one. Once the schedule lists a season none of whose games has started, it doesn't count the bracket and standings, the league's and ESPN's, as failing either, since neither has anything for them yet. It asks ESPN for its standings only once a game of the season has started by the league's schedule, or, while the league's doesn't list the season, once one is final by the saved schedule, which keeps a game under way as not yet played.
+  - ESPN is the WNBA's only source. The league's own feeds refuse automated reads, so the Worker never asks them.
+  - The season comes from ESPN's scoreboards and standings, through the shared `espn-basketball.js`, which `worker/src/espn-season.js` hands the WNBA's months, rounds, seeding, and tables:
+    - each month's scoreboard of the season's games, kept and read again every six hours (the shared `espn-months.js`), and yesterday's and today's scoreboards with each update, whose games stand in for their month's
+    - the standings, only once a game of the season has started, and only once ESPN's tables list every team once and are of the season asked for
+    - the series, from the playoff games and the standings, since ESPN draws no bracket
+  - The current season is the latest one ESPN lists games of, of next year's, this year's, and last year's, so a new season becomes current once the league releases its schedule.
+  - A read that fails leaves what it feeds as saved, and the health's `feeds` names it. A scoreboard listing a game the store can't read still saves the rest, and counts as failing; a standings table with a row the store can't read is refused whole.
   - Detail routes forward to the store; its services fetch through adapters. ESPN's event for a game comes from its ESPN association in the identity ledger, or, while the ledger holds none it can use or fails, from that day's scoreboard (`worker/src/adapters/lead.js`). New associations wait while the ledger fails.
   - The page saves nothing to the store.
   - Shared detail contracts cover rosters, player numbers, and rank records; see `worker.md` for validation policy.
@@ -55,10 +53,10 @@ paths:
   - Scores show in scoreboard digits (`page/js/scoreboard.js`).
   - The game sheet:
     - The store serves each game's box score and preview for the game sheet (`worker/src/box-score.js`, `worker/src/preview.js` and their adapters).
-    - While the league refuses a game's box score, the store reads it from ESPN's game summary, giving each player the store's id for her from the season's list of players (`worker/src/adapters/espn-box-score.js`). The store reads a final kept from ESPN's again, every ten minutes for two hours and every hour after, until the league's answers, and never replaces the league's with ESPN's.
+    - The store reads a game's box score from ESPN's game summary, giving each player the store's id for her from the season's list of players (`worker/src/adapters/espn-box-score.js`).
     - The store reads a live game's box score and lead with each update while a page has its sheet open, and pushes them to that page (`worker/src/watched-games.js`).
-    - The store keeps each finished game's box score and lead for good, read as it ends and once more after the league and ESPN catch up, and a few at a time back through each season it keeps (`worker/src/game-details-updater.js`).
-    - The store keeps each upcoming game's meetings from the schedule each update reads, so the store-owned detail service can serve them without another league read.
+    - The store keeps each finished game's box score and lead for good, read as it ends and again until ESPN has caught up, and a few at a time back through each season it keeps (`worker/src/game-details-updater.js`).
+    - The store keeps each upcoming game's meetings from the schedule each update reads, so the store-owned detail service can serve them without another read of ESPN.
     - From ESPN's game summary, the store reads the score through each game for the sheet's lead chart (`worker/src/adapters/lead.js` with the shared `espn-adapter.js`, and `page/js/lead-chart.js`), and when each game it saw live ended (`worker/src/game-ends.js`).
   - Highlights (`worker/src/highlights.js` and `highlights-updater.js`):
     - Once a game is over, its game sheet has pills that slide between its box score and its Highlights.
