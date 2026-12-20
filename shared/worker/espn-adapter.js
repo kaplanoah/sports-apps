@@ -5,7 +5,6 @@ import {
   GameLead,
   Highlights,
   BasketballBoxScore,
-  EspnGameState,
   EspnSeasonGame,
   EspnRoster,
   EspnPlayerStats,
@@ -173,17 +172,6 @@ function readEspnStatus(status) {
   };
 }
 
-/** @param {any} event */
-function readBackupGame(event, findTeam) {
-  const { competition, start, home, away } = readEspnEvent(event, readSeriesSides(event), findTeam);
-  return validateSportsData(EspnGameState, {
-    start,
-    ...readEspnStatus(competition.status ?? event.status),
-    home,
-    away,
-  });
-}
-
 const ESPN_PLAYOFFS = 3;
 
 // ESPN hangs a season's playoff series between two teams on every game they play that season, so
@@ -333,12 +321,6 @@ export function listEspnSeasonGames(months, days, findTeam, readLeagueGame) {
     rejected: { months: monthly.rejected.size, days: daily.rejected.size },
   };
 }
-
-/** @param {{ answers: any[] } | null | undefined} backup */
-export const readBackupGames = (backup, findTeam) =>
-  (backup?.answers ?? [])
-    .flatMap((answer) => answer.events ?? [])
-    .map((event) => readBackupGame(event, findTeam));
 
 const readGameNumberFacts = (gameNumber) =>
   Number.isInteger(gameNumber) && gameNumber > 0 ? { gameNumber } : {};

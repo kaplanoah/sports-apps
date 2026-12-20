@@ -155,7 +155,7 @@ export const BaseballLiveState = z.object({
 
 const EspnSide = z.looseObject({ team: Identifier.nullable() });
 const EspnScoredSide = EspnSide.extend({ score: NullableCount, seriesWins: NullableCount });
-export const EspnGameState = z.object({
+const EspnGameState = z.object({
   start: Start.optional(),
   state: BasketballState,
   status: z.string(),

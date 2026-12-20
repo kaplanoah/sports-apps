@@ -10,7 +10,6 @@ import {
   fetchInjuryReport,
   listReportedPlayers,
   nameInjuryReportRequest,
-  readBackupGames,
   listEspnSeasonGames,
   listRecentEspnDays,
   readEspnSeasonGames,
@@ -327,15 +326,11 @@ test("a game ESPN postponed or canceled, which it marks over but not completed, 
     const game = readEspnSeasonGames([answer], findTeamCodeByEspnId).records.find(
       (record) => record.id === PLAYOFF_ID,
     );
-    const backup = readBackupGames({ answers: [answer] }, findTeamCodeByEspnId).find(
-      (record) => record.start === competition.date,
-    );
-    for (const read of [game, backup])
-      assert.deepEqual([read?.state, read?.status, read?.period], ["pre", "Postponed", null]);
+    assert.deepEqual([game?.state, game?.status, game?.period], ["pre", "Postponed", null]);
   }
   competition.status.type.completed = true;
-  const [completed] = readBackupGames({ answers: [month] }, findTeamCodeByEspnId).filter(
-    (record) => record.start === competition.date,
+  const completed = readEspnSeasonGames([month], findTeamCodeByEspnId).records.find(
+    (record) => record.id === PLAYOFF_ID,
   );
   assert.equal(completed?.state, "final");
 });
@@ -351,41 +346,20 @@ test("a month kept for its games keeps only the city and state of each arena's a
   });
 });
 
-test("ESPN's scores standing in for the league's carry each playoff team's series wins", () => {
-  const games = readBackupGames({ answers: [SEASON.months["202610"]] }, findTeamCodeByEspnId);
-  const game = games.find((record) => record.start === "2026-10-02T01:00Z");
-  assert.deepEqual(
-    [game?.home, game?.away],
-    [
-      { team: "LVA", score: 94, seriesWins: 2 },
-      { team: "IND", score: 83, seriesWins: 1 },
-    ],
-  );
-});
-
 test("only a game ESPN puts in its playoffs keeps the series wins ESPN hangs on every game two teams play", () => {
   const months = Object.values(SEASON.months);
   const games = readEspnSeasonGames(months, findTeamCodeByEspnId).records;
-  const backups = readBackupGames({ answers: months }, findTeamCodeByEspnId);
   const events = months.flatMap((month) => month.events);
   const outside = events.filter((event) => event.season.type !== 3 && event.competitions[0].series);
   assert.ok(outside.length);
   /** @param {any} event */
-  const readSeriesWins = (event) =>
-    [games.find((game) => game.id === event.id), backups[events.indexOf(event)]].map((game) => [
-      game?.home.seriesWins,
-      game?.away.seriesWins,
-    ]);
-  for (const event of outside)
-    assert.deepEqual(readSeriesWins(event), [
-      [null, null],
-      [null, null],
-    ]);
+  const readSeriesWins = (event) => {
+    const game = games.find((record) => record.id === event.id);
+    return [game?.home.seriesWins, game?.away.seriesWins];
+  };
+  for (const event of outside) assert.deepEqual(readSeriesWins(event), [null, null]);
   const playoff = findEvent(SEASON.months["202610"], PLAYOFF_ID);
-  assert.deepEqual(readSeriesWins(playoff), [
-    [2, 1],
-    [2, 1],
-  ]);
+  assert.deepEqual(readSeriesWins(playoff), [2, 1]);
   const unmarked = structuredClone(SEASON.months["202610"]);
   delete findEvent(unmarked, PLAYOFF_ID).season;
   const [game] = readEspnSeasonGames([unmarked], findTeamCodeByEspnId).records.filter(
