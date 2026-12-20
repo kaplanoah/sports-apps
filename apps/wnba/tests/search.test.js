@@ -17,26 +17,21 @@ import { EASTERN, useTimeZone } from "../../../tests/time-zone.js";
 import { listSeasonGames } from "../page/js/snapshot.js";
 import { listSearchPages } from "../page/js/search-pages.js";
 import { createSearchTerms, readSearchGame } from "../page/js/search-terms.js";
-import { buildSnapshot } from "../worker/src/adapters/wnba.js";
+import {
+  addNetworks,
+  AFTERNOON_NOW,
+  readAfternoonSeason,
+  readWholeSeason,
+} from "./season-fixtures.js";
 import { describeOvertimes } from "../worker/src/overtimes.js";
 
 useTimeZone(EASTERN);
 
-const AFTERNOON = JSON.parse(
-  readFileSync(`${import.meta.dirname}/fixtures/2026-09-30-afternoon.json`, "utf8"),
-);
-// The whole season's schedule, from the next day's recording.
-const GAMES = JSON.parse(
-  readFileSync(`${import.meta.dirname}/fixtures/2026-10-01-games.json`, "utf8"),
-);
-const NOW = Date.parse(AFTERNOON.now);
+const NOW = Date.parse(AFTERNOON_NOW);
 
 // The afternoon's season, with the whole season's games as the Games list has them.
-const SEASON = buildSnapshot(AFTERNOON.responses, { season: 2026, now: NOW });
-const SCHEDULE = buildSnapshot(
-  { ...AFTERNOON.responses, schedule: GAMES.preview.schedule },
-  { season: 2026, now: NOW },
-).schedule;
+const SEASON = readAfternoonSeason();
+const SCHEDULE = readWholeSeason().schedule;
 const SEASON_GAMES = listSeasonGames(SEASON, { games: SCHEDULE });
 const TERMS = createSearchTerms({ games: SEASON_GAMES, standings: SEASON.standings });
 const CONTEXT = createSearchContext({
@@ -450,16 +445,10 @@ test("each place search opens is listed by its search, and each game by a search
 
 // The afternoon's season with where ESPN listed each game, and which finals went to overtime, from
 // the season's recorded team logs.
-const ESPN_SCOREBOARD = JSON.parse(
-  readFileSync(`${import.meta.dirname}/fixtures/2026-10-02-espn-scoreboard.json`, "utf8"),
-);
 const PLAYERS = JSON.parse(
   readFileSync(`${import.meta.dirname}/fixtures/2026-10-06-players.json`, "utf8"),
 );
-const LISTED = buildSnapshot(
-  { ...AFTERNOON.responses, networks: Object.values(ESPN_SCOREBOARD.answers) },
-  { season: 2026, now: NOW },
-);
+const LISTED = addNetworks(SEASON);
 const LISTED_GAMES = listSeasonGames(LISTED, { games: SCHEDULE });
 const OVERTIMES = describeOvertimes(
   2026,

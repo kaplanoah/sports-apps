@@ -6,21 +6,19 @@ import { renderBoxScore, renderPendingBoxScore } from "../page/js/box-score-view
 import { isEarlierBoxScore, isSeasonSeriesOver } from "../page/js/game-sheet.js";
 import { listSeasonDays } from "../page/js/games-view.js";
 import { renderPreview } from "../page/js/preview-view.js";
-import { buildSeasonWithLeaders } from "./player-fixtures.js";
+import { addSeasonLeaders } from "./player-fixtures.js";
+import { AFTERNOON_NOW, readAfternoonSeason } from "./season-fixtures.js";
 import { describeBoxScore } from "../worker/src/adapters/box-score.js";
 import { describePreview } from "../worker/src/adapters/preview.js";
 import { checkInTimeZone, EASTERN } from "../../../tests/time-zone.js";
 import { dropSpokenOnly, normalizeSpaces } from "../../../tests/text.js";
 
-const AFTERNOON = JSON.parse(
-  readFileSync(`${import.meta.dirname}/fixtures/2026-09-30-afternoon.json`, "utf8"),
-);
 const GAMES = JSON.parse(
   readFileSync(`${import.meta.dirname}/fixtures/2026-10-01-games.json`, "utf8"),
 );
-const NOW = Date.parse(AFTERNOON.now);
+const NOW = Date.parse(AFTERNOON_NOW);
 // The afternoon, with the leading scorers the store works out from the season's totals.
-const SEASON = buildSeasonWithLeaders(AFTERNOON.responses, { season: 2026, now: NOW });
+const SEASON = addSeasonLeaders(readAfternoonSeason());
 const FEVER_AT_ACES = { away: "IND", home: "LVA" };
 
 // Each tag reads as a space, and the page's separator as a bar.

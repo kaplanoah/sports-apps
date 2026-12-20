@@ -10,15 +10,12 @@ import {
   renderPlayerHeading,
 } from "../page/js/player-view.js";
 import { renderPlayerButton } from "../page/js/player-button.js";
-import { buildSnapshot } from "../worker/src/adapters/wnba.js";
+import { AFTERNOON_NOW, readAfternoonSeason } from "./season-fixtures.js";
 import { stripTags } from "../../../tests/text.js";
 import { checkInTimeZone, EASTERN } from "../../../tests/time-zone.js";
 
-const AFTERNOON = JSON.parse(
-  readFileSync(`${import.meta.dirname}/fixtures/2026-09-30-afternoon.json`, "utf8"),
-);
-const NOW = Date.parse(AFTERNOON.now);
-const SEASON = buildSnapshot(AFTERNOON.responses, { season: 2026, now: NOW });
+const NOW = Date.parse(AFTERNOON_NOW);
+const SEASON = readAfternoonSeason();
 
 /** @param {any} markup */
 const readText = (markup) =>

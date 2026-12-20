@@ -1,7 +1,13 @@
 import { LEAGUE_RECORD_IDS } from "../../../../shared/worker/identity.js";
 import { createPlayerJob } from "../../worker/src/player-updater.js";
 import { readFileSync } from "node:fs";
-import { buildSnapshot, REQUESTS } from "../../worker/src/adapters/wnba.js";
+import { REQUESTS } from "../../worker/src/adapters/wnba.js";
+import {
+  addNetworks,
+  AFTERNOON_NOW,
+  readAfternoonSeason,
+  readWholeSeason,
+} from "../season-fixtures.js";
 import { createBoxScoreServer } from "../../worker/src/box-score.js";
 import { nameBoxScoreRequest } from "../../worker/src/adapters/box-score.js";
 import { createHighlightsServer } from "../../worker/src/highlights.js";
@@ -40,14 +46,7 @@ import {
 import { holdStore } from "../../../../tests/browser/hold-store.mjs";
 import { joinGameLogs } from "../player-fixtures.js";
 
-const AFTERNOON = JSON.parse(
-  readFileSync(new URL("../fixtures/2026-09-30-afternoon.json", import.meta.url), "utf8"),
-);
-const NOW = AFTERNOON.now;
-// Where ESPN says each of the afternoon's games was on.
-const ESPN_SCOREBOARD = JSON.parse(
-  readFileSync(new URL("../fixtures/2026-10-02-espn-scoreboard.json", import.meta.url), "utf8"),
-);
+const NOW = AFTERNOON_NOW;
 const GAMES = JSON.parse(
   readFileSync(new URL("../fixtures/2026-10-01-games.json", import.meta.url), "utf8"),
 );
@@ -163,23 +162,14 @@ async function answerFromWorker(route, serve) {
   await route.fulfill({ status: answer.status, json: await answer.json() });
 }
 
-// Each test starts from the same snapshot, which takes far longer to build than to copy.
-const afternoonSnapshots = new Map();
-
-/** @param {number} season */
+/**
+ * The afternoon's record, with where ESPN said each game was on, for its season, and for any other
+ * a season ESPN doesn't list.
+ * @param {number} season
+ */
 function readAfternoonSnapshot(season) {
-  if (!afternoonSnapshots.has(season))
-    afternoonSnapshots.set(
-      season,
-      buildSnapshot(
-        {
-          ...AFTERNOON.responses,
-          networks: Object.values(ESPN_SCOREBOARD.answers),
-        },
-        { season, now: Date.parse(NOW) },
-      ),
-    );
-  return structuredClone(afternoonSnapshots.get(season));
+  const record = addNetworks(readAfternoonSeason());
+  return season === record.season ? record : { season, listsSeason: false };
 }
 
 /**
@@ -200,11 +190,8 @@ function createStoreFetch(league) {
  * scoreboard, as the store keeps it.
  */
 export function readWholeSeasonSchedule() {
-  const snapshot = buildSnapshot(
-    { ...AFTERNOON.responses, schedule: GAMES.preview.schedule },
-    { season: 2026, now: Date.parse(NOW) },
-  );
-  return { version: snapshot.version, year: 2026, games: snapshot.schedule };
+  const { version, season, schedule } = readWholeSeason();
+  return { version, year: season, games: schedule };
 }
 
 /**

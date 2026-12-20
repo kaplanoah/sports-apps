@@ -14,8 +14,8 @@ import { renderScoreboard } from "../page/js/scoreboard.js";
 import { listSeasonGames } from "../page/js/snapshot.js";
 import { readSearchGame } from "../page/js/search-terms.js";
 import { describeSeriesStanding, isFieldSet, isPlayoffsOver } from "../page/js/series.js";
-import { buildSnapshot } from "../worker/src/adapters/wnba.js";
-import { buildSeasonWithLeaders } from "./player-fixtures.js";
+import { addSeasonLeaders } from "./player-fixtures.js";
+import { AFTERNOON_NOW, readAfternoonSeason, readWholeSeason } from "./season-fixtures.js";
 import { describeStampProblem, renderStampLines } from "../page/js/stamp.js";
 import { renderStandings, renderStandingsLists } from "../page/js/standings-view.js";
 import { renderTeamSheet } from "../page/js/team-view.js";
@@ -24,16 +24,9 @@ import { TEAMS } from "../page/js/teams.js";
 import { dropSpokenOnly, normalizeSpaces } from "../../../tests/text.js";
 import { checkInTimeZone, EASTERN } from "../../../tests/time-zone.js";
 
-const AFTERNOON = JSON.parse(
-  readFileSync(`${import.meta.dirname}/fixtures/2026-09-30-afternoon.json`, "utf8"),
-);
-const NOW = Date.parse(AFTERNOON.now);
-// The afternoon's recording has no players' averages, so the next day's stand in for them.
-const GAMES = JSON.parse(
-  readFileSync(`${import.meta.dirname}/fixtures/2026-10-01-games.json`, "utf8"),
-);
+const NOW = Date.parse(AFTERNOON_NOW);
 // The afternoon, with the leading scorers the store works out from the season's totals.
-const SEASON = buildSeasonWithLeaders(AFTERNOON.responses, { season: 2026, now: NOW });
+const SEASON = addSeasonLeaders(readAfternoonSeason());
 
 // Each tag reads as a space, and the page's separator as a bar.
 const readText = (markup) =>
@@ -82,10 +75,7 @@ const listGameIds = (days) =>
 
 // Every game of the season, from the whole season's schedule of the next day.
 const WHOLE_SCHEDULE = {
-  games: buildSnapshot(
-    { ...AFTERNOON.responses, schedule: GAMES.preview.schedule },
-    { season: 2026, now: NOW },
-  ).schedule,
+  games: readWholeSeason().schedule,
 };
 
 function replaceGame(season, id, changes) {
@@ -239,10 +229,7 @@ test("a date without games a tap brings into the list says so beside its date, n
 
 test("the All-Star Game's row names it, and shows each team's name beside its star, the visitors' orange and the home team's white, and opens nothing", () =>
   inEastern(() => {
-    const whole = buildSnapshot(
-      { ...AFTERNOON.responses, schedule: GAMES.preview.schedule },
-      { season: 2026, now: NOW },
-    );
+    const whole = readWholeSeason();
     const { days } = listDays(whole, { schedule: { games: whole.schedule } });
     const { markup } = days.find(({ day }) => day === "2026-07-25") ?? {};
     assert.match(readText(markup), /^Jul 25 Sat Spoon All-Star Game 129 122 Final Coop$/);
@@ -751,10 +738,7 @@ function readTeam(season, code) {
 }
 
 // The afternoon, with the whole season's schedule from the next day, its regular season and all.
-const WHOLE_SEASON = buildSeasonWithLeaders(
-  { ...AFTERNOON.responses, schedule: GAMES.preview.schedule },
-  { season: 2026, now: NOW },
-);
+const WHOLE_SEASON = addSeasonLeaders(readWholeSeason());
 const SEATTLES_LAST = WHOLE_SEASON.nearestGames.find((game) => game.id === "1022600325");
 
 /**

@@ -1,6 +1,5 @@
 import { readFileSync } from "node:fs";
 import { LEAGUE_STORE_IDS } from "../../../shared/worker/basketball-season.js";
-import { buildSnapshot } from "../worker/src/adapters/wnba.js";
 import { indexRosters } from "../worker/src/player-index.js";
 import { describeRoster } from "../worker/src/adapters/roster.js";
 import { describeAverages, listLeaders } from "../worker/src/season-averages.js";
@@ -59,15 +58,11 @@ export function readSeasonAverages() {
 }
 
 /**
- * The season as the store keeps it: the snapshot the feeds make, with the season's leaders, which
- * the store saves beside it.
- * @param {Record<string, any>} responses
- * @param {{ season: number, now: number }} options
+ * The season as the store keeps it: its record, with the season's leaders, which the store saves
+ * beside it.
+ * @param {object} season
  */
-export const buildSeasonWithLeaders = (responses, options) => ({
-  ...buildSnapshot(responses, options),
-  leaders: readSeasonAverages().leaders,
-});
+export const addSeasonLeaders = (season) => ({ ...season, leaders: readSeasonAverages().leaders });
 
 /**
  * Every player's game logs in a season as the league answers them in one read, from the few

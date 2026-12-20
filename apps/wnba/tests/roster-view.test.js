@@ -12,26 +12,20 @@ import {
   sortRows,
 } from "../page/js/roster-view.js";
 import { isStillPlaying } from "../page/js/series.js";
-import { buildSnapshot } from "../worker/src/adapters/wnba.js";
+import { readAfternoonSeason } from "./season-fixtures.js";
 import { listOutPlayers } from "../worker/src/injuries.js";
 import { describeRoster } from "../worker/src/adapters/roster.js";
 import { convertToText, Markup } from "../../../shared/page/html.js";
 import { stripTags } from "../../../tests/text.js";
 import { readSeasonAverages } from "./player-fixtures.js";
 
-const AFTERNOON = JSON.parse(
-  readFileSync(`${import.meta.dirname}/fixtures/2026-09-30-afternoon.json`, "utf8"),
-);
 const ROSTERS = JSON.parse(
   readFileSync(`${import.meta.dirname}/fixtures/2026-10-06-league-rosters.json`, "utf8"),
 );
 const INJURIES = JSON.parse(
   readFileSync(`${import.meta.dirname}/fixtures/2026-10-11-espn-injuries.json`, "utf8"),
 );
-const { series: SERIES } = buildSnapshot(AFTERNOON.responses, {
-  season: 2026,
-  now: Date.parse(AFTERNOON.now),
-});
+const { series: SERIES } = readAfternoonSeason();
 const { averages: AVERAGES } = readSeasonAverages();
 const LIBERTY = describeRoster({
   ids: LEAGUE_STORE_IDS,

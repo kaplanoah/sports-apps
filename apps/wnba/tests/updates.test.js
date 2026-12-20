@@ -1,17 +1,14 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
-import { buildSnapshot } from "../worker/src/adapters/wnba.js";
+import { readAfternoonSeason } from "./season-fixtures.js";
 import { session } from "../page/js/session.js";
 import { listFreshUpdates, listPlayoffWins } from "../page/js/updates.js";
 import { useDeniedStorage, useKeptChoices, useSavedStorage } from "../../../tests/saved-storage.js";
 import { checkInTimeZone, EASTERN } from "../../../tests/time-zone.js";
 import { stripTags } from "../../../tests/text.js";
 
-const AFTERNOON = JSON.parse(
-  readFileSync(`${import.meta.dirname}/fixtures/2026-09-30-afternoon.json`, "utf8"),
-);
-const SEASON = buildSnapshot(AFTERNOON.responses, { season: 2026, now: Date.parse(AFTERNOON.now) });
+const SEASON = readAfternoonSeason();
 
 /** @param {{ text: { text: string } }} update */
 const readText = (update) => stripTags(update.text.text).replace(/&nbsp;/g, " ");
