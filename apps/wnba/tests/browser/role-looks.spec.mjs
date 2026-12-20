@@ -44,6 +44,7 @@ const SECOND_LOOKS = {
   "score: Barlow": "the Games list's dates, set as a wall calendar's",
   "caption: Barlow Condensed": "a game row's seeds, set as the names beside them",
   "detail: Barlow Condensed": "a team's name on its game cards, and a player's averages",
+  "label: Barlow Condensed, capitals": "the lead chart's sides, set as the teams they name",
   "stat: Barlow, capitals": "the bracket's seeds, set as the Seed beside them",
 };
 
