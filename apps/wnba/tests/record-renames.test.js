@@ -7,6 +7,7 @@ import { nameHighlightsKey } from "../worker/src/adapters/highlights.js";
 import { RETIRED_MATCHES } from "../worker/src/game-details-updater.js";
 import { GAME_ENDS_KEY } from "../worker/src/game-ends.js";
 import { ALL_FILLED_KEY, FILLED_PREFIX } from "../worker/src/player-updater.js";
+import { identityPolicy } from "../worker/src/identity-policy.js";
 import { WNBA_RECORD_RENAMES } from "../worker/src/record-renames.js";
 import { nameGameDetailsKey } from "../worker/src/store-docs.js";
 import { SeasonStore } from "../worker/src/store.js";
@@ -96,7 +97,7 @@ async function moveToMintedIds(storage) {
   const { retryAt } = await storage.get(IDENTITY_MIGRATION_KEY);
   return migrateStoreIds(storage, {
     league: "wnba",
-    vendor: "wnba",
+    vendor: identityPolicy.vendor,
     target: "internal",
     rules: RULES,
     release: null,
@@ -114,7 +115,7 @@ function createIdNamer(stored) {
   const names = new Map();
   for (const [key, entity] of stored)
     if (key.startsWith(`${IDENTITY_PREFIX}entity:`))
-      names.set(entity.id, `<${entity.type}:${entity.vendors.wnba}>`);
+      names.set(entity.id, `<${entity.type}:${entity.vendors[identityPolicy.vendor]}>`);
   return (/** @type {string} */ text) => text.replace(MINTED_ID, (id) => names.get(id) ?? id);
 }
 
@@ -254,7 +255,11 @@ test("an old link's league ID opens the record under the minted ID it moved to",
   const leaguePlayerId = stored.get("rosters/2026-NYL").players[0].id;
   await moveToMintedIds(ctx.storage);
 
-  const recordIds = createRecordIds(createIdentityLookup(ctx.storage, "wnba"), "wnba");
+  const recordIds = createRecordIds(
+    createIdentityLookup(ctx.storage, "wnba"),
+    identityPolicy.vendor,
+    identityPolicy.formerVendors,
+  );
   const gameId = await recordIds.resolve("game", leagueGameId);
   const playerId = await recordIds.resolve("player", leaguePlayerId);
   assert.ok(isMintedId("game", gameId));
@@ -301,9 +306,9 @@ test("the documents a game's later reads keep move with its ID, and ESPN's kept 
 
   const lookup = createIdentityLookup(ctx.storage, "wnba");
   const [mintedGameId, mintedOtherGameId, mintedPlayerId] = await Promise.all([
-    lookup.read("game", "wnba", gameId),
-    lookup.read("game", "wnba", otherGameId),
-    lookup.read("player", "wnba", String(player.id)),
+    lookup.read("game", identityPolicy.vendor, gameId),
+    lookup.read("game", identityPolicy.vendor, otherGameId),
+    lookup.read("player", identityPolicy.vendor, String(player.id)),
   ]);
   assert.deepEqual(
     stored.get(nameGameDetailsKey(mintedGameId)).boxScore.away.players.map(({ id }) => id),

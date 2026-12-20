@@ -331,9 +331,7 @@ async function readRegisteredEntry(transaction, league, type, vendors, internalI
     const association = vendorId
       ? await transaction.get(nameVendorKey(league, type, vendor, vendorId))
       : null;
-    if (
-      hasCoherentAssociation(entry, association, { league, type, vendor, vendorId, internalId })
-    )
+    if (hasCoherentAssociation(entry, association, { league, type, vendor, vendorId, internalId }))
       return entry;
   }
   return null;

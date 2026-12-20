@@ -238,16 +238,17 @@ function isWatching(socket, path) {
   );
 }
 
-// What a league's reads keep between updates, under keys the store's paths can't name.
+// What a league's reads keep between updates, under keys the store's paths can't name. A kept
+// answer is no identity source, so each write clears any counts an earlier release left on its key.
 /**
  * @param {any} storage
- * @param {{ forgetIdentity: (key: string) => Promise<unknown>, noteIdentityAnswer: (key: string, value: any) => Promise<unknown> }} identity
+ * @param {(key: string) => Promise<unknown>} forgetIdentity
  */
-const createFeedStorage = (storage, { forgetIdentity, noteIdentityAnswer }) => ({
+const createFeedStorage = (storage, forgetIdentity) => ({
   get: (key) => storage.get(nameStoredFeedKey(key)),
   put: async (key, value) => {
     await storage.put(nameStoredFeedKey(key), value);
-    await noteIdentityAnswer(nameStoredFeedKey(key), value);
+    await forgetIdentity(nameStoredFeedKey(key));
   },
   delete: async (key) => {
     await storage.delete(nameStoredFeedKey(key));
@@ -298,12 +299,10 @@ export function createSeasonStore(league) {
         fetchImpl = (input, init) => fetch(input, init),
         createLoadSnapshot = (/** @type {typeof fetch} */ fetchWith) =>
           league.createLoadSnapshot(
-            createFeedStorage(ctx.storage, {
-              forgetIdentity: async (key) =>
-                await this.identities?.forgetSource(key).catch(() => {}),
-              noteIdentityAnswer: async (key, value) =>
-                await this.identities?.noteFeedAnswer(key, value),
-            }),
+            createFeedStorage(
+              ctx.storage,
+              async (key) => await this.identities?.forgetFeedAnswer(key).catch(() => {}),
+            ),
             fetchWith,
             (key) => ctx.storage.get(key),
             this.identities?.lookup ?? null,

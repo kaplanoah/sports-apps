@@ -338,18 +338,11 @@ function* listIdentityEvents(answers) {
   }
 }
 
-/** @param {any[]} answers @param {(id: string) => string | null} findTeam @param {number} [limit] */
-export function readIdentityGames(answers, findTeam, limit) {
+/** @param {any[]} answers @param {(id: string) => string | null} findTeam */
+export function readIdentityGames(answers, findTeam) {
   const records = [];
   let rejected = 0;
-  let examined = 0;
-  let truncated = false;
   for (const event of listIdentityEvents(answers)) {
-    if (limit !== undefined && examined >= limit) {
-      truncated = true;
-      break;
-    }
-    examined += 1;
     try {
       const { competition, start, home, away } = readEspnEvent(event, () => ({}), findTeam);
       records.push(
@@ -367,7 +360,7 @@ export function readIdentityGames(answers, findTeam, limit) {
       rejected += 1;
     }
   }
-  return { records, rejected, ...(limit !== undefined && { truncated }) };
+  return { records, rejected };
 }
 
 const isNational = (broadcast) => broadcast.market === "national";

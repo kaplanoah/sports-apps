@@ -202,6 +202,23 @@ export const listSeasonGames = (snapshot) => [
   ...(snapshot.series ?? []).flatMap((series) => (series.nextGame ? [series.nextGame] : [])),
 ];
 
+/** The facts a basketball league's identity policy keeps of each game. */
+export const GAME_FACT_FIELDS = ["season", "isCupFinal", "round"];
+
+/**
+ * A game's facts the ledger keeps, each one the game holds, its season the one it's read for
+ * unless it names its own.
+ * @param {any} game
+ * @param {number | null} season
+ */
+export const readGameFacts = (game, season) =>
+  Object.fromEntries(
+    GAME_FACT_FIELDS.map((field) => [
+      field,
+      field === "season" ? (game.season ?? season) : game[field],
+    ]).filter(([, value]) => value !== undefined && value !== null),
+  );
+
 /**
  * What the ledger keeps of a game the store names. A game may not carry its teams.
  * @param {Pick<import("./identity-documents.js").IdentityPolicy, "readGameFacts">} policy

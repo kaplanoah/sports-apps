@@ -76,7 +76,8 @@ test("a native record that matches no former record, or not confidently, takes a
     { vendorId: "first-of-two", facts: FORMER_GAME },
     { vendorId: "second-of-two", facts: { ...FORMER_GAME, start: "2026-06-01T17:00:00Z" } },
   ]);
-  for (const id of [...players.values(), ...games.values()]) assert.ok(isMintedId(id[0] === "g" ? "game" : "player", id));
+  for (const id of [...players.values(), ...games.values()])
+    assert.ok(isMintedId(id[0] === "g" ? "game" : "player", id));
   assert.notEqual(players.get("other-birthdate"), PLAYER);
   assert.ok(![...games.values()].includes(GAME));
 });
@@ -86,7 +87,9 @@ test("a former record the native vendor already names is never taken by another 
   const lookup = createLookup(ctx.storage);
   await saveFormerRecords(lookup);
   const first = await lookup.nameStoreIds("player", [{ vendorId: "first", facts: FORMER_PLAYER }]);
-  const second = await lookup.nameStoreIds("player", [{ vendorId: "second", facts: FORMER_PLAYER }]);
+  const second = await lookup.nameStoreIds("player", [
+    { vendorId: "second", facts: FORMER_PLAYER },
+  ]);
   assert.equal(first.get("first"), PLAYER);
   assert.notEqual(second.get("second"), PLAYER);
 });

@@ -22,6 +22,7 @@ import {
 import { isMintedId } from "../shared/page/store-path.js";
 import { createDurableObjectContext } from "./durable-object-context.js";
 import { createGame, nameStoredGameId } from "./identity-fixtures.js";
+import { LEAGUE, LeagueStore } from "./league-store.js";
 
 function createMeasuredContext() {
   const context = createDurableObjectContext();
@@ -76,27 +77,53 @@ function createMeasuredContext() {
   };
 }
 
-function createSavedNetworkMonth() {
-  return {
-    edition: 1,
-    data: {
-      events: [
-        {
-          id: "espn-event",
-          date: "2026-06-01T18:00:00Z",
-          competitions: [
-            {
-              competitors: [
-                { id: "9", homeAway: "away" },
-                { id: "17", homeAway: "home" },
-              ],
-            },
-          ],
-        },
-      ],
+const PLAYER_FACTS = { firstName: "Alex", lastName: "Jones", number: "7" };
+
+/**
+ * A player other than PLAYER_FACTS's, named in letters alone, since a name's digits never tell
+ * players apart.
+ * @param {number} index
+ */
+const createOtherPlayerFacts = (index) => ({
+  ...PLAYER_FACTS,
+  firstName: `Alex${[...String(index)].map((digit) => "abcdefghij"[Number(digit)]).join("")}`,
+});
+
+/**
+ * A box score the store kept before its identities were checked, naming a player by ESPN's ID alone.
+ * @param {Map<string, any>} stored
+ * @param {string} [gameId]
+ * @param {object} [espnIdentity]
+ */
+function saveEspnPlayerSource(
+  stored,
+  gameId = "1022600001",
+  espnIdentity = { id: "espn-player", facts: PLAYER_FACTS },
+) {
+  stored.set(`games/${gameId}`, {
+    boxScore: {
+      id: gameId,
+      season: 2026,
+      state: "final",
+      period: 4,
+      away: { team: "NYL", players: [{ id: null, espnIdentity }] },
     },
-  };
+  });
 }
+
+/**
+ * A player the league's own ID names.
+ * @param {string} id
+ * @param {object} [facts]
+ */
+const createNativePlayer = (id, facts = PLAYER_FACTS) => ({
+  type: "player",
+  vendor: "league",
+  vendorId: id,
+  internalId: id,
+  evidence: { method: "existing-id" },
+  facts: { season: 2026, team: "NYL", ...facts },
+});
 
 async function finishBackfill(store, limit = 1000) {
   for (let step = 0; step < limit; step += 1) {
@@ -172,36 +199,29 @@ test("a concurrent writer's content and IDs survive and the interrupted pass ver
 
 test("candidate pages must be complete and record slices retain every competing vendor record", async () => {
   const harness = createMeasuredContext();
-  const store = new WnbaStore(harness.ctx, {}, harness.options);
-  const observations = Array.from({ length: 60 }, (_, index) => ({
-    type: "game",
-    vendor: "wnba",
-    vendorId: String(index),
-    internalId: String(index),
-    evidence: { method: "existing-id" },
-    facts: {
-      season: 2026,
-      away: index === 0 || index === 59 ? "NYL" : "SEA",
-      home: "LVA",
-      start: "2026-06-01T18:00:00Z",
-    },
-  }));
+  const store = new LeagueStore(harness.ctx, {}, harness.options);
+  const observations = Array.from({ length: 60 }, (_, index) =>
+    createNativePlayer(
+      String(index),
+      index === 0 || index === 59 ? PLAYER_FACTS : createOtherPlayerFacts(index),
+    ),
+  );
   await store.identities.lookup.save(observations);
-  harness.stored.set("feed:networks:202606", createSavedNetworkMonth());
+  saveEspnPlayerSource(harness.stored);
   const list = harness.ctx.storage.list;
   const examined = new Set();
   harness.ctx.storage.list = async (options) => {
     const entries = await list(options);
-    if (options.prefix === "identity:entity:wnba:game:")
+    if (options.prefix === "identity:entity:league:player:")
       for (const key of entries.keys()) examined.add(key);
     return entries;
   };
   await finishBackfill(store);
   assert.equal(examined.size, observations.length);
-  assert.equal(await store.identities.lookup.read("game", "espn", "espn-event"), null);
+  assert.equal(await store.identities.lookup.read("player", "espn", "espn-player"), null);
   assert.equal((await store.identities.readStatus()).unmatched, 1);
 
-  const lookup = createIdentityLookup(createDurableObjectContext().ctx.storage, "wnba");
+  const lookup = createIdentityLookup(createDurableObjectContext().ctx.storage, "league");
   const records = ["first", "second"].map((id) => ({
     id,
     away: "NYL",
@@ -225,40 +245,21 @@ test("candidate pages must be complete and record slices retain every competing 
 
 test("a candidate scan restarts on changed native evidence before any vendor association is saved", async () => {
   const harness = createMeasuredContext();
-  const store = new WnbaStore(harness.ctx, {}, harness.options);
+  const store = new LeagueStore(harness.ctx, {}, harness.options);
   await store.identities.lookup.save(
-    Array.from({ length: 50 }, (_, index) => ({
-      type: "game",
-      vendor: "wnba",
-      vendorId: String(index),
-      internalId: String(index),
-      evidence: { method: "existing-id" },
-      facts: {
-        season: 2026,
-        away: index === 0 ? "NYL" : "SEA",
-        home: "LVA",
-        start: "2026-06-01T18:00:00Z",
-      },
-    })),
+    Array.from({ length: 50 }, (_, index) =>
+      createNativePlayer(String(index), index === 0 ? PLAYER_FACTS : createOtherPlayerFacts(index)),
+    ),
   );
-  harness.stored.set("feed:networks:202606", createSavedNetworkMonth());
+  saveEspnPlayerSource(harness.stored);
   for (let step = 0; step < 20; step += 1) {
     await store.identities.backfill(store.docs);
     if (harness.stored.get("identity:backfill").pending?.stage === "candidates") break;
   }
   assert.equal(harness.stored.get("identity:backfill").pending.stage, "candidates");
-  await store.identities.lookup.save([
-    {
-      type: "game",
-      vendor: "wnba",
-      vendorId: "late",
-      internalId: "late",
-      evidence: { method: "existing-id" },
-      facts: { season: 2026, away: "NYL", home: "LVA", start: "2026-06-01T18:00:00Z" },
-    },
-  ]);
+  await store.identities.lookup.save([createNativePlayer("late")]);
   await finishBackfill(store);
-  assert.equal(await store.identities.lookup.read("game", "espn", "espn-event"), null);
+  assert.equal(await store.identities.lookup.read("player", "espn", "espn-player"), null);
   assert.equal((await store.identities.readStatus()).unmatched, 1);
 });
 
@@ -303,13 +304,7 @@ test("unrelated releases preserve current coverage while an older identity write
     const Store = createSeasonStore({
       identity: { ...identityPolicy, storeIdMode: undefined },
       release,
-      createLoadSnapshot: () => async () => ({ season: 2026 }),
-      loadCurrentSnapshot: async () => ({ season: 2026 }),
-      readUpdates: async () => null,
-      saveSnapshot: async () => {},
-      describeSnapshotStatus: () => ({}),
-      choosePollDelay: () => 60_000,
-      listNotifications: () => [],
+      ...LEAGUE,
     });
     const store = new Store(harness.ctx, {}, { ...harness.options, now: () => 0 });
     await Promise.all(harness.blocked.splice(0));
@@ -332,9 +327,9 @@ test("unrelated releases preserve current coverage while an older identity write
 
 test("a source with hundreds of vendor references is checked in bounded slices", async () => {
   const harness = createMeasuredContext();
-  const store = new WnbaStore(harness.ctx, {}, harness.options);
+  const store = new LeagueStore(harness.ctx, {}, harness.options);
   await store.docs.write("games/1022600001", createGame("1022600001"));
-  const key = "identity:entity:wnba:game:1022600001";
+  const key = "identity:entity:league:game:1022600001";
   const entry = harness.stored.get(key);
   for (let index = 0; index < 200; index += 1)
     entry.vendors[`example-${index}`] = `missing-${index}`;
@@ -421,8 +416,10 @@ test("an obsolete continuation cannot overwrite a checkpoint committed by anothe
 test("a facts publication racing a live writer cannot replace that writer's newer document", async () => {
   const harness = createMeasuredContext();
   const key = "games/1022600001";
-  harness.stored.set(key, { boxScore: { id: "1022600001", state: "final", period: 4 } });
-  const store = new WnbaStore(harness.ctx, {}, harness.options);
+  harness.stored.set(key, {
+    boxScore: { id: "1022600001", season: 2026, state: "final", period: 4 },
+  });
+  const store = new LeagueStore(harness.ctx, {}, harness.options);
   let begin;
   let release;
   const began = new Promise((resolve) => {
@@ -439,7 +436,10 @@ test("a facts publication racing a live writer cannot replace that writer's newe
   };
   const pending = store.identities.backfill(store.docs);
   await began;
-  const newer = { boxScore: { id: "1022600001", state: "final", period: 5 }, kept: "live writer" };
+  const newer = {
+    boxScore: { id: "1022600001", season: 2026, state: "final", period: 5 },
+    kept: "live writer",
+  };
   harness.stored.set(key, newer);
   release();
   await pending;
@@ -453,7 +453,7 @@ test("a facts publication racing a live writer cannot replace that writer's newe
 
 test("a cancelled generation cannot publish after waiting for its checkpoint transaction", async () => {
   const harness = createMeasuredContext();
-  const store = new WnbaStore(harness.ctx, {}, harness.options);
+  const store = new LeagueStore(harness.ctx, {}, harness.options);
   const transaction = harness.ctx.storage.transaction;
   let begin;
   let release;
@@ -487,29 +487,18 @@ test("a cancelled generation cannot publish after waiting for its checkpoint tra
 
 test("oversized candidate checkpoints remain errors instead of matching a truncated evidence set", async () => {
   const harness = createMeasuredContext();
-  const store = new WnbaStore(harness.ctx, {}, harness.options);
+  const store = new LeagueStore(harness.ctx, {}, harness.options);
   await store.identities.lookup.save(
-    Array.from({ length: 100 }, (_, index) => ({
-      type: "game",
-      vendor: "wnba",
-      vendorId: String(index),
-      internalId: String(index),
-      evidence: { method: "existing-id" },
-      facts: {
-        season: 2026,
-        away: "NYL",
-        home: "LVA",
-        start: "2026-06-01T18:00:00Z",
-        extra: "x".repeat(6000),
-      },
-    })),
+    Array.from({ length: 100 }, (_, index) =>
+      createNativePlayer(String(index), { ...PLAYER_FACTS, extra: "x".repeat(6000) }),
+    ),
   );
-  harness.stored.set("feed:networks:202606", createSavedNetworkMonth());
+  saveEspnPlayerSource(harness.stored);
   await finishBackfill(store);
   const status = await store.identities.readStatus();
   assert.equal(status.errors, 1);
   assert.equal(status.checks.verified, false);
-  assert.equal(await store.identities.lookup.read("game", "espn", "espn-event"), null);
+  assert.equal(await store.identities.lookup.read("player", "espn", "espn-player"), null);
   assert.ok(!JSON.stringify(status).includes("x".repeat(100)));
   assert.equal(harness.calls.vendor, 0);
 });
@@ -517,7 +506,7 @@ test("oversized candidate checkpoints remain errors instead of matching a trunca
 for (const cached of [false, true]) {
   test(`${cached ? "cached" : "canonical"} player evidence survives a failed documents pass until facts-pass reconciliation succeeds`, async () => {
     const harness = createMeasuredContext();
-    const store = new WnbaStore(harness.ctx, {}, harness.options);
+    const store = new LeagueStore(harness.ctx, {}, harness.options);
     await store.docs.write("rosters/2026-NYL", {
       season: 2026,
       team: "NYL",
@@ -525,6 +514,7 @@ for (const cached of [false, true]) {
     });
     const box = {
       id: "1022600001",
+      season: 2026,
       state: "final",
       period: 4,
       away: {
@@ -555,7 +545,7 @@ for (const cached of [false, true]) {
         callback({
           ...inner,
           get: async (path) => {
-            if (path === "identity:entity:wnba:game:1022600001")
+            if (path === "identity:entity:league:game:1022600001")
               throw new Error("Temporary game identity failure");
             return inner.get(path);
           },
@@ -582,18 +572,9 @@ for (const cached of [false, true]) {
 
 test("native evidence changing after lookup begins cannot commit a stale confident association", async () => {
   const harness = createMeasuredContext();
-  const store = new WnbaStore(harness.ctx, {}, harness.options);
-  await store.identities.lookup.save([
-    {
-      type: "game",
-      vendor: "wnba",
-      vendorId: "native",
-      internalId: "native",
-      evidence: { method: "existing-id" },
-      facts: { season: 2026, away: "NYL", home: "LVA", start: "2026-06-01T18:00:00Z" },
-    },
-  ]);
-  harness.stored.set("feed:networks:202606", createSavedNetworkMonth());
+  const store = new LeagueStore(harness.ctx, {}, harness.options);
+  await store.identities.lookup.save([createNativePlayer("native")]);
+  saveEspnPlayerSource(harness.stored);
   const read = store.identities.lookup.read;
   let begin;
   let release;
@@ -614,48 +595,39 @@ test("native evidence changing after lookup begins cannot commit a stale confide
   };
   const pending = finishBackfill(store);
   await began;
-  await store.identities.lookup.save([
-    {
-      type: "game",
-      vendor: "wnba",
-      vendorId: "competing",
-      internalId: "competing",
-      evidence: { method: "existing-id" },
-      facts: { season: 2026, away: "NYL", home: "LVA", start: "2026-06-01T18:00:00Z" },
-    },
-  ]);
+  await store.identities.lookup.save([createNativePlayer("competing")]);
   release();
   await pending;
-  assert.equal(await store.identities.lookup.read("game", "espn", "espn-event"), null);
+  assert.equal(await store.identities.lookup.read("player", "espn", "espn-player"), null);
   assert.equal((await store.identities.readStatus()).unmatched, 1);
   assert.equal((await store.identities.readStatus()).checks.verified, true);
 });
 
-test("empty and rejected retained months never scan the native game ledger", async () => {
-  for (const data of [null, { events: [] }, { events: [null] }]) {
+test("documents naming no usable ESPN player never scan the native player ledger", async () => {
+  for (const espnIdentity of [null, { id: null, facts: PLAYER_FACTS }]) {
     const harness = createMeasuredContext();
-    const store = new WnbaStore(harness.ctx, {}, harness.options);
-    harness.stored.set("feed:networks:202606", { edition: 1, data });
+    const store = new LeagueStore(harness.ctx, {}, harness.options);
+    saveEspnPlayerSource(harness.stored, "1022600001", espnIdentity);
     const list = harness.ctx.storage.list;
     let scans = 0;
     harness.ctx.storage.list = async (options) => {
-      if (options.prefix === "identity:entity:wnba:game:") scans += 1;
+      if (options.prefix === "identity:entity:league:player:") scans += 1;
       return list(options);
     };
     await finishBackfill(store);
     assert.equal(scans, 0);
-    assert.equal((await store.identities.readStatus()).errors, data?.events?.[0] === null ? 1 : 0);
+    assert.equal((await store.identities.readStatus()).errors, espnIdentity ? 1 : 0);
   }
 });
 
 test("live matching refreshes cached native candidates changed by another lookup instance", async () => {
   const harness = createMeasuredContext();
-  const store = new WnbaStore(harness.ctx, {}, harness.options);
+  const store = new LeagueStore(harness.ctx, {}, harness.options);
   const facts = { season: 2026, away: "NYL", home: "LVA", start: "2026-06-01T18:00:00Z" };
   await store.identities.lookup.save([
     {
       type: "game",
-      vendor: "wnba",
+      vendor: "league",
       vendorId: "native",
       internalId: "native",
       evidence: { method: "existing-id" },
@@ -664,11 +636,11 @@ test("live matching refreshes cached native candidates changed by another lookup
   ]);
   await store.identities.saveVendorGames([{ ...facts, id: "first-vendor" }]);
   assert.equal(await store.identities.lookup.read("game", "espn", "first-vendor"), "native");
-  const other = createIdentityLookup(harness.ctx.storage, "wnba");
+  const other = createIdentityLookup(harness.ctx.storage, "league");
   await other.save([
     {
       type: "game",
-      vendor: "wnba",
+      vendor: "league",
       vendorId: "competing",
       internalId: "competing",
       evidence: { method: "existing-id" },
@@ -684,11 +656,11 @@ test("live matching refreshes cached native candidates changed by another lookup
 
 test("hot documents and changing native facts cannot restart or starve an active coverage pass", async () => {
   const harness = createMeasuredContext();
-  const store = new WnbaStore(harness.ctx, {}, harness.options);
+  const store = new LeagueStore(harness.ctx, {}, harness.options);
   const key = "seasons/2026";
   await store.docs.write(key, {
     year: 2026,
-    games: Array.from({ length: 90 }, (_, index) => createGame(nameStoredGameId("wnba", index))),
+    games: Array.from({ length: 90 }, (_, index) => createGame(index + 1)),
   });
   let complete = false;
   for (let step = 0; step < 200; step += 1) {
@@ -704,7 +676,7 @@ test("hot documents and changing native facts cannot restart or starve an active
     await store.identities.lookup.save([
       {
         type: "player",
-        vendor: "wnba",
+        vendor: "league",
         vendorId: "live-player",
         internalId: "live-player",
         facts: { number: String(step) },
@@ -720,7 +692,7 @@ test("hot documents and changing native facts cannot restart or starve an active
 test("idle and backed-off audits preserve the allowance for newly invalidated coverage", async () => {
   const harness = createMeasuredContext();
   let now = 0;
-  const store = new WnbaStore(harness.ctx, {}, { ...harness.options, now: () => now });
+  const store = new LeagueStore(harness.ctx, {}, { ...harness.options, now: () => now });
   await finishBackfill(store);
   for (let tick = 0; tick < IDENTITY_WORK_PER_DAY / IDENTITY_WORK_PER_RUN + 10; tick += 1) {
     now += IDENTITY_WORK_INTERVAL_MS;
@@ -739,52 +711,39 @@ test("idle and backed-off audits preserve the allowance for newly invalidated co
 
 test("retained vendor sources share one bounded ledger index and only read their complete candidate groups", async () => {
   const harness = createMeasuredContext();
-  const store = new WnbaStore(harness.ctx, {}, harness.options);
+  const store = new LeagueStore(harness.ctx, {}, harness.options);
   await store.identities.lookup.save(
-    Array.from({ length: 100 }, (_, index) => ({
-      type: "game",
-      vendor: "wnba",
-      vendorId: String(index),
-      internalId: String(index),
-      evidence: { method: "existing-id" },
-      facts: {
-        season: 2026,
-        away: index ? "SEA" : "NYL",
-        home: "LVA",
-        start: "2026-06-01T18:00:00Z",
-      },
-    })),
+    Array.from({ length: 100 }, (_, index) =>
+      createNativePlayer(String(index), index ? createOtherPlayerFacts(index) : PLAYER_FACTS),
+    ),
   );
   for (const key of harness.stored.keys())
     if (key.startsWith("identity:candidate:")) harness.stored.delete(key);
-  for (let month = 1; month <= 12; month += 1)
-    harness.stored.set(
-      `feed:networks:2026${String(month).padStart(2, "0")}`,
-      createSavedNetworkMonth(),
-    );
+  for (let game = 1; game <= 12; game += 1)
+    saveEspnPlayerSource(harness.stored, `10226000${String(game).padStart(2, "0")}`);
   const list = harness.ctx.storage.list;
   let ledgerRows = 0;
   let candidateRows = 0;
   harness.ctx.storage.list = async (options) => {
     const entries = await list(options);
-    if (options.prefix === "identity:entity:wnba:game:") ledgerRows += entries.size;
+    if (options.prefix === "identity:entity:league:player:") ledgerRows += entries.size;
     if (options.prefix.startsWith("identity:candidate:")) candidateRows += entries.size;
     return entries;
   };
   await finishBackfill(store);
   assert.equal(ledgerRows, 100);
   assert.equal(candidateRows, 12);
-  assert.equal(await store.identities.lookup.read("game", "espn", "espn-event"), "0");
+  assert.equal(await store.identities.lookup.read("player", "espn", "espn-player"), "0");
   assert.equal((await store.identities.readStatus()).checks.verified, true);
 });
 
 test("live native facts update cached entries without scanning the full ledger again", async () => {
   const harness = createMeasuredContext();
-  const store = new WnbaStore(harness.ctx, {}, harness.options);
+  const store = new LeagueStore(harness.ctx, {}, harness.options);
   const list = harness.ctx.storage.list;
   let scans = 0;
   harness.ctx.storage.list = async (options) => {
-    if (options.prefix === "identity:entity:wnba:player:") scans += 1;
+    if (options.prefix === "identity:entity:league:player:") scans += 1;
     return list(options);
   };
   for (let number = 1; number <= 5; number += 1) {
@@ -820,7 +779,7 @@ test("live native facts update cached entries without scanning the full ledger a
 for (const cached of [false, true]) {
   test(`${cached ? "cached" : "canonical"} live player reconciliation retries concurrent facts and retains private retry evidence on exhaustion`, async () => {
     const harness = createMeasuredContext();
-    const store = new WnbaStore(harness.ctx, {}, harness.options);
+    const store = new LeagueStore(harness.ctx, {}, harness.options);
     await store.docs.write("rosters/2026-NYL", {
       season: 2026,
       team: "NYL",
@@ -859,10 +818,10 @@ for (const cached of [false, true]) {
     store.identities.lookup.read = async (...args) => {
       if (args[1] === "espn" && changes > 0) {
         changes -= 1;
-        await createIdentityLookup(harness.ctx.storage, "wnba").save([
+        await createIdentityLookup(harness.ctx.storage, "league").save([
           {
             type: "player",
-            vendor: "wnba",
+            vendor: "league",
             vendorId: "other",
             internalId: "other",
             facts: { number: String(number++) },
@@ -891,20 +850,20 @@ for (const cached of [false, true]) {
 
 test("candidate groups move atomically with corrected native facts", async () => {
   const harness = createMeasuredContext();
-  const lookup = createIdentityLookup(harness.ctx.storage, "wnba");
+  const lookup = createIdentityLookup(harness.ctx.storage, "league");
   const facts = { season: 2026, away: "NYL", home: "LVA", start: "2026-06-01T18:00:00Z" };
   const observation = {
     type: "game",
-    vendor: "wnba",
+    vendor: "league",
     vendorId: "native",
     internalId: "native",
     evidence: { method: "existing-id" },
     facts,
   };
   await lookup.save([observation]);
-  const oldPrefix = nameIdentityCandidatePrefix("wnba", "game", facts);
+  const oldPrefix = nameIdentityCandidatePrefix("league", "game", facts);
   const changed = { ...facts, away: "SEA" };
-  const newPrefix = nameIdentityCandidatePrefix("wnba", "game", changed);
+  const newPrefix = nameIdentityCandidatePrefix("league", "game", changed);
   await lookup.save([{ ...observation, facts: changed }]);
   assert.equal((await harness.ctx.storage.list({ prefix: oldPrefix })).size, 0);
   assert.deepEqual(
@@ -930,12 +889,12 @@ test("candidate groups move atomically with corrected native facts", async () =>
 
 test("live game matching retries a concurrent native revision before publishing a vendor link", async () => {
   const harness = createMeasuredContext();
-  const store = new WnbaStore(harness.ctx, {}, harness.options);
+  const store = new LeagueStore(harness.ctx, {}, harness.options);
   const facts = { season: 2026, away: "NYL", home: "LVA", start: "2026-06-01T18:00:00Z" };
   await store.identities.lookup.save([
     {
       type: "game",
-      vendor: "wnba",
+      vendor: "league",
       vendorId: "native",
       internalId: "native",
       facts,
@@ -947,10 +906,10 @@ test("live game matching retries a concurrent native revision before publishing 
   store.identities.lookup.read = async (...args) => {
     if (args[1] === "espn" && !changed) {
       changed = true;
-      await createIdentityLookup(harness.ctx.storage, "wnba").save([
+      await createIdentityLookup(harness.ctx.storage, "league").save([
         {
           type: "player",
-          vendor: "wnba",
+          vendor: "league",
           vendorId: "new",
           internalId: "new",
           facts: { number: "7" },
@@ -968,12 +927,12 @@ test("live game matching retries a concurrent native revision before publishing 
 
 test("retained vendor observations with no native revision finish as unmatched without an empty-scan loop", async () => {
   const harness = createMeasuredContext();
-  const store = new WnbaStore(harness.ctx, {}, harness.options);
-  harness.stored.set("feed:networks:202606", createSavedNetworkMonth());
+  const store = new LeagueStore(harness.ctx, {}, harness.options);
+  saveEspnPlayerSource(harness.stored);
   const get = harness.ctx.storage.get;
   let revisionReads = 0;
   harness.ctx.storage.get = async (key) => {
-    if (key === "identity:facts-revision:wnba" && ++revisionReads > 100)
+    if (key === "identity:facts-revision:league" && ++revisionReads > 100)
       throw new Error("Unbounded empty candidate scan");
     return get(key);
   };
@@ -986,11 +945,11 @@ test("retained vendor observations with no native revision finish as unmatched w
 
 test("an unchanged document consuming an external revision invalidates cached unmatched vendor batches", async () => {
   const harness = createMeasuredContext();
-  const store = new WnbaStore(harness.ctx, {}, harness.options);
+  const store = new LeagueStore(harness.ctx, {}, harness.options);
   const record = { id: "espn-event", away: "NYL", home: "LVA", start: "2026-06-01T18:00:00Z" };
   await store.identities.saveVendorGames([record]);
   assert.equal((await store.identities.readStatus()).unmatched, 1);
-  const other = new WnbaStore(harness.ctx, {}, harness.options);
+  const other = new LeagueStore(harness.ctx, {}, harness.options);
   await other.docs.write("games/1022600001", createGame("1022600001"));
   await store.docs.write("games/1022600001", createGame("1022600001"));
   await store.identities.saveVendorGames([record]);
@@ -1001,7 +960,7 @@ test("an unchanged document consuming an external revision invalidates cached un
 for (const newerFailure of [false, true]) {
   test(`${newerFailure ? "a newer failure" : "an unrelated lead write"} cannot discard player retry evidence before its own reconciliation`, async () => {
     const harness = createMeasuredContext();
-    const store = new WnbaStore(harness.ctx, {}, harness.options);
+    const store = new LeagueStore(harness.ctx, {}, harness.options);
     const key = "games/1022600001";
     await store.docs.write("rosters/2026-NYL", {
       season: 2026,
@@ -1049,7 +1008,7 @@ for (const newerFailure of [false, true]) {
 
 test("a new retained-player batch restarts matching slices without losing its unprocessed records", async () => {
   const harness = createMeasuredContext();
-  const store = new WnbaStore(harness.ctx, {}, harness.options);
+  const store = new LeagueStore(harness.ctx, {}, harness.options);
   const key = "job:details:detail-answer:/player?id=kept&season=2026";
   const retryKey = `identity:retry:${encodeURIComponent(key)}`;
   const records = (prefix) =>
@@ -1083,7 +1042,7 @@ test("a new retained-player batch restarts matching slices without losing its un
 
 test("unrelated changes to a hot cached document preserve complete candidate-group progress", async () => {
   const harness = createMeasuredContext();
-  const store = new WnbaStore(harness.ctx, {}, harness.options);
+  const store = new LeagueStore(harness.ctx, {}, harness.options);
   const key = "job:details:detail-answer:/box-score?id=kept&season=2026";
   const retryKey = `identity:retry:${encodeURIComponent(key)}`;
   const records = Array.from({ length: 60 }, (_, index) => ({
@@ -1114,11 +1073,11 @@ test("unrelated changes to a hot cached document preserve complete candidate-gro
 
 test("the mapping audit skips derived candidate entries rather than charging every indexed row", async () => {
   const harness = createMeasuredContext();
-  const store = new WnbaStore(harness.ctx, {}, harness.options);
+  const store = new LeagueStore(harness.ctx, {}, harness.options);
   await store.identities.lookup.save(
     Array.from({ length: 200 }, (_, index) => ({
       type: "game",
-      vendor: "wnba",
+      vendor: "league",
       vendorId: String(index),
       internalId: String(index),
       facts: { season: 2026 },
@@ -1141,10 +1100,10 @@ test("the mapping audit skips derived candidate entries rather than charging eve
 
 test("unchanged native registrations read no derived candidate keys", async () => {
   const harness = createMeasuredContext();
-  const lookup = createIdentityLookup(harness.ctx.storage, "wnba");
+  const lookup = createIdentityLookup(harness.ctx.storage, "league");
   const observations = Array.from({ length: 200 }, (_, index) => ({
     type: "game",
-    vendor: "wnba",
+    vendor: "league",
     vendorId: String(index),
     internalId: String(index),
     facts: { season: 2026, away: "NYL", home: "LVA", start: "2026-06-01T18:00:00Z" },
@@ -1214,7 +1173,7 @@ for (const cached of [false, true]) {
 
 test("one paced recovery slice scans failed sources only once", async () => {
   const harness = createMeasuredContext();
-  const store = new WnbaStore(harness.ctx, {}, { ...harness.options, now: () => 0 });
+  const store = new LeagueStore(harness.ctx, {}, { ...harness.options, now: () => 0 });
   const key = "players/2026-44";
   await store.docs.write(key, { id: "44", season: 2026, firstName: "Alex" });
   await finishBackfill(store);
@@ -1230,30 +1189,24 @@ test("one paced recovery slice scans failed sources only once", async () => {
   assert.equal(harness.stored.get("identity:work").used, IDENTITY_WORK_PER_RUN);
 });
 
-for (const live of [false, true]) {
-  test(`${live ? "live matching" : "backfill"} excludes a vendor-only game from native candidate groups`, async () => {
-    const harness = createMeasuredContext();
-    const store = new WnbaStore(harness.ctx, {}, harness.options);
-    const facts = { season: 2026, away: "NYL", home: "LVA", start: "2026-06-01T18:00:00Z" };
-    await store.identities.lookup.save([
-      {
-        type: "game",
-        vendor: "balldontlie",
-        vendorId: "foreign",
-        internalId: "foreign",
-        facts,
-        evidence: { method: "existing-id" },
-      },
-    ]);
-    if (live) await store.identities.saveVendorGames([{ ...facts, id: "espn-event" }]);
-    else {
-      harness.stored.set("feed:networks:202606", createSavedNetworkMonth());
-      await finishBackfill(store);
-    }
-    assert.equal(await store.identities.lookup.read("game", "espn", "espn-event"), null);
-    assert.equal((await store.identities.readStatus()).unmatched, 1);
-  });
-}
+test("live matching excludes a vendor-only game from native candidate groups", async () => {
+  const harness = createMeasuredContext();
+  const store = new LeagueStore(harness.ctx, {}, harness.options);
+  const facts = { season: 2026, away: "NYL", home: "LVA", start: "2026-06-01T18:00:00Z" };
+  await store.identities.lookup.save([
+    {
+      type: "game",
+      vendor: "balldontlie",
+      vendorId: "foreign",
+      internalId: "foreign",
+      facts,
+      evidence: { method: "existing-id" },
+    },
+  ]);
+  await store.identities.saveVendorGames([{ ...facts, id: "espn-event" }]);
+  assert.equal(await store.identities.lookup.read("game", "espn", "espn-event"), null);
+  assert.equal((await store.identities.readStatus()).unmatched, 1);
+});
 
 /**
  * A WNBA store over a season, which starts before its backfill and again once the refusal it met then

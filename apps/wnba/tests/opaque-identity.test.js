@@ -16,17 +16,29 @@ import {
 import {
   OPAQUE_GAMES,
   OPAQUE_PLAYER,
-  describeLeagueObservations,
+  describeLedgerObservations,
   describeEspnIdentities,
 } from "./opaque-identity-fixtures.js";
 
 async function createMappedGames() {
   const { ctx, stored } = createDurableObjectContext();
   const identities = createIdentityDocuments(ctx.storage, identityPolicy);
-  await identities.lookup.save(describeLeagueObservations());
-  await identities.saveVendorGames(describeEspnIdentities());
+  await identities.lookup.save(describeLedgerObservations());
   return { ctx, stored, identities };
 }
+
+/** @param {any} identities @param {(typeof OPAQUE_GAMES)[number]} game */
+const disputeEspnAssociation = (identities, game) =>
+  identities.lookup.save([
+    {
+      type: "game",
+      internalId: game.id,
+      vendor: "espn",
+      vendorId: game.espnId,
+      disputed: true,
+      evidence: { method: "existing-id" },
+    },
+  ]);
 
 /** @param {ReturnType<typeof createRequestBudget>} budget @param {any} identityLookup */
 const createReader = (budget, identityLookup) =>
@@ -39,21 +51,26 @@ const createSummaryBudget = (requests, limit) =>
     return Response.json({ source: "fixture-summary" });
   }, limit);
 
-test("opaque WNBA mappings keep explicit facts and different league and ESPN identifiers", async () => {
+test("opaque WNBA records keep explicit facts under minted IDs that ESPN's and the league's former IDs name", async () => {
   const { identities } = await createMappedGames();
   for (const game of OPAQUE_GAMES) {
     assert.notEqual(game.id, game.leagueId);
     assert.notEqual(game.id, game.espnId);
-    assert.equal(await identities.lookup.read("game", "wnba", game.leagueId), game.id);
     assert.equal(await identities.lookup.read("game", "espn", game.espnId), game.id);
+    assert.equal(await identities.lookup.read("game", "wnba", game.leagueId), game.id);
     const entry = await identities.lookup.readEntry("game", game.id);
     assert.deepEqual(entry.facts, game.facts);
-    assert.deepEqual(entry.vendors, { wnba: game.leagueId, espn: game.espnId });
+    assert.deepEqual(entry.vendors, { espn: game.espnId, wnba: game.leagueId });
   }
-  assert.equal(
-    await identities.lookup.read("player", "wnba", OPAQUE_PLAYER.leagueId),
-    OPAQUE_PLAYER.id,
-  );
+  for (const vendorId of [OPAQUE_PLAYER.espnId, OPAQUE_PLAYER.leagueId])
+    assert.equal(
+      await identities.lookup.read(
+        "player",
+        vendorId === OPAQUE_PLAYER.espnId ? "espn" : "wnba",
+        vendorId,
+      ),
+      OPAQUE_PLAYER.id,
+    );
 });
 
 test("the summary reader names each opaque game's ESPN event from the ledger, reading no scoreboard", async () => {
@@ -72,22 +89,27 @@ test("the summary reader names each opaque game's ESPN event from the ledger, re
   assert.equal(budget.remaining(), 0);
 });
 
-test("a partial vendor identity batch leaves other saved opaque matches and facts intact", async () => {
-  const { ctx } = await createMappedGames();
-  const identities = createIdentityDocuments(ctx.storage, identityPolicy);
-  await identities.saveVendorGames([describeEspnIdentities()[1]]);
-  for (const game of OPAQUE_GAMES) {
-    assert.equal(await identities.lookup.read("game", "espn", game.espnId), game.id);
-    assert.equal(await identities.lookup.readVendorId("game", "espn", game.id), game.espnId);
-    assert.deepEqual((await identities.lookup.readEntry("game", game.id)).facts, game.facts);
+test("ESPN's game identities add no second association, problem or record to a mapped or cold WNBA store", async () => {
+  const createColdStore = async () => createDurableObjectContext();
+  for (const createStore of [createMappedGames, createColdStore]) {
+    const { ctx, stored } = await createStore();
+    const before = structuredClone([...stored]);
+    const identities = createIdentityDocuments(ctx.storage, identityPolicy);
+    await identities.saveVendorGames([
+      describeEspnIdentities()[0],
+      { ...describeEspnIdentities()[1], home: "NYL" },
+    ]);
+    assert.deepEqual([...stored], before);
+    const status = await identities.readStatus();
+    assert.equal(status.unmatched, 0);
+    assert.equal(status.disputed, 0);
   }
 });
 
-test("contradictory ESPN evidence preserves the saved opaque match while recording its dispute", async () => {
-  const { ctx } = await createMappedGames();
+test("a disputed ESPN association keeps its opaque match and facts while recording its dispute", async () => {
+  const { identities } = await createMappedGames();
   const [game] = OPAQUE_GAMES;
-  const identities = createIdentityDocuments(ctx.storage, identityPolicy);
-  await identities.saveVendorGames([{ ...describeEspnIdentities()[0], home: "NYL" }]);
+  await disputeEspnAssociation(identities, game);
   assert.equal(await identities.lookup.read("game", "espn", game.espnId), game.id);
   const entry = await identities.lookup.readEntry("game", game.id);
   assert.equal(entry.vendors.espn, game.espnId);
@@ -104,10 +126,10 @@ test("strict WNBA eligibility stays quarantined through an agreeing replay and r
   const [game] = OPAQUE_GAMES;
   const original = await identities.lookup.readEligible("game", "espn", game.espnId);
   assert.ok(original);
-  await identities.saveVendorGames([{ ...describeEspnIdentities()[0], home: "NYL" }]);
+  await disputeEspnAssociation(identities, game);
   assert.equal(await identities.lookup.readEligible("game", "espn", game.espnId), null);
   const restarted = createIdentityDocuments(ctx.storage, identityPolicy);
-  await restarted.saveVendorGames([describeEspnIdentities()[0]]);
+  await restarted.lookup.save(describeLedgerObservations());
   assert.equal(await restarted.lookup.readEligible("game", "espn", game.espnId), null);
   assert.equal((await restarted.lookup.readStatus()).disputed, 1);
   await restarted.lookup.save([
@@ -155,7 +177,7 @@ test("an exhausted store request budget stops an opaque summary read without los
 test("the summary reader finds a game on its day's scoreboard while the ledger holds no eligible ESPN event for it", async () => {
   const { identities } = await createMappedGames();
   const [game] = OPAQUE_GAMES;
-  await identities.saveVendorGames([{ ...describeEspnIdentities()[0], home: "NYL" }]);
+  await disputeEspnAssociation(identities, game);
   const unlisted = { id: "g_000000000000", ...OPAQUE_GAMES[1].facts };
   for (const asked of [{ id: game.id, ...game.facts }, unlisted]) {
     const requests = [];
@@ -163,19 +185,6 @@ test("the summary reader finds a game on its day's scoreboard while the ledger h
     await reader.fetchSummary(asked);
     assert.deepEqual(requests, [nameScoreboardRequest(asked.start)]);
   }
-});
-
-test("a cold WNBA store does not invent a league game or ESPN association from an ESPN identity", async () => {
-  const { ctx } = createDurableObjectContext();
-  const identities = createIdentityDocuments(ctx.storage, identityPolicy);
-  await identities.saveVendorGames(describeEspnIdentities());
-  for (const game of OPAQUE_GAMES) {
-    assert.equal(await identities.lookup.read("game", "espn", game.espnId), null);
-    assert.equal(await identities.lookup.readVendorId("game", "espn", game.id), undefined);
-  }
-  const status = await identities.readStatus();
-  assert.equal(status.games, 0);
-  assert.equal(status.unmatched, OPAQUE_GAMES.length);
 });
 
 test("opaque WNBA mapping reads remain scoped to league, vendor and entity type", async () => {
