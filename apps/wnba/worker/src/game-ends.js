@@ -2,7 +2,7 @@ import { isSameJson } from "#shared/compare.js";
 import { createMemoryStorage } from "../../../../shared/worker/feed-keeper.js";
 import { renameKeys } from "../../../../shared/worker/identity-migration.js";
 
-// When each game ended, to the second. The league's feeds don't say, so a game seen live and then
+// When each game ended, to the second. A scoreboard doesn't say, so a game seen live and then
 // final is looked up in ESPN's summary, which logs the time of its last play once ESPN has caught
 // up. Until then it's asked again every few minutes, for a while. Which games were live, and what
 // ESPN said, go in `storage`, since a Durable Object leaves memory between updates.
