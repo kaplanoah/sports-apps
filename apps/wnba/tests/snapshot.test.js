@@ -3,6 +3,8 @@ import assert from "node:assert/strict";
 import { wnba } from "../worker/src/espn-season.js";
 import { TEAMS } from "../page/js/teams.js";
 import { rewindSeason, SEASON } from "./espn-fake.js";
+import { AFTERNOON_NOW, readAfternoonSeason, readWholeSeason } from "./season-fixtures.js";
+import { BasketballSnapshot, validateSportsData } from "../../../shared/worker/sports-schema.js";
 
 const { buildSnapshot, choosePollDelay, readEspnSeason } = wnba;
 /** @param {any} answers @param {any[] | undefined} saved */
@@ -125,7 +127,10 @@ test("a team's nearest games come from its whole season, regular season and all,
 });
 
 test("the Commissioner's Cup final counts among a team's nearest games, where the preseason and the All-Star Game never do", () => {
-  const snapshot = buildSeason({ months: Object.values(rewindSeason(AFTER_CUP_FINAL)) }, { now: AFTER_CUP_FINAL });
+  const snapshot = buildSeason(
+    { months: Object.values(rewindSeason(AFTER_CUP_FINAL)) },
+    { now: AFTER_CUP_FINAL },
+  );
   const nearest = new Set(listIds(snapshot.nearestGames));
   const cupFinal = snapshot.nearestGames.find((game) => game.id === nameGameId(CUP_FINAL));
   assert.equal(cupFinal?.isCupFinal, true);
@@ -191,6 +196,37 @@ test("every game the season lists carries the season", () => {
   const listed = [...snapshot.schedule, ...snapshot.games, ...snapshot.nearestGames];
   assert.ok(listed.length);
   assert.ok(listed.every((game) => game.season === 2026));
+});
+
+/**
+ * Each field a record's lists' items hold, by list, as a path like "games.away.team".
+ * @param {any} record
+ */
+function listFields(record) {
+  const fields = new Set();
+  /** @param {any} value @param {string} path */
+  const visit = (value, path) => {
+    if (Array.isArray(value)) value.forEach((item) => visit(item, path));
+    else if (value && typeof value === "object")
+      for (const [name, part] of Object.entries(value)) {
+        fields.add(`${path}${name}`);
+        visit(part, `${path}${name}.`);
+      }
+  };
+  visit(record, "");
+  return fields;
+}
+
+test("the record the page's tests read is one the season's snapshot could write", () => {
+  const now = Date.parse(AFTERNOON_NOW);
+  const fresh = listFields(buildSeason({ months: Object.values(rewindSeason(now)) }, { now }));
+  for (const record of [readAfternoonSeason(), readWholeSeason()]) {
+    assert.doesNotThrow(() => validateSportsData(BasketballSnapshot, record));
+    assert.deepEqual(
+      [...listFields(record)].filter((field) => !fresh.has(field)),
+      [],
+    );
+  }
 });
 
 /** @param {number} period @param {string | null} clock */
