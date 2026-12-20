@@ -479,10 +479,13 @@ test("every game is one height, with each piece at its own offset from the row's
 }) => {
   await page.setViewportSize(PHONE);
   await openWildCardDay(page);
-  const [height, side, label, headline, status] = await Promise.all(
-    ["height", "side", "label", "headline", "status"].map((piece) =>
-      readToken(page, piece === "height" ? "--game-row-height" : `--game-${piece}-offset`),
-    ),
+  const [height, label, headline, status] = await Promise.all(
+    [
+      "--game-row-height",
+      "--game-label-offset",
+      "--game-headline-offset",
+      "--game-status-offset",
+    ].map((token) => readToken(page, token)),
   );
   const rows = page.locator("#seasonGames .game-day.is-today .game-row");
   for (const row of await rows.all()) expect((await row.boundingBox()).height).toBe(height);
@@ -494,7 +497,7 @@ test("every game is one height, with each piece at its own offset from the row's
     ".game-score",
     ".game-status",
   ]);
-  for (const [index, expected] of [side, label, headline, status].entries())
+  for (const [index, expected] of [0, label, headline, status].entries())
     expect(offsets[index]).toBeCloseTo(expected, 1);
   const upcoming = rows.filter({ has: page.locator(".game-time") }).first();
   expect((await measureOffsets(upcoming, [".game-time"]))[0]).toBeCloseTo(headline, 1);
