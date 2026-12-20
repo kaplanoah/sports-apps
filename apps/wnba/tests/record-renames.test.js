@@ -2,7 +2,7 @@ import { readFileSync } from "node:fs";
 import test from "node:test";
 import assert from "node:assert/strict";
 import { REQUESTS } from "../worker/src/adapters/wnba.js";
-import { nameBoxScoreRequest } from "../worker/src/adapters/box-score.js";
+import { nameScoreboardRequest, nameSummaryRequest } from "../worker/src/adapters/lead.js";
 import { nameHighlightsKey } from "../worker/src/adapters/highlights.js";
 import { RETIRED_MATCHES } from "../worker/src/game-details-updater.js";
 import { GAME_ENDS_KEY } from "../worker/src/game-ends.js";
@@ -11,6 +11,7 @@ import { identityPolicy } from "../worker/src/identity-policy.js";
 import { WNBA_RECORD_RENAMES } from "../worker/src/record-renames.js";
 import { nameGameDetailsKey } from "../worker/src/store-docs.js";
 import { SeasonStore } from "../worker/src/store.js";
+import { ESPN_BOX_SCORES } from "./espn-box-score-fixtures.js";
 import { listPlayerAnswers } from "./player-fixtures.js";
 import { createDurableObjectContext } from "../../../tests/durable-object-context.js";
 import {
@@ -53,7 +54,10 @@ const FEEDS = {
   [REQUESTS.bracket(afternoon.season)]: afternoon.responses.bracket,
   [REQUESTS.standings(afternoon.season)]: afternoon.responses.standings,
   ...Object.fromEntries(
-    Object.entries(games.boxScores).map(([id, answer]) => [nameBoxScoreRequest(id), answer]),
+    Object.values(ESPN_BOX_SCORES.games).flatMap(({ game, eventId, scoreboard, summary }) => [
+      [nameScoreboardRequest(game.start), scoreboard],
+      [nameSummaryRequest(eventId), summary],
+    ]),
   ),
 };
 
@@ -78,11 +82,11 @@ async function buildStore(mode) {
 }
 
 /**
- * The recorded box scores' games, those whose details the store kept first.
+ * The games ESPN's recorded summaries are of, those whose details the store kept first.
  * @param {Map<string, any>} stored
  */
 const listGameIdsByDetails = (stored) =>
-  Object.keys(games.boxScores).sort(
+  Object.keys(ESPN_BOX_SCORES.games).sort(
     (first, second) =>
       Number(stored.has(nameGameDetailsKey(second))) -
       Number(stored.has(nameGameDetailsKey(first))),

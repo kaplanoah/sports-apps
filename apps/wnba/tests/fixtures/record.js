@@ -1,11 +1,9 @@
 import fs from "node:fs";
 import path from "node:path";
 import { REQUESTS } from "../../worker/src/adapters/wnba.js";
-import { nameBoxScoreRequest } from "../../worker/src/adapters/box-score.js";
 import { FEED_HEADERS } from "../../worker/src/wnba.js";
 
-// Records what the game sheet reads from the league: the box scores of the games named, and the
-// season's schedule, standings, and player averages.
+// Records the season's schedule and standings from the league.
 
 async function fetchJson(url) {
   const response = await fetch(url, { headers: FEED_HEADERS });
@@ -36,30 +34,28 @@ const trimSchedule = ({ leagueSchedule }) => ({
   },
 });
 
-async function recordFixture(season, name, gameIds) {
+async function recordFixture(season, name) {
   const now = Date.now();
-  const [schedule, standings, ...boxScores] = await Promise.all([
+  const [schedule, standings] = await Promise.all([
     fetchJson(REQUESTS.schedule),
     fetchJson(REQUESTS.standings(season)),
-    ...gameIds.map((id) => fetchJson(nameBoxScoreRequest(id))),
   ]);
   const fixture = {
     season,
     now: new Date(now).toISOString(),
     preview: { schedule: trimSchedule(schedule), standings },
-    boxScores: Object.fromEntries(gameIds.map((id, index) => [id, boxScores[index]])),
   };
   const file = path.join(import.meta.dirname, `${name}.json`);
   fs.writeFileSync(file, JSON.stringify(fixture));
   console.log(`Wrote ${file}`);
 }
 
-const [season, name, ...gameIds] = process.argv.slice(2);
+const [season, name] = process.argv.slice(2);
 if (!season || !name) {
-  console.error("usage: node apps/wnba/tests/fixtures/record.js <season> <name> [game id ...]");
+  console.error("usage: node apps/wnba/tests/fixtures/record.js <season> <name>");
   process.exit(1);
 }
-recordFixture(Number(season), name, gameIds).catch((error) => {
+recordFixture(Number(season), name).catch((error) => {
   console.error(error.message);
   process.exit(1);
 });

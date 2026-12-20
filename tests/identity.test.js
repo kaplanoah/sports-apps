@@ -1,8 +1,6 @@
 import { identityPolicy as wnbaIdentityPolicy } from "../apps/wnba/worker/src/identity-policy.js";
 import { trimNetworkAnswer, readIdentityGames } from "../shared/worker/espn-adapter.js";
 import { normalizeGame as normalizeMlbGame } from "../apps/mlb/worker/src/adapters/feed-games.js";
-import { describeEspnBoxScore } from "../apps/wnba/worker/src/adapters/espn-box-score.js";
-import { readPlayerIndex } from "../apps/wnba/tests/player-fixtures.js";
 import { saveGameAssociations } from "../apps/wnba/tests/game-ledger.js";
 import { RequestBudgetExhausted } from "../shared/worker/request-budget.js";
 import test from "node:test";
@@ -795,45 +793,6 @@ test("backfill records a failed document, advances past it, and never labels inc
     await store.identities.backfill(store.docs);
   assert.equal((await store.identities.readStatus()).errors, 0);
   assert.equal((await store.identities.readStatus()).checks.verified, true);
-});
-
-test("ESPN fallback identities reach the ledger but never stored or served box scores or detail answers", async () => {
-  const { ctx, stored } = createDurableObjectContext();
-  const store = new LeagueStore(ctx, {});
-  const index = readPlayerIndex();
-  const fixture = readIdentityFixture("wnba", "2026-10-29-espn-box-scores");
-  const [id, { summary: original }] = Object.entries(fixture.games)[0];
-  const summary = structuredClone(original);
-  const athlete = summary.boxscore.players[0].statistics[0].athletes[0].athlete;
-  athlete.id = "espn-player";
-  athlete.jersey = "12";
-  athlete.dateOfBirth = "1995-01-02T00:00Z";
-  const box = describeEspnBoxScore(summary, { id, season: 2026, isCupFinal: false }, index);
-  const player =
-    box.away.players.find((row) => row.espnIdentity?.id === athlete.id) ??
-    box.home.players.find((row) => row.espnIdentity?.id === athlete.id);
-  assert.ok(player.id);
-  await store.docs.write("rosters/2026-" + box.away.team, {
-    season: 2026,
-    team: box.away.team,
-    players: [{ ...player, espnIdentity: undefined, number: "12", birthdate: "1995-01-02" }],
-  });
-  await store.docs.write("games/" + id, { boxScore: box });
-  await store
-    .createJobStorage("details")
-    .put("detail-answer:/box-score?id=" + id, { body: box, at: 1 });
-  assert.equal(await store.identities.lookup.read("player", "espn", athlete.id), String(player.id));
-  assert.ok(!JSON.stringify(stored.get("games/" + id)).includes("espnIdentity"));
-  assert.ok(
-    !JSON.stringify(stored.get("job:details:detail-answer:/box-score?id=" + id)).includes(
-      "espnIdentity",
-    ),
-  );
-  assert.ok(!(await (await store.readDoc("games/" + id)).text()).includes("espnIdentity"));
-  const restore = interruptIdentityReads(ctx.storage);
-  await store.docs.write("games/" + id, { boxScore: box });
-  assert.ok(!JSON.stringify(stored.get("games/" + id)).includes("espnIdentity"));
-  restore();
 });
 
 test("unchanged raw documents publish nothing after stored fact expansion for both actual stores", async () => {

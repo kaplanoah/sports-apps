@@ -63,11 +63,11 @@ export function createReadDetail({
   const services = {
     docs,
     rosters,
-    boxScore: createBoxScoreServer({ recordIds, fetchImpl, espnGames }),
+    boxScore: createBoxScoreServer({ recordIds, espnGames }),
     highlights: createHighlightsServer({ fetchImpl, espnGames }),
     lead: createLeadServer({ fetchImpl, espnGames }),
     player: createPlayerServer({ recordIds, fetchImpl, now, loadRoster: rosters.loadRoster }),
-    preview: createPreviewServer({ fetchImpl, now }),
+    preview: createPreviewServer({ now }),
     countRead: () => countLeagueRead(PLAYER_JOB),
   };
   return createDetailReads(DETAIL_READS, { storage, now, docs, services, recordIds });

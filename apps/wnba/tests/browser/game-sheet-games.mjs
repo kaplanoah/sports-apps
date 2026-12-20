@@ -1,4 +1,6 @@
-import { GAMES } from "./harness.mjs";
+import { LEAGUE_RECORD_IDS } from "../../../../shared/worker/identity.js";
+import { createBoxScoreReader } from "../../worker/src/adapters/box-score.js";
+import { ESPN_BOX_SCORES, readLiveSummary } from "../espn-box-score-fixtures.js";
 
 export const ACES_AT_FEVER = "Game details: Aces at Fever, First Round Game 2";
 export const FEVER_AT_ACES = "Game details: Fever at Aces, First Round Game 3";
@@ -16,8 +18,22 @@ export function startValkyriesAtWings(season) {
   Object.assign(game.home, { score: 72, isInBonus: true });
   return season;
 }
-export const liveBoxScore = structuredClone(GAMES.boxScores["1042600112"]);
-Object.assign(liveBoxScore.game, { gameStatus: 2, period: 3 });
+
+/** ESPN's summary of Valkyries at Wings, Game 2, as it would read in the third quarter. */
+export const liveSummary = readLiveSummary("1042600112");
+for (const competitor of liveSummary.header.competitions[0].competitors)
+  competitor.linescores = competitor.linescores.slice(0, 3);
+
+/** The box score the Worker makes from ESPN's summary of Valkyries at Wings in the third quarter. */
+export const readLiveBoxScore = () =>
+  createBoxScoreReader({ recordIds: LEAGUE_RECORD_IDS })(
+    {
+      id: "1042600112",
+      ...ESPN_BOX_SCORES.games["1042600112"].game,
+      facts: { season: 2026, isCupFinal: false, round: 1 },
+    },
+    async () => liveSummary,
+  );
 
 /**
  * Valkyries at Wings, Game 2, over: the Wings won 108-100 in overtime.

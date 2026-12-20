@@ -1,4 +1,4 @@
-import { createBoxScoreReader } from "./adapters/box-score.js";
+import { createBoxScoreReader, describeBoxScoreGame } from "./adapters/box-score.js";
 import { createEspnGameReader, describeGameLead } from "./adapters/lead.js";
 
 // The details of each game a page has open, which the store reads with each update and pushes to
@@ -14,26 +14,21 @@ export function createWatchedGameLoader({
   fetchImpl = (input, init) => fetch(input, init),
 }) {
   const espnGames = createEspnGameReader({ fetchImpl, identityLookup });
-  const readBoxScore = createBoxScoreReader({ recordIds, fetchImpl, espnGames });
+  const readBoxScore = createBoxScoreReader({ recordIds, espnGames });
 
   /**
    * @param {string} id
    * @param {any} snapshot
    * @param {any} stored the details saved last
-   * @param {import("../../../../shared/worker/store-reads.js").ReadDoc} readDoc the store's documents
    */
-  return async function loadWatchedGame(id, snapshot, stored, readDoc) {
-    const game = [...snapshot.games, ...snapshot.nearestGames].find((each) => each.id === id);
-    if (!game || game.state === "pre" || stored?.boxScore?.state === "final") return null;
-    const teams = { away: game.away.team, home: game.home.team, start: game.start };
-    const summary = espnGames.fetchSummary({ id: game.id, ...teams });
+  return async function loadWatchedGame(id, snapshot, stored) {
+    const found = [...snapshot.games, ...snapshot.nearestGames].find((each) => each.id === id);
+    if (!found || found.state === "pre" || stored?.boxScore?.state === "final") return null;
+    const game = describeBoxScoreGame(found, snapshot.season);
+    const summary = espnGames.fetchSummary(game);
     const [boxScore, lead] = await Promise.all([
-      readBoxScore(
-        { id, season: game.season, isCupFinal: game.isCupFinal, ...teams },
-        readDoc,
-        () => summary,
-      ).catch(() => stored?.boxScore ?? null),
-      summary.then((read) => describeGameLead(teams, read)).catch(() => stored?.lead ?? null),
+      readBoxScore(game, () => summary).catch(() => stored?.boxScore ?? null),
+      summary.then((read) => describeGameLead(game, read)).catch(() => stored?.lead ?? null),
     ]);
     return boxScore || lead ? { boxScore, lead } : null;
   };

@@ -1,5 +1,4 @@
 import {
-  createScheduleReader,
   readTeams,
   nameMeetingsKey,
   describePreview,
@@ -7,15 +6,11 @@ import {
 } from "./adapters/preview.js";
 import { respondError, respondJson } from "../../../../shared/worker/responses.js";
 import { readKeptDoc } from "../../../../shared/worker/store-reads.js";
+import { listStoredGames } from "./store-docs.js";
 import { SEASON_PARAM } from "./wnba.js";
 /** @typedef {import("../../../../shared/worker/store-reads.js").ReadDoc} ReadDoc */
 
-export function createPreviewServer({
-  fetchImpl = (input, init) => fetch(input, init),
-  now = () => Date.now(),
-} = {}) {
-  const readSchedule = createScheduleReader({ fetchImpl, now });
-
+export function createPreviewServer({ now = () => Date.now() } = {}) {
   /**
    * @param {URL} url
    * @param {ReadDoc} readDoc the store's documents
@@ -29,14 +24,10 @@ export function createPreviewServer({
     const [away, home] = teams;
     const kept = await readKeptDoc(readDoc, nameMeetingsKey(season, teams));
     if (kept) return respondJson({ season, away, home, meetings: listKeptMeetings(kept) });
-    const schedule = await readSchedule().catch(() => null);
-    if (!schedule)
-      return respondError(
-        502,
-        "upstream_error",
-        "Couldn't read the WNBA: its schedule didn't answer",
-      );
-    return respondJson(describePreview(schedule, { season, away, home }));
+    const seasonGames = await listStoredGames(readDoc, season);
+    if (seasonGames.length === 0)
+      return respondError(404, "not_found", "The store keeps no schedule for that season");
+    return respondJson(describePreview(seasonGames, { season, away, home }));
   }
 
   return { servePreview };

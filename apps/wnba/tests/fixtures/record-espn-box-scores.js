@@ -1,12 +1,9 @@
 import fs from "node:fs";
 import path from "node:path";
-import { ESPN_SITE } from "../../worker/src/adapters/wnba.js";
-import { TEAMS } from "../../page/js/teams.js";
-import { fetchEspnJsonAsWorker, recordEspnGame } from "./espn-recording.js";
+import { recordEspnGame } from "./espn-recording.js";
 
-// Records what the box score reads from ESPN while the league doesn't answer, for the games whose
-// league box scores 2026-10-01-games.json holds: each day's scoreboard and each game's summary,
-// trimmed to what the Worker reads, and every team's roster on ESPN, by the names ESPN gives.
+// Records what the box score reads from ESPN for two finals 2026-10-01-games.json holds: each day's
+// scoreboard and each game's summary, trimmed to what the Worker reads.
 
 const GAMES = {
   1042600122: { away: "LVA", home: "IND", start: "2026-09-29T22:30:00Z" },
@@ -47,7 +44,7 @@ const trimBoxScore = ({ teams, players }) => ({
     statistics: statistics.map(({ keys, athletes }) => ({
       keys,
       athletes: athletes.map(({ athlete, starter, didNotPlay, stats }) => ({
-        athlete: { displayName: athlete.displayName },
+        athlete: { id: athlete.id, displayName: athlete.displayName, jersey: athlete.jersey },
         starter,
         didNotPlay,
         stats,
@@ -70,20 +67,13 @@ const trimSummary = ({ header, boxscore, plays }) => ({
   })),
 });
 
-async function recordRoster({ espnId }) {
-  const { athletes } = await fetchEspnJsonAsWorker(`${ESPN_SITE}/teams/${espnId}/roster`);
-  return athletes.map(({ displayName }) => displayName);
-}
-
 async function recordFixture() {
   const games = {};
   for (const [id, game] of Object.entries(GAMES))
     games[id] = await recordEspnGame(game, trimSummary);
-  const rosters = {};
-  for (const [code, team] of Object.entries(TEAMS)) rosters[code] = await recordRoster(team);
   const recordedAt = new Date().toISOString();
   const file = path.join(import.meta.dirname, `${recordedAt.slice(0, 10)}-espn-box-scores.json`);
-  fs.writeFileSync(file, JSON.stringify({ recordedAt, games, rosters }));
+  fs.writeFileSync(file, JSON.stringify({ recordedAt, games }));
   console.log(`Wrote ${file}`);
 }
 

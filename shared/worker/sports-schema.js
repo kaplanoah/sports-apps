@@ -634,7 +634,7 @@ const BoxScoreSide = z.looseObject({
   }),
   players: z.array(
     z.looseObject({
-      id: PlayerRecordId.nullable(),
+      id: PlayerRecordId,
       firstName: z.string(),
       lastName: z.string(),
       minutes: z.number().nonnegative(),
@@ -650,7 +650,6 @@ export const BasketballBoxScore = z.looseObject({
   id: GameRecordId,
   season: Count.optional(),
   isCupFinal: z.boolean().optional(),
-  source: z.literal("espn").optional(),
   state: BasketballState,
   period: NullableCount,
   leadChanges: NullableCount,

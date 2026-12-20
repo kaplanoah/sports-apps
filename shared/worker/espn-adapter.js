@@ -677,29 +677,6 @@ export function describeHighlights(id, summary) {
 }
 
 /**
- * Whether a box score is ESPN's, standing in for the league's.
- * @param {any} boxScore
- */
-export const isFromEspn = (boxScore) => boxScore?.source === ESPN_VENDOR;
-
-// ESPN numbers players differently; match the league's season list by name and team.
-// A player absent from that list keeps no league ID.
-/**
- * A team's players on the season's list, by name.
- * @param {any} index the season's list of players (`player-index.js`), or null
- * @param {string | null} team
- */
-const mapPlayersByName = (index, team) =>
-  new Map(
-    (index?.players ?? [])
-      .filter((/** @type {any} */ player) => player.team === team)
-      .map((/** @type {any} */ player) => [
-        readNameLetters(`${player.firstName} ${player.lastName}`),
-        player,
-      ]),
-  );
-
-/**
  * @param {any[]} statistics a team's stats in ESPN's box score
  * @param {string} name
  */
@@ -721,8 +698,7 @@ const readShooting = (statistics, name) =>
     .split("-")
     .map(Number);
 
-// ESPN's team stats count only its players' rebounds, where the league's count the team's too, as
-// ESPN's plays do.
+// ESPN's team stats count only its players' rebounds, where its plays count the team's too.
 /**
  * @param {any} summary ESPN's game summary
  * @param {string} espnId ESPN's id of the team
@@ -734,30 +710,73 @@ const countRebounds = (summary, espnId) =>
   ).length;
 
 /**
+ * A team's players who played, with their stats in `keys`' order.
+ * @param {any} summary ESPN's game summary
+ * @param {string} espnId ESPN's id of the team
+ */
+function readTeamAthletes(summary, espnId) {
+  const [group] =
+    summary.boxscore.players?.find((/** @type {any} */ entry) => String(entry.team?.id) === espnId)
+      ?.statistics ?? [];
+  const athletes = (group?.athletes ?? []).filter(
+    (/** @type {any} */ entry) => !entry.didNotPlay && entry.stats?.length,
+  );
+  return { keys: group?.keys ?? [], athletes };
+}
+
+/** @param {any} athlete one of ESPN's players */
+function readAthleteName(athlete) {
+  const [firstName, ...lastNames] = String(athlete.displayName).split(" ");
+  return { firstName, lastName: lastNames.join(" ") };
+}
+
+/**
+ * The game's two sides in ESPN's summary, by home or away.
+ * @param {any} summary ESPN's game summary
+ */
+function readCompetitors(summary) {
+  const competition = summary?.header?.competitions?.[0];
+  return {
+    competition,
+    sides: Object.fromEntries(
+      (competition?.competitors ?? []).map((/** @type {any} */ competitor) => [
+        competitor.homeAway,
+        competitor,
+      ]),
+    ),
+  };
+}
+
+/**
+ * Every player ESPN's box score says played, by ESPN's id, with her name, team and number.
+ * @param {any} summary ESPN's game summary
+ * @param {(espnId: string) => string | null} findTeam
+ */
+export function listEspnBoxScorePlayers(summary, findTeam) {
+  const { competition, sides } = readCompetitors(summary);
+  if (readEspnGameState(competition?.status) === "pre" || !summary.boxscore) return [];
+  return [sides.away, sides.home].filter(Boolean).flatMap((/** @type {any} */ competitor) => {
+    const espnId = String(competitor.team.id);
+    return readTeamAthletes(summary, espnId).athletes.map((/** @type {any} */ { athlete }) => ({
+      espnId: String(athlete.id),
+      ...readAthleteName(athlete),
+      team: findTeam(espnId),
+      number: athlete.jersey ?? null,
+    }));
+  });
+}
+
+/**
  * @param {any} entry one of ESPN's players in its box score, with her stats in `keys`' order
  * @param {string[]} keys
- * @param {Map<string, any>} named the team's players on the season's list, by name
+ * @param {Map<string, string>} playerIds the store's id of each player, by ESPN's
  */
-function describeEspnPlayer({ athlete, stats }, keys, named) {
+function describeEspnPlayer({ athlete, stats }, keys, playerIds) {
   /** @param {string} key */
   const read = (key) => Number(stats[keys.indexOf(key)] ?? 0);
-  const listed = named.get(readNameLetters(athlete.displayName));
-  const [firstName, ...lastNames] = athlete.displayName.split(" ");
   return {
-    id: listed ? String(listed.id) : null,
-    ...(athlete.id != null && {
-      espnIdentity: {
-        id: String(athlete.id),
-        facts: {
-          firstName,
-          lastName: lastNames.join(" "),
-          number: athlete.jersey ?? null,
-          birthdate: athlete.dateOfBirth?.slice(0, 10) ?? null,
-        },
-      },
-    }),
-    firstName: listed?.firstName ?? firstName,
-    lastName: listed?.lastName ?? lastNames.join(" "),
+    id: playerIds.get(String(athlete.id)),
+    ...readAthleteName(athlete),
     minutes: read("minutes"),
     points: read("points"),
     rebounds: read("rebounds"),
@@ -769,26 +788,23 @@ function describeEspnPlayer({ athlete, stats }, keys, named) {
 /**
  * @param {any} summary ESPN's game summary
  * @param {any} competitor
- * @param {any} index
+ * @param {Map<string, string>} playerIds
+ * @param {(espnId: string) => string | null} findTeam
  */
-function describeEspnTeam(summary, competitor, index, findTeam) {
+function describeEspnTeam(summary, competitor, playerIds, findTeam) {
   const espnId = String(competitor.team.id);
-  const team = findTeam(espnId);
-  const isTeam = (/** @type {any} */ entry) => String(entry.team?.id) === espnId;
-  const statistics = summary.boxscore.teams?.find(isTeam)?.statistics ?? [];
-  const [group] = summary.boxscore.players?.find(isTeam)?.statistics ?? [];
-  const athletes = (group?.athletes ?? []).filter(
-    (/** @type {any} */ entry) => !entry.didNotPlay && entry.stats?.length,
-  );
-  const named = mapPlayersByName(index, team);
+  const statistics =
+    summary.boxscore.teams?.find((/** @type {any} */ entry) => String(entry.team?.id) === espnId)
+      ?.statistics ?? [];
+  const { keys, athletes } = readTeamAthletes(summary, espnId);
   const players = athletes.map((/** @type {any} */ entry) =>
-    describeEspnPlayer(entry, group.keys, named),
+    describeEspnPlayer(entry, keys, playerIds),
   );
   const benchPoints = players
     .filter((_, place) => !athletes[place].starter)
     .reduce((sum, player) => sum + player.points, 0);
   return {
-    team,
+    team: findTeam(espnId),
     score: Number(competitor.score),
     periods: (competitor.linescores ?? []).map((/** @type {any} */ period) =>
       Number(period.displayValue),
@@ -823,27 +839,22 @@ const countTimesTied = (summary) =>
   ).length;
 
 /**
- * ESPN's summary of a game as the league's box score of it, or null before ESPN has one.
+ * ESPN's summary of a game as its box score, or null before ESPN has one.
  * @param {any} summary ESPN's game summary
- * @param {string} id the store's id for the game
- * @param {any} index the season's list of players (`player-index.js`), or null
+ * @param {{ id: string, season?: number, isCupFinal?: boolean, round?: number | null }} game the
+ *   store's id for the game, with the facts its box score carries
+ * @param {Map<string, string>} playerIds the store's id of each player, by ESPN's
+ * @param {(espnId: string) => string | null} findTeam
  */
-export function describeEspnBoxScore(summary, id, index, findTeam) {
-  const competition = summary?.header?.competitions?.[0];
+export function describeEspnBoxScore(summary, game, playerIds, findTeam) {
+  const { competition, sides } = readCompetitors(summary);
   const state = readEspnGameState(competition?.status);
-  const sides = Object.fromEntries(
-    (competition?.competitors ?? []).map((/** @type {any} */ competitor) => [
-      competitor.homeAway,
-      competitor,
-    ]),
-  );
   if (state === "pre" || !sides.away || !sides.home || !summary.boxscore) return null;
-  const away = describeEspnTeam(summary, sides.away, index, findTeam);
-  const home = describeEspnTeam(summary, sides.home, index, findTeam);
+  const away = describeEspnTeam(summary, sides.away, playerIds, findTeam);
+  const home = describeEspnTeam(summary, sides.home, playerIds, findTeam);
   const leadChanges = readStat(summary.boxscore.teams?.[0]?.statistics ?? [], "leadChanges");
   return validateSportsData(BasketballBoxScore, {
-    id,
-    source: ESPN_VENDOR,
+    ...game,
     state,
     period: Math.max(away.periods.length, home.periods.length) || null,
     leadChanges: leadChanges === undefined ? null : Number(leadChanges),

@@ -3,14 +3,19 @@ import { buildSnapshot, ESPN_STANDINGS_REQUEST, REQUESTS } from "../worker/src/a
 import test from "node:test";
 import assert from "node:assert/strict";
 import { BACKGROUND_JOBS } from "../page/js/background-jobs.js";
-import { describeBoxScore, nameBoxScoreRequest } from "../worker/src/adapters/box-score.js";
-import { LEAGUE_STORE_IDS } from "../../../shared/worker/basketball-season.js";
+import { describeEspnBoxScore } from "../worker/src/adapters/espn-box-score.js";
+import { nameScoreboardRequest, nameSummaryRequest } from "../worker/src/adapters/lead.js";
 import { createSnapshotLoader } from "../worker/src/snapshot.js";
 import { SeasonStore } from "../worker/src/store.js";
 import { createDeferred } from "../../../tests/deferred.js";
 import { createDurableObjectContext } from "../../../tests/durable-object-context.js";
 import { createMemoryStorage, FAILED_FEED_WAIT_MS } from "../../../shared/worker/feed-keeper.js";
 import { readAfternoonEspn } from "./espn-fixtures.js";
+import {
+  ESPN_BOX_SCORES,
+  readLiveSummary,
+  readServedPlayerIds,
+} from "./espn-box-score-fixtures.js";
 import { createIdentityLookup, nameIdentityModeKey } from "../../../shared/worker/identity.js";
 import { listSeasonGames } from "../../../shared/worker/basketball-season.js";
 import { isMintedId, VENDOR_ID } from "../../../shared/page/store-path.js";
@@ -449,15 +454,11 @@ test("feed deadlines preserve faster live polling and do not turn unrelated fail
  * The real league store with a page watching a live game, whose feeds answer through the store's
  * injected fetch while the global fetch fails the test that uses it.
  * @param {import("node:test").TestContext} context
- * @param {(url: string, liveBoxScore: any) => Response} answer
+ * @param {(url: string) => Response} answer
  */
 function createWatchingStore(context, answer) {
   const gameId = "1042600112";
-  const fixture = JSON.parse(
-    readFileSync(new URL("./fixtures/2026-10-01-games.json", import.meta.url), "utf8"),
-  );
-  const liveBoxScore = structuredClone(fixture.boxScores[gameId]);
-  Object.assign(liveBoxScore.game, { gameStatus: 2, period: 3 });
+  const { game } = ESPN_BOX_SCORES.games[gameId];
   const snapshot = /** @type {any} */ ({
     games: [
       {
@@ -465,9 +466,9 @@ function createWatchingStore(context, answer) {
         season: 2026,
         isCupFinal: false,
         state: "live",
-        away: { team: "GSV" },
-        home: { team: "DAL" },
-        start: liveBoxScore.game.gameTimeUTC,
+        away: { team: game.away },
+        home: { team: game.home },
+        start: game.start,
       },
     ],
     nearestGames: [],
@@ -484,28 +485,36 @@ function createWatchingStore(context, answer) {
     {
       fetchImpl: async (url) => {
         requests.push(url);
-        return answer(url, liveBoxScore);
+        return answer(url);
       },
     },
   );
   ctx.acceptWebSocket({ deserializeAttachment: () => ({ watching: [`games/${gameId}`] }) });
-  return { store, snapshot, requests, globalFetch, gameId, liveBoxScore };
+  return { store, snapshot, requests, globalFetch, gameId };
 }
 
 test("the real league store reads a watched game's details through the fetch it was given", async (context) => {
-  const { store, snapshot, requests, globalFetch, gameId, liveBoxScore } = createWatchingStore(
-    context,
-    (url, boxScore) =>
-      url === nameBoxScoreRequest(gameId)
-        ? new Response(JSON.stringify(boxScore))
-        : new Response("", { status: 503 }),
+  const liveSummary = readLiveSummary("1042600112");
+  const { game, eventId, scoreboard } = ESPN_BOX_SCORES.games["1042600112"];
+  /** @type {Record<string, any>} */
+  const answers = {
+    [nameScoreboardRequest(game.start)]: scoreboard,
+    [nameSummaryRequest(eventId)]: liveSummary,
+  };
+  const { store, snapshot, requests, globalFetch, gameId } = createWatchingStore(context, (url) =>
+    url in answers ? Response.json(answers[url]) : new Response("", { status: 503 }),
   );
   await store.refreshWatchedDetails(snapshot);
-  assert.ok(requests.includes(nameBoxScoreRequest(gameId)));
+  assert.ok(requests.includes(nameSummaryRequest(eventId)));
   assert.equal(globalFetch.mock.callCount(), 0);
+  const { boxScore } = await store.docs.read(`games/${gameId}`);
   assert.deepEqual(
-    (await store.docs.read(`games/${gameId}`)).boxScore,
-    describeBoxScore(liveBoxScore, LEAGUE_STORE_IDS),
+    boxScore,
+    describeEspnBoxScore(
+      liveSummary,
+      { id: gameId, season: 2026, isCupFinal: false },
+      readServedPlayerIds(liveSummary, boxScore),
+    ),
   );
 });
 
@@ -517,7 +526,8 @@ test("the real league store keeps a watched game's saved details when the fetch 
   const saved = { boxScore: { state: "live" }, lead: { periods: 1 } };
   await store.updateDoc(`games/${gameId}`, () => saved);
   await store.refreshWatchedDetails(snapshot);
-  assert.ok(requests.includes(nameBoxScoreRequest(gameId)));
+  assert.ok(requests.length > 0);
+  assert.ok(requests.every((url) => new URL(url).hostname === "site.api.espn.com"));
   assert.equal(globalFetch.mock.callCount(), 0);
   const { boxScore, lead } = await store.docs.read(`games/${gameId}`);
   assert.deepEqual({ boxScore, lead }, saved);

@@ -1,10 +1,8 @@
-import { LEAGUE_STORE_IDS } from "../../../shared/worker/basketball-season.js";
 import test from "node:test";
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import { renderBoxScore, renderPendingBoxScore } from "../page/js/box-score-view.js";
 import { renderLeadChart, renderPendingLeadChart } from "../page/js/lead-chart.js";
-import { describeBoxScore } from "../worker/src/adapters/box-score.js";
 import { createLeadServer } from "../worker/src/lead.js";
 import {
   describeLead,
@@ -14,13 +12,11 @@ import {
   readEndTime,
 } from "../worker/src/adapters/lead.js";
 import { assertErrorAnswer } from "../../../tests/error-answer.js";
+import { readEspnBoxScore } from "./espn-box-score-fixtures.js";
 
 // Valkyries at Wings, Game 2, which the Wings won 108-100 in overtime.
 const LEAD = JSON.parse(
   readFileSync(`${import.meta.dirname}/fixtures/2026-10-01-espn-lead.json`, "utf8"),
-);
-const GAMES = JSON.parse(
-  readFileSync(`${import.meta.dirname}/fixtures/2026-10-01-games.json`, "utf8"),
 );
 const TEAMS = { away: "GSV", home: "DAL" };
 const GAME = { id: "1042600112", ...TEAMS, start: LEAD.game.start };
@@ -337,7 +333,7 @@ test("a live game's line stops at its latest basket, and a side that never led h
 });
 
 test("the box score shows the lead under the quarters once it has a basket", () => {
-  const box = describeBoxScore(GAMES.boxScores["1042600112"], LEAGUE_STORE_IDS);
+  const box = readEspnBoxScore(GAME.id);
   const lead = describeLead(LEAD.summary);
 
   assert.match(
@@ -352,7 +348,7 @@ test("the box score shows the lead under the quarters once it has a basket", () 
 });
 
 test("while the lead loads, the box score and its placeholders hold the chart's place, and show it once it's in", () => {
-  const box = describeBoxScore(GAMES.boxScores["1042600112"], LEAGUE_STORE_IDS);
+  const box = readEspnBoxScore(GAME.id);
   const lead = describeLead(LEAD.summary);
   const isPendingChart = (/** @type {{ text: string }} */ markup) =>
     /Lead through the game[\s\S]*class="lead-tile pending"[\s\S]*Team stats/.test(markup.text);
