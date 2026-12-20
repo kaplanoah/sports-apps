@@ -5,6 +5,7 @@ import {
   describeWhyNoSlide,
   findCellScrollLeft,
   findDayScrollTop,
+  hasStripStartMoved,
   isFollowingStartDay,
   isKeepingPutBack,
   isLedByOne,
@@ -90,6 +91,9 @@ let followStartUntil = 0;
 // A finger or wheel moving the strip has the month name the day in its middle, until the list
 // moves.
 let isStripSwiped = false;
+// A fill that starts the strip on another day, as when the whole schedule arrives after the record,
+// moves every date under a strip that stays where it was, until the list is placed again.
+let isStripShifted = false;
 // The strip's dates slide only while a finger or wheel has moved the list, since the list's own
 // moves, as it's placed, redrawn, or sent to a day, already choose their day.
 let isListInHand = false;
@@ -242,8 +246,7 @@ function isStripOnChosenDay() {
   return !!strip && !!cell && Math.abs(strip.scrollLeft - findCellLeft(strip, cell)) < 2;
 }
 
-// A day sent to the list's top while it's already chosen brings its date back to the strip's
-// middle, and its month back over it, from wherever a finger left the strip.
+// Brings the chosen date back to the strip's middle, and its month back over it.
 /** @param {ScrollBehavior} behavior */
 function bringBackChosenCell(behavior) {
   endStripSlide();
@@ -757,6 +760,8 @@ function placeList(putBackDay) {
   markStuck();
   const top = findTopDay();
   if (top && !isStillHeld()) chooseDay(top, "instant");
+  if (isStripShifted && !isStripSwiped) bringBackChosenCell("instant");
+  isStripShifted = false;
   noteAnchor();
 }
 
@@ -782,6 +787,7 @@ export function fillDayStrip(fill, { isScheduleDue }) {
   const lastStartDay = shown?.startDay;
   if (isListShown()) noteAnchor();
   const before = dayStripLog.isLogging() ? measureTopDay() : null;
+  if (hasStripStartMoved(shown?.days ?? [], fill.days)) isStripShifted = true;
   const drawing = drawFill(fill);
   shown = fill;
   fitEndRoom();
