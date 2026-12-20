@@ -10,7 +10,7 @@ import {
 
 const SEASON = JSON.parse(
   readFileSync(
-    new URL("../apps/wnba/tests/fixtures/2026-12-16-espn-season.json", import.meta.url),
+    new URL("../apps/wnba/tests/fixtures/2026-12-20-espn-season.json", import.meta.url),
     "utf8",
   ),
 );

@@ -195,7 +195,7 @@ test("each league injury report has its own address", () => {
   );
 });
 
-const SEASON = readRecorded("2026-12-16-espn-season");
+const SEASON = readRecorded("2026-12-20-espn-season");
 const PLAYOFF_ID = "401918022";
 
 /** @param {any} answer @param {string} id */
@@ -220,6 +220,7 @@ test("ESPN's season scoreboards read each game's place, time, state, and series 
       away: { team: "IND", score: 83, seriesWins: 1 },
       arena: { name: "Michelob ULTRA Arena", city: "Las Vegas", state: "NV" },
       isNeutral: false,
+      networks: ["USA Net", "CNBC"],
     },
   );
   const regular = records.find((game) => game.start < "2026-09-21");
@@ -249,13 +250,19 @@ test("a league reads each season game with ESPN's part of the season, kind of ga
       seasonType: 3,
       competitionType: "SEMI",
       gameNumber: 3,
+      teamNames: { home: "Las Vegas", away: "Indiana" },
     });
   assert.deepEqual(findEvent(trimNetworkAnswer(month), PLAYOFF_ID).competitions[0].notes, [
     { headline: "Semifinals - Game 3" },
   ]);
   delete event.season;
   Object.assign(event.competitions[0], { type: undefined, notes: [] });
-  assert.deepEqual(readFacts(month), { seasonType: null, competitionType: null, gameNumber: null });
+  assert.deepEqual(readFacts(month), {
+    seasonType: null,
+    competitionType: null,
+    gameNumber: null,
+    teamNames: { home: "Las Vegas", away: "Indiana" },
+  });
 });
 
 test("a season game its league can't read is counted and left out, and the rest still read", () => {
