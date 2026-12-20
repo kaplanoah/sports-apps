@@ -36,6 +36,14 @@ export function listStripDays(days) {
 }
 
 /**
+ * Whether a fill starts the strip on another day, which moves every date in it, since each sits
+ * at its distance from the strip's first day.
+ * @param {ListedDay[]} before
+ * @param {ListedDay[]} after
+ */
+export const hasStripStartMoved = (before, after) => before[0]?.day !== after[0]?.day;
+
+/**
  * What names a day in the strip: Today, the month on its first, and otherwise its weekday.
  * @param {string} day
  * @param {string} today

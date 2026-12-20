@@ -5,6 +5,7 @@ import { openSeasonPart } from "../../../../tests/browser/season-tab.mjs";
 import { readRole } from "../../../../tests/browser/type-roles.mjs";
 import { findCell, findDay, findList, openSeasonGames, openWholeSeason } from "./season-games.mjs";
 import { setHidden } from "../../../../tests/browser/visibility.mjs";
+import { waitForScrollEnd } from "../../../../tests/browser/scroll-end.mjs";
 
 // The Games view as one season: a strip of its days over every game day, opening on today.
 
@@ -251,6 +252,92 @@ test.describe("with reduced motion", () => {
     );
     await findList(page).evaluate((list) => list.scrollBy({ top: 40, behavior: "instant" }));
     await expect(month).toHaveText("September");
+  });
+
+  /**
+   * Opens the whole season, swipes the strip back into August, and moves the list a little, which
+   * chooses its top day again while leaving the strip where the swipe left it.
+   * @param {import("@playwright/test").Page} page
+   */
+  async function swipeStripThenMoveList(page) {
+    const app = await openSeasonGames(page);
+    await expectDayAtTop(page, "2026-09-30");
+    const strip = page.locator("#seasonGames .day-strip");
+    const box = await strip.boundingBox();
+    await page.mouse.move(box.x + box.width / 2, box.y + box.height / 2);
+    await waitForScrollEnd(strip, () => page.mouse.wheel(-2400, 0));
+    await expect(page.locator("#seasonGames .strip-month")).toHaveText("August");
+    await findList(page).evaluate((list) => list.scrollBy({ top: 1, behavior: "instant" }));
+    await expect(page.locator("#seasonGames .strip-month")).toHaveText("September");
+    const readStripLeft = () => strip.evaluate((element) => element.scrollLeft);
+    return { app, readStripLeft, swiped: await readStripLeft() };
+  }
+
+  test("a score's update leaves the strip where a swipe left it, after the list has moved too", async ({
+    page,
+  }) => {
+    const { app, readStripLeft, swiped } = await swipeStripThenMoveList(page);
+
+    await app.changeSeason((season) => {
+      const game = season.games.find((each) => each.id === "1042600132");
+      Object.assign(game, { state: "live", status: "Q1 8:00", period: 1, clock: "8:00" });
+      return season;
+    });
+
+    await expect(page.locator('[data-game="1042600132"] .clock')).toHaveText("Q1 8:00");
+    expect(await readStripLeft()).toBe(swiped);
+  });
+
+  test("a game day added at the season's end leaves the strip where a swipe left it, since no date under it moves", async ({
+    page,
+  }) => {
+    const { app, readStripLeft, swiped } = await swipeStripThenMoveList(page);
+    const cellCount = await page.locator("#seasonGames .day-cell").count();
+
+    await app.changeSeason((season) => {
+      const last = season.games.reduce((latest, each) =>
+        each.start > latest.start ? each : latest,
+      );
+      const start = new Date(Date.parse(last.start) + 3 * 24 * 60 * 60 * 1000).toISOString();
+      season.games.push({ ...last, id: "added", start, state: "pre" });
+      return season;
+    });
+
+    await expect(page.locator("#seasonGames .day-cell")).toHaveCount(cellCount + 3);
+    expect(await readStripLeft()).toBe(swiped);
+  });
+
+  test("a game day added at the season's end while another tab shows leaves the strip where a swipe left it", async ({
+    page,
+  }) => {
+    const { app, readStripLeft, swiped } = await swipeStripThenMoveList(page);
+    const cellCount = await page.locator("#seasonGames .day-cell").count();
+    await openSeasonPart(page, "Standings");
+    await expect(page.locator("#standings-league")).toBeInViewport();
+
+    await app.changeSeason((season) => {
+      const last = season.games.reduce((latest, each) =>
+        each.start > latest.start ? each : latest,
+      );
+      const start = new Date(Date.parse(last.start) + 3 * 24 * 60 * 60 * 1000).toISOString();
+      season.games.push({ ...last, id: "added", start, state: "pre" });
+      return season;
+    });
+    await expect(page.locator("#seasonGames .day-cell")).toHaveCount(cellCount + 3);
+    const view = page.locator("#seasonGames");
+    // The page places the list as the view gets its size back, in its own observer, which runs
+    // before this one since it was made first.
+    await view.evaluate((element) =>
+      new ResizeObserver((_entries, observer) => {
+        if (!element.clientWidth) return;
+        element.setAttribute("data-shown-again", "");
+        observer.disconnect();
+      }).observe(element),
+    );
+    await page.getByRole("tab", { name: "Games" }).click();
+
+    await expect(view).toHaveAttribute("data-shown-again");
+    expect(await readStripLeft()).toBe(swiped);
   });
 
   test("the header holds still while the games scroll under the bar, which ends in a line once a day is under it", async ({
