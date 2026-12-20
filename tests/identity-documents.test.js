@@ -8,6 +8,8 @@ import {
   IDENTITY_BACKFILL_KEY,
   IDENTITY_ERROR_PREFIX,
   IDENTITY_UNREGISTERED_PREFIX,
+  IDENTITY_RETRY_PREFIX,
+  nameIdentityErrorKey,
   nameIdentityModeKey,
   readIdentitySourceRejections,
 } from "../shared/worker/identity.js";
@@ -17,7 +19,9 @@ import { createDeferred } from "./deferred.js";
 import { mintId } from "./mint-id.js";
 import { SeasonStore as MlbStore } from "../apps/mlb/worker/src/store.js";
 import { SeasonStore as WnbaStore } from "../apps/wnba/worker/src/store.js";
-import { createIdentityDocuments } from "../shared/worker/identity-documents.js";
+import { identityPolicy as mlbPolicy } from "../apps/mlb/worker/src/identity-policy.js";
+import { identityPolicy as wnbaPolicy } from "../apps/wnba/worker/src/identity-policy.js";
+import { ESPN_VENDOR } from "../shared/worker/espn-adapter.js";
 
 /** @type {import("../shared/worker/identity-documents.js").IdentityPolicy} */
 const POLICY = {
@@ -62,10 +66,29 @@ const INTERNAL_STORES = [
   },
 ];
 const LEAGUE_STORES = [
-  { name: "internal", league: "nba", team: "NYK", create: (ctx) => createStore(ctx) },
-  { name: "MLB", league: "mlb", team: "LAD", create: (ctx) => new MlbStore(ctx, {}, OPTIONS) },
-  { name: "WNBA", league: "wnba", team: "NYL", create: (ctx) => new WnbaStore(ctx, {}, OPTIONS) },
+  {
+    name: "internal",
+    league: "nba",
+    vendor: POLICY.vendor,
+    team: "NYK",
+    create: (ctx) => createStore(ctx),
+  },
+  {
+    name: "MLB",
+    league: "mlb",
+    vendor: mlbPolicy.vendor,
+    team: "LAD",
+    create: (ctx) => new MlbStore(ctx, {}, OPTIONS),
+  },
+  {
+    name: "WNBA",
+    league: "wnba",
+    vendor: wnbaPolicy.vendor,
+    team: "NYL",
+    create: (ctx) => new WnbaStore(ctx, {}, OPTIONS),
+  },
 ];
+const ESPN_SECONDARY_STORES = LEAGUE_STORES.filter(({ vendor }) => vendor !== ESPN_VENDOR);
 
 const createGame = (id) => ({
   id,
@@ -1421,7 +1444,7 @@ for (const variant of LEAGUE_STORES) {
             !observations.some(
               (entry) =>
                 entry.internalId === id &&
-                entry.vendor === variant.league &&
+                entry.vendor === variant.vendor &&
                 entry.facts?.number === "9",
             )
           )
@@ -1456,7 +1479,9 @@ for (const variant of LEAGUE_STORES) {
       }
     }
   });
+}
 
+for (const variant of ESPN_SECONDARY_STORES) {
   test(`${variant.name} publication carries failed preparation evidence across deletion`, async () => {
     for (const cached of [false, true]) {
       const { ctx, stored } = createDurableObjectContext();
@@ -1555,42 +1580,39 @@ for (const variant of LEAGUE_STORES) {
   });
 }
 
-for (const replacement of [false, true]) {
-  test(`feed rejection accounting ignores an answer ${replacement ? "replaced" : "deleted"} before accounting`, async () => {
+for (const change of ["put", "delete"]) {
+  test(`a kept feed answer's ${change} clears identity counts an earlier release left on its key`, async () => {
     const { ctx, stored } = createDurableObjectContext();
-    const key = "feed:fixture";
-    const policy = {
-      ...POLICY,
-      readSavedVendorGames: (asked, value) =>
-        asked === key ? { records: [], rejected: value.rejected } : null,
-    };
-    const identities = createIdentityDocuments(ctx.storage, policy);
-    const answer = { rejected: 1 };
-    stored.set(key, answer);
-    await identities.noteFeedAnswer(key, answer);
-    const transaction = ctx.storage.transaction;
-    let changed = false;
-    ctx.storage.transaction = async (change) => {
-      if (!changed) {
-        changed = true;
-        if (replacement) {
-          stored.set(key, { rejected: 0 });
-          await identities.noteFeedAnswer(key, stored.get(key));
-        } else {
-          await ctx.storage.delete(key);
-          await identities.forgetSource(key);
-        }
-      }
-      return transaction(change);
-    };
-    await identities.noteFeedAnswer(key, answer);
-    assert.equal(changed, true);
-    assert.equal((await identities.readStatus()).errors, 0);
+    let feeds = null;
+    const FeedStore = createSeasonStore({
+      identity: POLICY,
+      ...LEAGUE,
+      createLoadSnapshot: (storage) => {
+        feeds = storage;
+        return async () => ({ season: 2026 });
+      },
+    });
+    const store = new FeedStore(ctx, {}, OPTIONS);
+    await finishBackfill(store);
+    const key = "feed:networks:202606";
+    stored.set(key, { data: { events: [] } });
+    stored.set(nameIdentityErrorKey(key, "rejected"), 2);
+    stored.set(nameIdentityErrorKey(key, "failed"), 1);
+    stored.set(`${IDENTITY_RETRY_PREFIX}${encodeURIComponent(key)}`, { records: [] });
+    assert.equal((await store.identities.readStatus()).checks.verified, false);
+    if (change === "put") await feeds.put("networks:202606", { data: { events: [] } });
+    else await feeds.delete("networks:202606");
+    assert.equal(
+      [...stored.keys()].filter((stale) => stale.includes(encodeURIComponent(key))).length,
+      0,
+    );
+    assert.equal((await store.identities.readStatus()).errors, 0);
+    assert.equal((await store.identities.readStatus()).checks.verified, true);
   });
 }
 
 test("fallback publication retains fresh and earlier vendor rejections through recovery", async () => {
-  for (const variant of LEAGUE_STORES) {
+  for (const variant of ESPN_SECONDARY_STORES) {
     for (const cached of [false, true]) {
       for (const rejectedBefore of [false, true]) {
         const { ctx, stored } = createDurableObjectContext();
@@ -1664,7 +1686,7 @@ test("fallback publication retains fresh and earlier vendor rejections through r
   }
 });
 
-for (const variant of LEAGUE_STORES.filter((variant) => variant.name !== "internal")) {
+for (const variant of ESPN_SECONDARY_STORES.filter((variant) => variant.name !== "internal")) {
   test(`${variant.name} unavailable storage transactions preserve published documents and their rejection counts`, async () => {
     for (const cached of [false, true]) {
       const { ctx, stored } = createDurableObjectContext();
@@ -2000,4 +2022,49 @@ test("opaque nested backfill stays sliced and resumes across store restarts with
     assert.equal(await lookup.read("game", "nba", game.id), null);
     assert.equal((await lookup.readEntry("game", game.id)).facts.season, 2026);
   }
+});
+
+test("a league named by ESPN's IDs reconciles no second ESPN ID from its documents or games", async () => {
+  const EspnStore = createSeasonStore({ identity: { ...POLICY, vendor: ESPN_VENDOR }, ...LEAGUE });
+  const { ctx, stored } = createDurableObjectContext();
+  const store = new EspnStore(ctx, {}, OPTIONS);
+  const lookup = store.identities.lookup;
+  const facts = { firstName: "Example", lastName: "Player", team: "NYK", season: 2025 };
+  const playerId = await mintId(lookup, "player", "espn-player", facts);
+  const game = createGame("espn-game");
+  const gameId = await mintId(lookup, "game", "espn-game", {
+    season: 2026,
+    away: game.away,
+    home: game.home,
+    start: game.start,
+  });
+  const key = "seasons/2025";
+  const retryKey = `identity:retry:${encodeURIComponent(key)}`;
+  stored.set(retryKey, { revision: "earlier", records: [{ id: "espn-retained", ...facts }] });
+  stored.set(`${IDENTITY_ERROR_PREFIX}failed:${encodeURIComponent(key)}`, 1);
+  stored.set(`${IDENTITY_ERROR_PREFIX}rejected:snapshot`, 2);
+  await store.docs.write(key, {
+    season: 2025,
+    players: [
+      { id: playerId, ...facts, espnIdentity: { id: "espn-other", facts } },
+      { id: playerId, ...facts, espnIdentity: { id: null } },
+    ],
+  });
+  await store.identities.saveVendorGames(
+    [{ id: "espn-other-game", away: game.away, home: game.home, start: game.start }],
+    3,
+  );
+  for (const vendorId of ["espn-other", "espn-retained"])
+    assert.equal(await lookup.read("player", ESPN_VENDOR, vendorId), null);
+  assert.equal(await lookup.read("game", ESPN_VENDOR, "espn-other-game"), null);
+  assert.equal(await lookup.read("player", ESPN_VENDOR, "espn-player"), playerId);
+  assert.equal(await lookup.read("game", ESPN_VENDOR, "espn-game"), gameId);
+  assert.equal(JSON.stringify(stored.get(key)).includes("espnIdentity"), false);
+  assert.equal(stored.has(retryKey), false);
+  await finishBackfill(store);
+  const status = await store.identities.readStatus();
+  assert.equal(status.unmatched, 0);
+  assert.equal(status.disputed, 0);
+  assert.equal(status.errors, 0);
+  assert.equal(status.checks.verified, true);
 });

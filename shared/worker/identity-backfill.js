@@ -91,11 +91,6 @@ function describeCheckpoint(progress, current) {
   };
 }
 
-function chooseSourceStage(source) {
-  if (source.kind !== "vendor") return AUDIT_STAGES.native;
-  return source.records.length ? AUDIT_STAGES.candidates : AUDIT_STAGES.done;
-}
-
 function countSourceRejections(source, pending) {
   return (source.rejected ?? 0) + (pending.nativeMissingEntries ?? 0);
 }
@@ -318,7 +313,7 @@ export function createIdentityBackfill(storage, options, now) {
         key,
         signature,
         offset: 0,
-        stage: chooseSourceStage(source),
+        stage: AUDIT_STAGES.native,
         candidates: [],
         candidateCursor: "",
         groupOffset: 0,

@@ -114,7 +114,7 @@ test("every reader a store with a ledger builds names a record by its minted ID 
   await store.identities.lookup.save([
     {
       type: "game",
-      vendor: "wnba",
+      vendor: wnbaIdentityPolicy.vendor,
       vendorId: leagueId,
       internalId: mintedId,
       facts: {

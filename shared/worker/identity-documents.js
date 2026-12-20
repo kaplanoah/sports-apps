@@ -66,8 +66,6 @@ const hasIdentifier = (value) =>
  * @property {string[]} gameFactFields
  * @property {(record: any, season: number | null) => object} readGameFacts
  * @property {(id: string) => object} readSeriesFacts
- * @property {string} [vendorGameSourcePrefix]
- * @property {(key: string, value: any, limit?: number) => { records: any[], rejected: number, truncated?: boolean } | null} [readSavedVendorGames]
  */
 
 /**
@@ -86,6 +84,8 @@ export function createIdentityDocuments(storage, policy, now = Date.now) {
     readNativeVendor: async (reader) => ((await isInternalMode(reader)) ? policy.vendor : null),
     formerVendors: policy.formerVendors,
   });
+  // A league named by ESPN's own IDs has no second ESPN ID to reconcile its records with.
+  const isEspnSecondary = policy.vendor !== ESPN_VENDOR;
   const nameExistingIds = (observations) =>
     observations.map((observation) => ({
       ...observation,
@@ -185,8 +185,8 @@ export function createIdentityDocuments(storage, policy, now = Date.now) {
   }
 
   async function saveVendorGames(records, key = "snapshot", rejected = 0) {
-    await saveErrors(key, rejected);
-    if (!records?.length) return;
+    await saveErrors(key, isEspnSecondary ? rejected : 0);
+    if (!isEspnSecondary || !records?.length) return;
     await refreshNativeRevision();
     const signature = JSON.stringify(records);
     if (vendorBatches.get(key) === signature) return;
@@ -273,13 +273,15 @@ export function createIdentityDocuments(storage, policy, now = Date.now) {
           }),
         });
       }
-      if (value.espnIdentity && !hasIdentifier(value.espnIdentity.id)) rejected += 1;
-      if (value.espnIdentity && hasIdentifier(value.espnIdentity.id))
-        espnPlayers.push({
-          id: value.espnIdentity.id,
-          ...value.espnIdentity.facts,
-          team: currentTeam,
-        });
+      if (value.espnIdentity && isEspnSecondary) {
+        if (hasIdentifier(value.espnIdentity.id))
+          espnPlayers.push({
+            id: value.espnIdentity.id,
+            ...value.espnIdentity.facts,
+            team: currentTeam,
+          });
+        else rejected += 1;
+      }
       if (isPlayer) {
         const facts = {
           firstName: value.firstName ?? value.facts?.firstName,
@@ -389,6 +391,9 @@ export function createIdentityDocuments(storage, policy, now = Date.now) {
     ];
   }
 
+  const listEspnPlayers = (retained, prepared) =>
+    isEspnSecondary ? mergePlayerEvidence(retained, prepared.espnPlayers) : [];
+
   async function recordRetryEvidence(transaction, key, records) {
     if (records.length) {
       const retained = await transaction.get(nameRetryKey(key));
@@ -416,12 +421,12 @@ export function createIdentityDocuments(storage, policy, now = Date.now) {
         retryEvidence = (await storage.get(nameRetryKey(sourceKey))) ?? null;
         return registerDocument(sourceKey, {
           ...prepared,
-          espnPlayers: mergePlayerEvidence(retryEvidence, prepared.espnPlayers),
+          espnPlayers: listEspnPlayers(retryEvidence, prepared),
         });
       },
       async () => {
         retryEvidence ??= (await storage.get(nameRetryKey(sourceKey)).catch(() => null)) ?? null;
-        const records = mergePlayerEvidence(retryEvidence, prepared.espnPlayers);
+        const records = listEspnPlayers(retryEvidence, prepared);
         failure = { records };
         if (records.length) await saveRetryEvidence(sourceKey, records).catch(() => {});
         return prepared.document;
@@ -521,22 +526,25 @@ export function createIdentityDocuments(storage, policy, now = Date.now) {
     }
   }
 
+  async function clearSourceEvidence(transaction, key) {
+    await transaction.delete(nameRetryKey(key));
+    await saveIdentityError(transaction, key, 0, "failed");
+    await saveIdentitySourceProblems(transaction, key, 0, 0);
+    await saveIdentitySourceRejections(transaction, key, 0);
+  }
+
   async function forgetSource(key) {
     await storage.transaction(async (transaction) => {
-      if ((await transaction.get(key)) !== undefined) return;
-      await transaction.delete(nameRetryKey(key));
-      await saveIdentityError(transaction, key, 0, "failed");
-      await saveIdentitySourceProblems(transaction, key, 0, 0);
-      await saveIdentitySourceRejections(transaction, key, 0);
+      if ((await transaction.get(key)) === undefined) await clearSourceEvidence(transaction, key);
     });
   }
 
+  const forgetFeedAnswer = (key) =>
+    storage.transaction((transaction) => clearSourceEvidence(transaction, key));
+
   async function describeBackfillSource(key, value, phase, docs) {
-    if (phase === AUDIT_PHASES.vendors) {
-      const saved = policy.readSavedVendorGames?.(key, value);
-      if (saved) return { kind: "vendor", type: "game", ...saved };
+    if (phase === AUDIT_PHASES.vendors)
       return isIdentityEntityKey(key) || isIdentityVendorKey(key) ? { kind: "mappings" } : null;
-    }
     const cached = isCachedAnswerKey(key);
     if (!cached && !isStoreDocumentPath(key)) return null;
     if (!cached && !isSameJson(await docs.read(key), value)) return { kind: "changed" };
@@ -556,23 +564,10 @@ export function createIdentityDocuments(storage, policy, now = Date.now) {
       observations: (await isInternalMode(storage))
         ? prepared.observations
         : nameExistingIds(prepared.observations),
-      records: mergePlayerEvidence(retryEvidence, prepared.espnPlayers),
+      records: listEspnPlayers(retryEvidence, prepared),
       retryEvidence,
       ...rejections,
     };
-  }
-
-  async function noteFeedAnswer(key, value) {
-    try {
-      const saved = policy.readSavedVendorGames?.(key, value);
-      if (saved)
-        await storage.transaction(async (transaction) => {
-          if (isSameJson(await transaction.get(key), value))
-            await saveIdentityError(transaction, key, saved.rejected);
-        });
-    } catch {
-      await saveErrors(key, 1, "failed").catch(() => {});
-    }
   }
 
   async function hasFailedSources() {
@@ -665,7 +660,7 @@ export function createIdentityDocuments(storage, policy, now = Date.now) {
     saveVendorGames: (records, rejected = 0) =>
       attemptIdentity("snapshot", () => saveVendorGames(records, "snapshot", rejected)),
     forgetSource,
-    noteFeedAnswer,
+    forgetFeedAnswer,
     backfill: backfill.backfill,
     backfillWhenDue: backfill.backfillWhenDue,
     lookup,

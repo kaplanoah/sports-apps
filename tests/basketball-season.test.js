@@ -3,6 +3,7 @@ import assert from "node:assert/strict";
 import {
   createStoreIds,
   listSeasonGames,
+  readGameFacts,
   renameSeasonGames,
 } from "../shared/worker/basketball-season.js";
 
@@ -71,4 +72,16 @@ test("a read's players and games take the ids the ledger named them by, and one 
   assert.equal(ids.game("1022600101"), "g_0123456789ab");
   assert.throws(() => ids.player("1022600101"), /no id for a player/);
   assert.throws(() => ids.game("1627668"), /no id for a game/);
+});
+
+test("a game's facts keep each fact it holds and the season it's read for unless it names its own", () => {
+  assert.deepEqual(readGameFacts({ id: "1", isCupFinal: false, round: 2 }, 2026), {
+    season: 2026,
+    isCupFinal: false,
+    round: 2,
+  });
+  assert.deepEqual(readGameFacts({ id: "1", season: 2025, round: null }, 2026), {
+    season: 2025,
+  });
+  assert.deepEqual(readGameFacts({ id: "1", start: "2026-06-01T23:00:00Z" }, null), {});
 });

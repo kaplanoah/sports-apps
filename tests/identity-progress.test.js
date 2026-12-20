@@ -197,10 +197,8 @@ for (const [app, Store] of /** @type {const} */ ([
     assert.equal(early.checkpoint.current, true);
     assert.equal(early.checkpoint.phase, "documents");
     assert.equal(early.checkpoint.stage, "native");
-    if (app === "wnba") {
-      const game = await first.identities.lookup.readEntry("game", nameStoredGameId(app, 0));
-      assert.equal(game.facts.isCupFinal, false);
-    }
+    const game = await first.identities.lookup.readEntry("game", nameStoredGameId(app, 0));
+    assert.equal(game.facts.season, 2026);
     assert.ok(early.checkpoint.offset > 0);
     assert.equal(early.checkpoint.savedAt, now);
     assert.equal(early.allowance.reserved, IDENTITY_WORK_PER_RUN);
