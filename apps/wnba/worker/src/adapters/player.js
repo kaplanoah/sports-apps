@@ -277,34 +277,22 @@ export function describeRegularSeason(her, ranks) {
  */
 
 /**
- * A made and attempted pair from a box score's line, where the line has one.
- * @param {unknown} pair
+ * Her shooting, steals, blocks, and turnovers in a box score's line, or none where it counts none.
+ * @param {import("../../../../../shared/worker/sports-schema.js").BasketballBoxScoreRecord["home"]["players"][number]} player
  */
-const readMadeAttempted = (pair) =>
-  Array.isArray(pair) && pair.length === 2 ? { made: pair[0], attempted: pair[1] } : null;
-
-/**
- * The counts beyond points, rebounds, and assists that a box score's line carries, each only where
- * it has it.
- * @param {Record<string, any>} player
- */
-function describeLineExtras(player) {
-  const fieldGoals = readMadeAttempted(player.fieldGoals);
-  const threes = readMadeAttempted(player.threePointers);
-  const freeThrows = readMadeAttempted(player.freeThrows);
+function describeLineExtras({ stats }) {
+  if (!stats) return {};
+  const { fieldGoals, threePointers, freeThrows, steals, blocks, turnovers } = stats;
   return {
-    ...(player.steals != null && { steals: player.steals }),
-    ...(player.blocks != null && { blocks: player.blocks }),
-    ...(player.turnovers != null && { turnovers: player.turnovers }),
-    ...(fieldGoals && {
-      fieldGoalsMade: fieldGoals.made,
-      fieldGoalsAttempted: fieldGoals.attempted,
-    }),
-    ...(threes && { threesMade: threes.made, threesAttempted: threes.attempted }),
-    ...(freeThrows && {
-      freeThrowsMade: freeThrows.made,
-      freeThrowsAttempted: freeThrows.attempted,
-    }),
+    steals,
+    blocks,
+    turnovers,
+    fieldGoalsMade: fieldGoals[0],
+    fieldGoalsAttempted: fieldGoals[1],
+    threesMade: threePointers[0],
+    threesAttempted: threePointers[1],
+    freeThrowsMade: freeThrows[0],
+    freeThrowsAttempted: freeThrows[1],
   };
 }
 

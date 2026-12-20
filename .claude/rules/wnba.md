@@ -10,7 +10,7 @@ paths:
   - ESPN is the WNBA's only source. The league's own feeds refuse automated reads, so the Worker never asks them.
   - The season comes from ESPN's scoreboards and standings, through the shared `espn-basketball.js`, which `worker/src/espn-season.js` hands the WNBA's months, rounds, seeding, and tables:
     - each month's scoreboard of the season's games, kept and read again every six hours (the shared `espn-months.js`), and yesterday's and today's scoreboards with each update, whose games stand in for their month's
-    - the standings, only once a game of the season has started, and only once ESPN's tables list every team once and are of the season asked for
+    - the standings, only once a game of the season has started, and only once ESPN's tables list every team once, are of the season asked for, and count more games played than the standings saved
     - the series, from the playoff games and the standings, since ESPN draws no bracket
   - The current season is the latest one ESPN lists games of, of next year's, this year's, and last year's, so a new season becomes current once the league releases its schedule.
   - A read that fails leaves what it feeds as saved, and the health's `feeds` names it. A scoreboard listing a game the store can't read still saves the rest, and counts as failing; a standings table with a row the store can't read is refused whole.

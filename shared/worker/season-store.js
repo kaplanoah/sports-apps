@@ -238,22 +238,12 @@ function isWatching(socket, path) {
   );
 }
 
-// What a league's reads keep between updates, under keys the store's paths can't name. A kept
-// answer is no identity source, so each write clears any counts an earlier release left on its key.
-/**
- * @param {any} storage
- * @param {(key: string) => Promise<unknown>} forgetIdentity
- */
-const createFeedStorage = (storage, forgetIdentity) => ({
+// What a league's reads keep between updates, under keys the store's paths can't name.
+/** @param {any} storage */
+const createFeedStorage = (storage) => ({
   get: (key) => storage.get(nameStoredFeedKey(key)),
-  put: async (key, value) => {
-    await storage.put(nameStoredFeedKey(key), value);
-    await forgetIdentity(nameStoredFeedKey(key));
-  },
-  delete: async (key) => {
-    await storage.delete(nameStoredFeedKey(key));
-    await forgetIdentity(nameStoredFeedKey(key));
-  },
+  put: (key, value) => storage.put(nameStoredFeedKey(key), value),
+  delete: (key) => storage.delete(nameStoredFeedKey(key)),
 });
 
 function openWatchSocket(ctx) {
@@ -299,10 +289,7 @@ export function createSeasonStore(league) {
         fetchImpl = (input, init) => fetch(input, init),
         createLoadSnapshot = (/** @type {typeof fetch} */ fetchWith) =>
           league.createLoadSnapshot(
-            createFeedStorage(
-              ctx.storage,
-              async (key) => await this.identities?.forgetFeedAnswer(key).catch(() => {}),
-            ),
+            createFeedStorage(ctx.storage),
             fetchWith,
             (key) => ctx.storage.get(key),
             this.identities?.lookup ?? null,

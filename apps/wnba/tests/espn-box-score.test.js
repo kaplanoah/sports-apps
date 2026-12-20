@@ -5,7 +5,9 @@ import {
   describeEspnBoxScore,
   listBoxScorePlayers,
 } from "../worker/src/adapters/espn-box-score.js";
+import { describeGameLogs, describePlayerNumbers } from "../worker/src/adapters/player.js";
 import { ESPN_BOX_SCORES, mintPlayerIds } from "./espn-box-score-fixtures.js";
+import { describeStoredFinal } from "./player-fixtures.js";
 
 // The league's own box scores of the games ESPN's fixture holds, recorded while it still answered.
 const LEAGUE = JSON.parse(
@@ -69,22 +71,102 @@ const mapLeagueLines = (game) =>
       .filter((player) => player.played === "1")
       .map(({ firstName, familyName, statistics }) => [
         `${firstName} ${familyName}`,
-        [statistics.points, statistics.reboundsTotal, statistics.assists, statistics.foulsPersonal],
+        {
+          points: statistics.points,
+          rebounds: statistics.reboundsTotal,
+          assists: statistics.assists,
+          fouls: statistics.foulsPersonal,
+          stats: {
+            fieldGoals: [statistics.fieldGoalsMade, statistics.fieldGoalsAttempted],
+            threePointers: [statistics.threePointersMade, statistics.threePointersAttempted],
+            freeThrows: [statistics.freeThrowsMade, statistics.freeThrowsAttempted],
+            blocks: statistics.blocks,
+            turnovers: statistics.turnovers,
+          },
+        },
       ]),
   );
 
-test("each player in ESPN's box score has the line the league gave her", () => {
+/**
+ * Each player's steals as ESPN's summary counts them, by the store's id for her.
+ * ESPN and the league credit a few steals to different players, so her steals are ESPN's own.
+ * @param {any} summary ESPN's game summary
+ * @param {Map<string, string>} playerIds the store's id for each ESPN id
+ */
+const mapEspnSteals = (summary, playerIds) =>
+  new Map(
+    summary.boxscore.players.flatMap((/** @type {any} */ { statistics: [{ keys, athletes }] }) =>
+      athletes.map((/** @type {any} */ { athlete, stats }) => [
+        playerIds.get(athlete.id),
+        Number(stats[keys.indexOf("steals")]),
+      ]),
+    ),
+  );
+
+test("each player in ESPN's box score has the line the league gave her, her shooting, blocks, and turnovers too, and ESPN's steals", () => {
   for (const [id, { summary }] of Object.entries(ESPN_BOX_SCORES.games)) {
-    const box = describeEspnBoxScore(summary, { id, season: 2026 }, mintPlayerIds(summary));
+    const playerIds = mintPlayerIds(summary);
+    const box = describeEspnBoxScore(summary, { id, season: 2026 }, playerIds);
     const players = [...box.away.players, ...box.home.players];
     const lines = mapLeagueLines(LEAGUE[id].game);
+    const steals = mapEspnSteals(summary, playerIds);
     assert.equal(players.length, lines.size, id);
-    for (const { firstName, lastName, points, rebounds, assists, fouls } of players)
+    for (const {
+      id: playerId,
+      firstName,
+      lastName,
+      points,
+      rebounds,
+      assists,
+      fouls,
+      stats,
+    } of players) {
+      const name = `${firstName} ${lastName}`;
+      const { steals: espnSteals, ...counts } = stats;
       assert.deepEqual(
-        [points, rebounds, assists, fouls],
-        lines.get(`${firstName} ${lastName}`),
-        `${id} ${firstName} ${lastName}`,
+        { points, rebounds, assists, fouls, stats: counts },
+        lines.get(name),
+        `${id} ${name}`,
       );
+      assert.equal(espnSteals, steals.get(playerId), `${id} ${name}`);
+    }
+  }
+});
+
+test("her last game, from the box score the store makes of ESPN's summary, has her shooting, steals, blocks, and turnovers", () => {
+  const id = "1042600112";
+  const { summary } = ESPN_BOX_SCORES.games[id];
+  const playerIds = mintPlayerIds(summary);
+  const { game } = describeStoredFinal({
+    id,
+    start: "2026-09-21T23:00:00Z",
+    away: { team: "GSV", score: 0 },
+    home: { team: "DAL", score: 0 },
+  });
+  const box = describeEspnBoxScore(summary, game, playerIds);
+  const { logs } = describeGameLogs([game], new Map([[id, box]]));
+  const lines = mapLeagueLines(LEAGUE[id].game);
+  const steals = mapEspnSteals(summary, playerIds);
+  for (const { espnId, firstName, lastName } of listBoxScorePlayers(summary)) {
+    const playerId = /** @type {string} */ (playerIds.get(espnId));
+    const log = /** @type {any} */ (logs.get(playerId));
+    const { lastGame } = describePlayerNumbers({ name: log.name, totals: null, log });
+    const { stats } = /** @type {any} */ (lines.get(`${firstName} ${lastName}`));
+    assert.deepEqual(
+      [
+        [lastGame?.fieldGoalsMade, lastGame?.fieldGoalsAttempted],
+        [lastGame?.threesMade, lastGame?.threesAttempted],
+        [lastGame?.freeThrowsMade, lastGame?.freeThrowsAttempted],
+        [lastGame?.steals, lastGame?.blocks, lastGame?.turnovers],
+      ],
+      [
+        stats.fieldGoals,
+        stats.threePointers,
+        stats.freeThrows,
+        [steals.get(playerId), stats.blocks, stats.turnovers],
+      ],
+      `${firstName} ${lastName}`,
+    );
   }
 });
 
@@ -123,6 +205,13 @@ test("ESPN's box score lists each player who played by her ESPN id, name, team a
     { espnId: "2529622", firstName: "Kayla", lastName: "Thornton", team: "GSV", number: "5" },
   );
   assert.equal(players.length, 17);
+});
+
+test("a box score naming a player ESPN gives no name is refused, before any player is named", () => {
+  const nameless = structuredClone(ESPN_BOX_SCORES.games["1042600112"].summary);
+  delete nameless.boxscore.players[0].statistics[0].athletes[0].athlete.displayName;
+  assert.throws(() => listBoxScorePlayers(nameless), /no name/);
+  assert.throws(() => describeEspnBoxScore(nameless, { id: "1042600112" }, new Map()), /no name/);
 });
 
 test("ESPN has no box score of a game that hasn't started, or that it hasn't written one for", () => {

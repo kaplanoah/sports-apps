@@ -1419,35 +1419,22 @@ for (const variant of LEAGUE_STORES) {
   });
 }
 
-for (const change of ["put", "delete"]) {
-  test(`a kept feed answer's ${change} clears identity counts an earlier release left on its key`, async () => {
-    const { ctx, stored } = createDurableObjectContext();
-    let feeds = null;
-    const FeedStore = createSeasonStore({
-      identity: POLICY,
-      ...LEAGUE,
-      createLoadSnapshot: (storage) => {
-        feeds = storage;
-        return async () => ({ season: 2026 });
-      },
-    });
-    const store = new FeedStore(ctx, {}, OPTIONS);
-    await finishBackfill(store);
-    const key = "feed:networks:202606";
-    stored.set(key, { data: { events: [] } });
-    stored.set(nameIdentityErrorKey(key, "rejected"), 2);
-    stored.set(nameIdentityErrorKey(key, "failed"), 1);
-    assert.equal((await store.identities.readStatus()).checks.verified, false);
-    if (change === "put") await feeds.put("networks:202606", { data: { events: [] } });
-    else await feeds.delete("networks:202606");
-    assert.equal(
-      [...stored.keys()].filter((stale) => stale.includes(encodeURIComponent(key))).length,
-      0,
-    );
-    assert.equal((await store.identities.readStatus()).errors, 0);
-    assert.equal((await store.identities.readStatus()).checks.verified, true);
-  });
-}
+test("an audit clears identity counts kept on a key that is no identity source", async () => {
+  const { ctx, stored } = createDurableObjectContext();
+  const key = "feed:networks:202606";
+  stored.set(key, { data: { events: [] } });
+  stored.set(nameIdentityErrorKey(key, "rejected"), 2);
+  stored.set(nameIdentityErrorKey(key, "failed"), 1);
+  const store = new (createSeasonStore({ identity: POLICY, ...LEAGUE }))(ctx, {}, OPTIONS);
+  await finishBackfill(store);
+  assert.deepEqual(
+    [...stored.keys()].filter((counted) => counted.includes(encodeURIComponent(key))),
+    [],
+  );
+  const status = await store.identities.readStatus();
+  assert.equal(status.errors, 0);
+  assert.equal(status.checks.verified, true);
+});
 
 for (const variant of LEAGUE_STORES.filter((variant) => variant.name !== "internal")) {
   test(`${variant.name} unavailable storage transactions preserve published documents`, async () => {

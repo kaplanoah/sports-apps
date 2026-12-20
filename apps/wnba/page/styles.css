@@ -309,7 +309,6 @@
   --game-card-now: var(--now);
   --game-card-won: var(--result);
   --game-row-height: 90px;
-  --game-side-offset: 0px;
   --game-label-offset: -32px;
   --game-headline-offset: 0px;
   --game-status-offset: 32px;

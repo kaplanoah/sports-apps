@@ -54,7 +54,7 @@ const indexTotals = (season) =>
 const readRanks = (season) => describeRanks([...indexTotals(season).values()], FULL_SEASON_GAMES);
 
 /**
- * A line of a box score, with the counts beyond points that the league's box scores carry.
+ * A line of a box score, with her shooting, steals, blocks, and turnovers.
  * @param {string} id
  * @param {string} firstName
  * @param {string} lastName
@@ -67,12 +67,15 @@ const describeLine = (id, firstName, lastName, line) => ({
   minutes: 36,
   rebounds: 2,
   assists: 3,
-  steals: 3,
-  blocks: 3,
-  turnovers: 2,
-  fieldGoals: [6, 13],
-  threePointers: [1, 3],
-  freeThrows: [6, 6],
+  fouls: 1,
+  stats: {
+    fieldGoals: [6, 13],
+    threePointers: [1, 3],
+    freeThrows: [6, 6],
+    steals: 3,
+    blocks: 3,
+    turnovers: 2,
+  },
   ...line,
 });
 

@@ -35,6 +35,7 @@ import { formatSheetColors } from "./sheet-colors.js";
 import { renderSheetMessage } from "./sheet-parts.js";
 
 /** @typedef {import("./games-view.js").Game} Game */
+/** @typedef {import("./box-score-view.js").BoxScore} BoxScore */
 /** @typedef {{ id: string, kind: "box" | "preview", details: any, error: any, lead: any, isLeadLoading: boolean }} ShownGame */
 
 // The game the sheet shows. Each opening, and each switch to a box score, is a new one, so an
@@ -86,7 +87,7 @@ function describeRecord(team) {
  * Whether a side of the game shows Bonus, which only a live game's box score says, as the store
  * reads it with each update while the sheet is open.
  * @param {Pick<Game, "state">} game
- * @param {any} boxScore the box score the sheet shows, or null
+ * @param {BoxScore | null} boxScore the box score the sheet shows, or null
  * @param {"away" | "home"} place
  */
 export const isShownInBonus = (game, boxScore, place) =>
@@ -94,7 +95,7 @@ export const isShownInBonus = (game, boxScore, place) =>
 
 /**
  * @param {Game} game
- * @param {any} boxScore
+ * @param {BoxScore | null} boxScore
  * @param {"away" | "home"} place
  */
 const renderBonus = (game, boxScore, place) =>
@@ -102,7 +103,7 @@ const renderBonus = (game, boxScore, place) =>
 
 /**
  * @param {Game} game
- * @param {any} boxScore
+ * @param {BoxScore | null} boxScore
  * @param {"away" | "home"} place
  */
 function renderFaceOffSide(game, boxScore, place) {
@@ -129,7 +130,7 @@ const renderWhereToWatch = (game) => game.state !== "final" && renderNetworks(ga
 // score, and where to watch.
 /**
  * @param {Game} game
- * @param {any} boxScore
+ * @param {BoxScore | null} boxScore
  */
 const renderFaceOff = (game, boxScore) =>
   html`<div class="faceoff">

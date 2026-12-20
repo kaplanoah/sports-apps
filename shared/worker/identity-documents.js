@@ -21,6 +21,10 @@ import { migrateStoreIds } from "./identity-migration.js";
 
 const CACHED_ANSWER_PREFIX = nameJobKey(DETAIL_READS_JOB, DETAIL_ANSWER_PREFIX);
 const isCachedAnswerKey = (key) => key.startsWith(CACHED_ANSWER_PREFIX);
+// Only stored documents and cached detail answers register identities, so a count kept on any
+// other key, like a kept feed's, counts nothing coverage stands on.
+/** @param {string} key */
+const isSourceKey = (key) => isCachedAnswerKey(key) || isStoreDocumentPath(key);
 const FAILED_PREFIX = `${IDENTITY_ERROR_PREFIX}failed:`;
 const ERROR_SCAN_LIMIT = 20;
 const PLAYER_FIELDS = new Set(["players", "batters", "pitchers", "starters", "leaders"]);
@@ -326,20 +330,24 @@ export function createIdentityDocuments(storage, policy, now = Date.now) {
     await saveIdentitySourceProblems(transaction, key, 0, 0);
   }
 
+  /**
+   * Clears a key's counts once it holds no identity source, and says whether it did.
+   * @param {string} key
+   * @returns {Promise<boolean>}
+   */
   async function forgetSource(key) {
-    await storage.transaction(async (transaction) => {
-      if ((await transaction.get(key)) === undefined) await clearSourceEvidence(transaction, key);
+    return await storage.transaction(async (transaction) => {
+      if (isSourceKey(key) && (await transaction.get(key)) !== undefined) return false;
+      await clearSourceEvidence(transaction, key);
+      return true;
     });
   }
-
-  const forgetFeedAnswer = (key) =>
-    storage.transaction((transaction) => clearSourceEvidence(transaction, key));
 
   async function describeBackfillSource(key, value, phase, docs) {
     if (phase === AUDIT_PHASES.vendors)
       return isIdentityEntityKey(key) || isIdentityVendorKey(key) ? { kind: "mappings" } : null;
+    if (!isSourceKey(key)) return null;
     const cached = isCachedAnswerKey(key);
-    if (!cached && !isStoreDocumentPath(key)) return null;
     if (!cached && !isSameJson(await docs.read(key), value)) return { kind: "changed" };
     const source = describeSourceDocument(key, value);
     const prepared = await expandWithKnownFacts(
@@ -365,8 +373,7 @@ export function createIdentityDocuments(storage, policy, now = Date.now) {
     let retry = false;
     for (const [path] of errors) {
       const key = decodeURIComponent(path.slice(FAILED_PREFIX.length));
-      if ((await storage.get(key)) === undefined) await forgetSource(key);
-      else retry = true;
+      if (!(await forgetSource(key))) retry = true;
     }
     return retry;
   }
@@ -442,7 +449,6 @@ export function createIdentityDocuments(storage, policy, now = Date.now) {
     prepareDetailWrite,
     publishDocument,
     forgetSource,
-    forgetFeedAnswer,
     backfill: backfill.backfill,
     backfillWhenDue: backfill.backfillWhenDue,
     lookup,

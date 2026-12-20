@@ -628,9 +628,9 @@ const BoxScoreSide = z.looseObject({
   // Box scores kept for good from before the bonus was read have none, and none was live.
   isInBonus: z.boolean().optional(),
   stats: z.object({
-    fieldGoals: z.tuple([Count, Count]).refine(([made, attempted]) => made <= attempted),
-    threePointers: z.tuple([Count, Count]).refine(([made, attempted]) => made <= attempted),
-    freeThrows: z.tuple([Count, Count]).refine(([made, attempted]) => made <= attempted),
+    fieldGoals: MadeAttempted,
+    threePointers: MadeAttempted,
+    freeThrows: MadeAttempted,
     rebounds: Count,
     assists: Count,
     turnovers: Count,
@@ -648,6 +648,17 @@ const BoxScoreSide = z.looseObject({
       rebounds: Count,
       assists: Count,
       fouls: Count,
+      // Box scores kept for good from the league's own feeds count none of these.
+      stats: z
+        .object({
+          fieldGoals: MadeAttempted,
+          threePointers: MadeAttempted,
+          freeThrows: MadeAttempted,
+          steals: Count,
+          blocks: Count,
+          turnovers: Count,
+        })
+        .optional(),
     }),
   ),
 });

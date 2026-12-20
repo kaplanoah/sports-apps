@@ -126,7 +126,7 @@ export function listReportedPlayers(report, { findTeam, isShown }) {
   return validateSportsData(ReportedPlayers, byTeam);
 }
 
-const BACKUP_STATES = { pre: "pre", in: "live", post: "final" };
+const ESPN_GAME_STATES = { pre: "pre", in: "live", post: "final" };
 
 /**
  * A game's state as ESPN's status names it. ESPN marks a postponed or canceled game "post" without
@@ -135,7 +135,7 @@ const BACKUP_STATES = { pre: "pre", in: "live", post: "final" };
  */
 function readEspnGameState(status) {
   if (status?.type?.state === "post" && status.type.completed === false) return "pre";
-  return BACKUP_STATES[status?.type?.state] ?? "pre";
+  return ESPN_GAME_STATES[status?.type?.state] ?? "pre";
 }
 
 // ESPN's scoreboard gives each score as text, and a game takes one only as a number.
@@ -720,14 +720,17 @@ const readStat = (statistics, name) => statistics.find((stat) => stat.name === n
 const readCount = (statistics, name) => Number(readStat(statistics, name) ?? 0);
 
 // ESPN writes shooting as made-attempted, like 22-70.
+/** @param {unknown} text */
+const readMadeAttempted = (text) =>
+  String(text ?? "0-0")
+    .split("-")
+    .map(Number);
+
 /**
  * @param {any[]} statistics
  * @param {string} name
  */
-const readShooting = (statistics, name) =>
-  String(readStat(statistics, name) ?? "0-0")
-    .split("-")
-    .map(Number);
+const readShooting = (statistics, name) => readMadeAttempted(readStat(statistics, name));
 
 // ESPN's team stats count only its players' rebounds, where its plays count the team's too.
 /**
@@ -755,9 +758,14 @@ function readTeamAthletes(summary, espnId) {
   return { keys: group?.keys ?? [], athletes };
 }
 
-/** @param {any} athlete one of ESPN's players */
+/**
+ * A player's first and last names from ESPN's one name for her. Throws when ESPN gives none.
+ * @param {any} athlete one of ESPN's players
+ */
 function readAthleteName(athlete) {
-  const [firstName, ...lastNames] = String(athlete.displayName).split(" ");
+  const name = typeof athlete.displayName === "string" ? athlete.displayName.trim() : "";
+  if (!name) throw new Error("ESPN's box score names a player with no name");
+  const [firstName, ...lastNames] = name.split(" ");
   return { firstName, lastName: lastNames.join(" ") };
 }
 
@@ -805,6 +813,8 @@ export function listEspnBoxScorePlayers(summary, findTeam) {
 function describeEspnPlayer({ athlete, stats }, keys, playerIds) {
   /** @param {string} key */
   const read = (key) => Number(stats[keys.indexOf(key)] ?? 0);
+  /** @param {string} name what ESPN calls the made count, the attempted's name following */
+  const readPair = (name) => readMadeAttempted(stats[keys.indexOf(`${name}Made-${name}Attempted`)]);
   return {
     id: playerIds.get(String(athlete.id)) ?? null,
     ...readAthleteName(athlete),
@@ -813,6 +823,14 @@ function describeEspnPlayer({ athlete, stats }, keys, playerIds) {
     rebounds: read("rebounds"),
     assists: read("assists"),
     fouls: read("fouls"),
+    stats: {
+      fieldGoals: readPair("fieldGoals"),
+      threePointers: readPair("threePointFieldGoals"),
+      freeThrows: readPair("freeThrows"),
+      steals: read("steals"),
+      blocks: read("blocks"),
+      turnovers: read("turnovers"),
+    },
   };
 }
 

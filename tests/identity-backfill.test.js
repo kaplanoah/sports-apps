@@ -464,6 +464,33 @@ test("candidate groups move atomically with corrected native facts", async () =>
   assert.equal((await harness.ctx.storage.list({ prefix: newPrefix })).size, 1);
 });
 
+test("an audit puts back a ledger entry missing from its candidate group, so ESPN's first naming of it adopts its ID", async () => {
+  const harness = createMeasuredContext();
+  const game = { ...createGame("g_00000000000a"), start: "2026-06-01T23:00:00Z" };
+  const facts = { season: 2026, away: "NYL", home: "LVA", start: game.start };
+  harness.stored.set(nameIdentityModeKey("wnba"), "internal");
+  harness.stored.set("seasons/2026", { year: 2026, games: [game] });
+  const store = new WnbaStore(harness.ctx, {}, harness.options);
+  await Promise.all(harness.blocked.splice(0));
+  await store.identities.lookup.save([
+    {
+      type: "game",
+      vendor: "wnba",
+      vendorId: "1022600001",
+      internalId: game.id,
+      facts,
+      evidence: { method: "existing-id" },
+    },
+  ]);
+  for (const key of [...harness.stored.keys()])
+    if (key.startsWith(IDENTITY_CANDIDATE_PREFIX)) harness.stored.delete(key);
+  await finishBackfill(store);
+  const ids = await store.identities.lookup.nameStoreIds("game", [
+    { vendorId: "401700001", facts },
+  ]);
+  assert.equal(ids.get("401700001"), game.id);
+});
+
 test("the mapping audit skips derived candidate entries rather than charging every indexed row", async () => {
   const harness = createMeasuredContext();
   const store = new LeagueStore(harness.ctx, {}, harness.options);

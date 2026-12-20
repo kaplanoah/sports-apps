@@ -391,19 +391,17 @@ export function createIdentityLookup(
 ) {
   /**
    * The records in a native record's candidate group that a former vendor alone registers, which
-   * it may turn out to be, with their facts, leaving out those the batch already named.
+   * it may turn out to be, with their facts.
    * @param {any} transaction @param {"game" | "player"} type @param {string} nativeVendor
-   * @param {any} record the native record @param {Set<string>} named
+   * @param {any} record the native record
    */
-  async function listAdoptableIn(transaction, type, nativeVendor, record, named) {
+  async function listAdoptableIn(transaction, type, nativeVendor, record) {
     const indexed = await transaction.list({
       prefix: nameIdentityCandidatePrefix(league, type, record),
     });
     const adoptable = [];
     for (const id of indexed.values()) {
-      const entry = named.has(id)
-        ? null
-        : await readRegisteredEntry(transaction, league, type, formerVendors, id);
+      const entry = await readRegisteredEntry(transaction, league, type, formerVendors, id);
       if (entry && !entry.vendors[nativeVendor]) adoptable.push({ id, ...entry.facts });
     }
     return adoptable;
@@ -417,16 +415,15 @@ export function createIdentityLookup(
    * @param {{ type: "game" | "player", vendor: string, vendorId: string, facts?: object }} asked
    *   the native vendor's record
    * @param {any[]} batch every record of the batch, by its native ID and facts
-   * @param {Set<string>} named the internal IDs the batch already named
    */
-  async function discoverNativeIn(transaction, asked, batch, named) {
+  async function discoverNativeIn(transaction, asked, batch) {
     const previous = await transaction.get(
       nameVendorKey(league, asked.type, asked.vendor, asked.vendorId),
     );
     if (previous) return previous.internalId;
     const record = { id: asked.vendorId, ...asked.facts };
     const adoptable = formerVendors.length
-      ? await listAdoptableIn(transaction, asked.type, asked.vendor, record, named)
+      ? await listAdoptableIn(transaction, asked.type, asked.vendor, record)
       : [];
     const match = findConfidentMatch(asked.type, record, adoptable, batch);
     let internalId = match ? String(match.candidate.id) : null;
@@ -558,8 +555,7 @@ export function createIdentityLookup(
         for (const { vendorId, facts } of records) {
           if (ids.has(vendorId)) continue;
           const asked = { type, vendor: nativeVendor, vendorId, facts };
-          const named = new Set(ids.values());
-          ids.set(vendorId, await discoverNativeIn(transaction, asked, batch, named));
+          ids.set(vendorId, await discoverNativeIn(transaction, asked, batch));
         }
         return ids;
       });
