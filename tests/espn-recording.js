@@ -74,3 +74,72 @@ export async function recordEspnSeason(league) {
     process.exit(1);
   }
 }
+
+// The team stats a box score reads, by ESPN's names.
+const TEAM_STATS = [
+  "fieldGoalsMade-fieldGoalsAttempted",
+  "threePointFieldGoalsMade-threePointFieldGoalsAttempted",
+  "freeThrowsMade-freeThrowsAttempted",
+  "assists",
+  "totalTurnovers",
+  "pointsInPaint",
+  "largestLead",
+  "leadChanges",
+];
+
+// A live game's competition and teams also carry each team's timeouts left and bonus.
+/** @param {any} competition */
+const trimCompetition = ({ status, timeoutsAvailable, competitors }) => ({
+  status: { type: { state: status.type.state, completed: status.type.completed } },
+  timeoutsAvailable,
+  competitors: competitors.map(
+    ({ homeAway, team, score, linescores, timeoutsRemaining, fouls }) => ({
+      homeAway,
+      team: { id: team.id },
+      score,
+      linescores: (linescores ?? []).map(({ displayValue }) => ({ displayValue })),
+      timeoutsRemaining,
+      fouls: fouls && { bonusState: fouls.bonusState },
+    }),
+  ),
+});
+
+/** @param {any} boxscore */
+const trimBoxScore = ({ teams, players }) => ({
+  teams: teams.map(({ team, statistics }) => ({
+    team: { id: team.id },
+    statistics: statistics
+      .filter(({ name }) => TEAM_STATS.includes(name))
+      .map(({ name, displayValue }) => ({ name, displayValue })),
+  })),
+  players: players.map(({ team, statistics }) => ({
+    team: { id: team.id },
+    statistics: statistics.map(({ keys, athletes }) => ({
+      keys,
+      athletes: athletes.map(({ athlete, starter, didNotPlay, stats }) => ({
+        athlete: { id: athlete.id, displayName: athlete.displayName, jersey: athlete.jersey },
+        starter,
+        didNotPlay,
+        stats,
+      })),
+    })),
+  })),
+});
+
+/**
+ * ESPN's summary of a game, trimmed to what its box score reads.
+ * @param {any} summary
+ */
+export const trimEspnSummary = ({ header, boxscore, plays }) => ({
+  header: { competitions: header.competitions.map(trimCompetition) },
+  boxscore: trimBoxScore(boxscore),
+  plays: plays.map(({ type, team, period, clock, awayScore, homeScore, scoringPlay }) => ({
+    type: { text: type?.text },
+    team: team && { id: team.id },
+    period: { number: period.number },
+    clock: { displayValue: clock.displayValue },
+    awayScore,
+    homeScore,
+    scoringPlay,
+  })),
+});

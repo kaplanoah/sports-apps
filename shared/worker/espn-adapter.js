@@ -817,12 +817,24 @@ function describeEspnPlayer({ athlete, stats }, keys, playerIds) {
 }
 
 /**
+ * A team's timeouts left, which ESPN counts only while it follows a game live, and otherwise sends as
+ * zeros or leaves out.
+ * @param {any} competition the summary's competition
+ * @param {any} competitor
+ */
+const readTimeouts = (competition, competitor) =>
+  competition.timeoutsAvailable === true && Number.isInteger(competitor.timeoutsRemaining)
+    ? competitor.timeoutsRemaining
+    : null;
+
+/**
  * @param {any} summary ESPN's game summary
+ * @param {any} competition the summary's competition
  * @param {any} competitor
  * @param {Map<string, string>} playerIds
  * @param {(espnId: string) => string | null} findTeam
  */
-function describeEspnTeam(summary, competitor, playerIds, findTeam) {
+function describeEspnTeam(summary, competition, competitor, playerIds, findTeam) {
   const espnId = String(competitor.team.id);
   const statistics =
     summary.boxscore.teams?.find((/** @type {any} */ entry) => String(entry.team?.id) === espnId)
@@ -840,7 +852,7 @@ function describeEspnTeam(summary, competitor, playerIds, findTeam) {
     periods: (competitor.linescores ?? []).map((/** @type {any} */ period) =>
       Number(period.displayValue),
     ),
-    timeouts: null,
+    timeouts: readTimeouts(competition, competitor),
     stats: {
       fieldGoals: readShooting(statistics, "fieldGoalsMade-fieldGoalsAttempted"),
       threePointers: readShooting(
@@ -881,8 +893,8 @@ export function describeEspnBoxScore(summary, game, playerIds, findTeam) {
   const { competition, sides } = readCompetitors(summary);
   const state = readEspnGameState(competition?.status);
   if (state === "pre" || !sides.away || !sides.home || !summary.boxscore) return null;
-  const away = describeEspnTeam(summary, sides.away, playerIds, findTeam);
-  const home = describeEspnTeam(summary, sides.home, playerIds, findTeam);
+  const away = describeEspnTeam(summary, competition, sides.away, playerIds, findTeam);
+  const home = describeEspnTeam(summary, competition, sides.home, playerIds, findTeam);
   const leadChanges = readStat(summary.boxscore.teams?.[0]?.statistics ?? [], "leadChanges");
   return validateSportsData(BasketballBoxScore, {
     ...game,

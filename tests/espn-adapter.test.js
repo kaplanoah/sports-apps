@@ -4,8 +4,10 @@ import { readFileSync } from "node:fs";
 import { listOutPlayers } from "../apps/wnba/worker/src/injuries.js";
 import { listInjuredPlayers } from "../apps/mlb/worker/src/injuries.js";
 import { findTeamCodeByEspnId } from "../apps/wnba/page/js/teams.js";
+import { findTeamCodeByEspnId as findNbaTeam } from "../apps/nba/page/js/teams.js";
 import {
   describeBasketballLead,
+  describeEspnBoxScore,
   describeHighlights,
   fetchInjuryReport,
   listReportedPlayers,
@@ -371,4 +373,28 @@ test("only a game ESPN puts in its playoffs keeps the series wins ESPN hangs on 
 test("yesterday is the Eastern day before, across a clock change", () => {
   assert.deepEqual(listRecentEspnDays(Date.parse("2027-03-15T04:30Z")), ["20270314", "20270315"]);
   assert.deepEqual(listRecentEspnDays(Date.parse("2026-11-02T04:30Z")), ["20261031", "20261101"]);
+});
+
+// ESPN's summary of an NBA game under way, recorded with one team in the bonus and the other not.
+const LIVE_GAME = JSON.parse(
+  readFileSync(
+    new URL("../apps/nba/tests/fixtures/2026-12-20-espn-live-game.json", import.meta.url),
+    "utf8",
+  ),
+);
+
+/** @param {any} summary */
+const describeLiveBoxScore = (summary) =>
+  describeEspnBoxScore(summary, { id: LIVE_GAME.eventId }, new Map(), findNbaTeam);
+
+test("a game ESPN follows live gives each team's timeouts left, and one it doesn't gives none", () => {
+  const live = describeLiveBoxScore(LIVE_GAME.summary);
+  assert.deepEqual(
+    [live.state, live.away.team, live.away.timeouts, live.home.team, live.home.timeouts],
+    ["live", "WAS", 6, "BKN", 6],
+  );
+  const unfollowed = structuredClone(LIVE_GAME.summary);
+  unfollowed.header.competitions[0].timeoutsAvailable = false;
+  const box = describeLiveBoxScore(unfollowed);
+  assert.deepEqual([box.away.timeouts, box.home.timeouts], [null, null]);
 });

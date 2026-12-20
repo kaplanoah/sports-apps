@@ -625,6 +625,7 @@ const BoxScoreSide = z.looseObject({
   team: Identifier.nullable(),
   score: Count,
   periods: z.array(Count),
+  timeouts: NullableCount,
   stats: z.object({
     fieldGoals: z.tuple([Count, Count]).refine(([made, attempted]) => made <= attempted),
     threePointers: z.tuple([Count, Count]).refine(([made, attempted]) => made <= attempted),
