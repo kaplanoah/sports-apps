@@ -24,12 +24,9 @@ export const IDENTITY_COVERAGE_KEY = `${IDENTITY_PREFIX}coverage-revision`;
 export const IDENTITY_BACKFILL_KEY = `${IDENTITY_PREFIX}backfill`;
 export const IDENTITY_ERROR_PREFIX = `${IDENTITY_PREFIX}error:`;
 export const IDENTITY_UNREGISTERED_PREFIX = `${IDENTITY_PREFIX}unregistered:`;
-export const IDENTITY_RETRY_PREFIX = `${IDENTITY_PREFIX}retry:`;
 export const IDENTITY_WORK_KEY = `${IDENTITY_PREFIX}work`;
 /** Where a store keeps how its last move of its records to another ID mode went. */
 export const IDENTITY_MIGRATION_KEY = `${IDENTITY_PREFIX}migration`;
-const SOURCE_REJECTION_PREFIX = `${IDENTITY_PREFIX}source-rejected:`;
-const nameSourceRejectionKey = (key) => `${SOURCE_REJECTION_PREFIX}${encodeURIComponent(key)}`;
 export const nameIdentityErrorKey = (key, kind) =>
   `${IDENTITY_ERROR_PREFIX}${kind}:${encodeURIComponent(key)}`;
 export const IDENTITY_PREFIX_END = namePrefixEnd(IDENTITY_PREFIX);
@@ -39,12 +36,8 @@ export const isIdentityVendorKey = (key) => key.startsWith(VENDOR_PREFIX);
 const nameStatusKey = (league) => `${IDENTITY_PREFIX}status:${encodeURIComponent(league)}`;
 export const IDENTITY_CANDIDATE_PREFIX = `${IDENTITY_PREFIX}candidate:`;
 export const IDENTITY_CANDIDATE_END = namePrefixEnd(IDENTITY_CANDIDATE_PREFIX);
-export const nameIdentityCandidateGroup = (type, record) =>
+const nameIdentityCandidateGroup = (type, record) =>
   type === "game" ? nameIdentityGameGroup(record) : readPlayerName(record);
-export const isIdentityNativeCandidate = (type, entry, vendor) =>
-  type !== "game" || !!entry.vendors[vendor];
-const nameFactsRevisionKey = (league) =>
-  `${IDENTITY_PREFIX}facts-revision:${encodeURIComponent(league)}`;
 /**
  * Where a store keeps the ID mode its documents name records by, for a league whose policy names
  * none: "vendor" while they keep the league's IDs, and "internal" once they hold minted ones.
@@ -73,7 +66,6 @@ const nameVendorKey = (league, type, vendor, id) =>
   `${VENDOR_PREFIX}${encodeURIComponent(vendor)}:${encodeURIComponent(league)}:${type}:${encodeURIComponent(id)}`;
 const nameProblemKey = (key) => `${IDENTITY_PREFIX}problem:${key}`;
 const PROBLEM_PREFIX = nameProblemKey(VENDOR_PREFIX);
-export class IdentityFactsChanged extends Error {}
 
 /** @param {"game" | "player"} type */
 export const mintIdentityId = (type) => nameMintedId(type, crypto.randomUUID().replaceAll("-", ""));
@@ -150,14 +142,6 @@ export async function saveIdentityError(storage, key, count, kind = "rejected", 
   await saveIdentityCount(storage, nameIdentityErrorKey(key, kind), count, partial);
 }
 
-export async function readIdentitySourceRejections(storage, key) {
-  return (await storage.get(nameSourceRejectionKey(key))) ?? 0;
-}
-
-export async function saveIdentitySourceRejections(storage, key, count) {
-  await saveIdentityCount(storage, nameSourceRejectionKey(key), count);
-}
-
 export async function saveIdentitySourceProblems(
   storage,
   key,
@@ -210,8 +194,6 @@ async function ensureEntity(transaction, league, observation) {
   await saveChanged(transaction, key, updated);
   if (!previous || nameCandidateKey(previous) !== nameCandidateKey(updated))
     await saveCandidateIndex(transaction, previous, updated);
-  if (!isSameJson(previous?.facts, updated.facts))
-    await transaction.put(nameFactsRevisionKey(league), crypto.randomUUID());
   if (!previous) {
     const status = (await transaction.get(nameStatusKey(league))) ?? createBlankStatus();
     status[type === "game" ? "games" : "players"] += 1;
@@ -285,7 +267,7 @@ async function saveAssociation(transaction, league, observation, nativeVendor) {
     validateSportsData(IdentityAssociation, updated);
     await transaction.put(key, updated);
   }
-  if (!observation.preserveProblem) await saveProblem(transaction, league, key, null, decisive);
+  await saveProblem(transaction, league, key, null, decisive);
   if (needsCoverage && (await hasMissingCoverage(transaction)))
     await transaction.put(IDENTITY_COVERAGE_KEY, crypto.randomUUID());
   return { internalId, disputed: false, created, addedFacts };
@@ -461,18 +443,10 @@ export function createIdentityLookup(
     return internalId;
   }
 
-  /** @param {any[]} observations @param {string | null} [factsRevision] @param {boolean} [includeEntries] */
-  async function saveObservations(observations, factsRevision = undefined, includeEntries = false) {
+  /** @param {any[]} observations */
+  async function saveObservations(observations) {
     observations.forEach((observation) => validateSportsData(IdentityObservation, observation));
     return storage.transaction(async (transaction) => {
-      if (
-        factsRevision !== undefined &&
-        ((await transaction.get(nameFactsRevisionKey(league))) ?? null) !== factsRevision
-      )
-        throw new IdentityFactsChanged("Identity facts changed during reconciliation");
-      const beforeRevision = includeEntries
-        ? ((await transaction.get(nameFactsRevisionKey(league))) ?? null)
-        : null;
       const nativeVendor = await readNativeVendor(transaction);
       const results = [];
       for (const observation of observations) {
@@ -503,30 +477,11 @@ export function createIdentityLookup(
           disputed: result.disputed || (await transaction.get(nameProblemKey(key))) === "disputed",
         });
       }
-      const entries = [];
-      if (includeEntries)
-        for (const observation of observations)
-          if (observation.internalId)
-            entries.push(
-              await transaction.get(
-                nameEntityKey(league, observation.type, observation.internalId),
-              ),
-            );
-      return {
-        results,
-        entries,
-        beforeRevision,
-        revision: includeEntries
-          ? ((await transaction.get(nameFactsRevisionKey(league))) ?? null)
-          : null,
-      };
+      return results;
     });
   }
   return {
-    /** @param {any[]} observations @param {string | null} [factsRevision] */
-    save: async (observations, factsRevision = undefined) =>
-      (await saveObservations(observations, factsRevision)).results,
-    saveWithEntries: (observations) => saveObservations(observations, undefined, true),
+    save: saveObservations,
     /** @param {"game" | "player"} type @param {string} vendor @param {string} internalId @param {IdentitySource} source */
     recordRegistrationCheck: (type, vendor, internalId, source) =>
       storage.transaction(async (transaction) => {
@@ -552,20 +507,14 @@ export function createIdentityLookup(
     async updateRegisteredFacts(updates, source = null, transaction = null) {
       updates.forEach((update) => validateSportsData(IdentityFactsUpdate, update));
       const updateFacts = async (transaction) => {
-        const beforeRevision = (await transaction.get(nameFactsRevisionKey(league))) ?? null;
         const results = [];
-        const entries = [];
-        for (const update of updates) {
-          const result = await updateRegisteredFacts(transaction, league, update, [
-            update.vendor,
-            ...formerVendors,
-          ]);
-          results.push(result);
-          if (!result.missing)
-            entries.push(
-              await transaction.get(nameEntityKey(league, update.type, update.internalId)),
-            );
-        }
+        for (const update of updates)
+          results.push(
+            await updateRegisteredFacts(transaction, league, update, [
+              update.vendor,
+              ...formerVendors,
+            ]),
+          );
         if (source) {
           const missing = results.filter((result) => result.missing).length;
           await saveIdentitySourceProblems(
@@ -576,12 +525,7 @@ export function createIdentityLookup(
             source.partial ?? false,
           );
         }
-        return {
-          results,
-          entries,
-          beforeRevision,
-          revision: (await transaction.get(nameFactsRevisionKey(league))) ?? null,
-        };
+        return { results };
       };
       return transaction ? updateFacts(transaction) : storage.transaction(updateFacts);
     },
@@ -738,7 +682,6 @@ export function createIdentityLookup(
       };
     },
     readStatus: async () => (await storage.get(nameStatusKey(league))) ?? createBlankStatus(),
-    readFactsRevision: async () => (await storage.get(nameFactsRevisionKey(league))) ?? null,
   };
 }
 
@@ -791,27 +734,37 @@ export const LEAGUE_RECORD_IDS = {
     new Map(records.map(({ vendorId }) => [vendorId, vendorId])),
 };
 
-const DOCUMENT_RECORD_PREFIXES = [
-  SOURCE_REJECTION_PREFIX,
-  IDENTITY_UNREGISTERED_PREFIX,
-  IDENTITY_RETRY_PREFIX,
+// Records an earlier release kept, which no release reads now: a release that still meets one,
+// whatever release wrote it, drops it rather than refusing it as unknown.
+const RETIRED_PREFIXES = [
+  `${IDENTITY_PREFIX}retry:`,
+  `${IDENTITY_PREFIX}source-rejected:`,
+  `${IDENTITY_PREFIX}facts-revision:`,
 ];
 const KEPT_KEYS = new Set([IDENTITY_COVERAGE_KEY, IDENTITY_WORK_KEY, IDENTITY_MIGRATION_KEY]);
-const KEPT_PREFIXES = [
-  nameStatusKey(""),
-  nameFactsRevisionKey(""),
-  nameIdentityModeKey(""),
-  nameProblemKey(""),
-];
+const KEPT_PREFIXES = [nameStatusKey(""), nameIdentityModeKey(""), nameProblemKey("")];
+
+/** @param {string} key */
+export const isRetiredIdentityRecord = (key) =>
+  RETIRED_PREFIXES.some((prefix) => key.startsWith(prefix));
 
 /**
- * The part of a key before the stored document a count or retry evidence is kept for, or null for
- * a record kept for no document.
+ * The part of a key before the stored document a count is kept for, or null for a record kept for
+ * no document.
  * @param {string} key
  */
 function readDocumentRecordPrefix(key) {
   if (key.startsWith(IDENTITY_ERROR_PREFIX)) return key.slice(0, key.lastIndexOf(":") + 1);
-  return DOCUMENT_RECORD_PREFIXES.find((prefix) => key.startsWith(prefix)) ?? null;
+  return key.startsWith(IDENTITY_UNREGISTERED_PREFIX) ? IDENTITY_UNREGISTERED_PREFIX : null;
+}
+
+/**
+ * The key of the stored document a count is kept for, or null for a record kept for no document.
+ * @param {string} key
+ */
+export function readIdentityCountDocument(key) {
+  const prefix = readDocumentRecordPrefix(key);
+  return prefix === null ? null : decodeURIComponent(key.slice(prefix.length));
 }
 
 /** @param {string} key */
@@ -826,6 +779,7 @@ export function isRenamableIdentityRecord(key) {
   if (key.startsWith(IDENTITY_CANDIDATE_PREFIX)) return isRecordType(readCandidateType(key));
   return (
     key === IDENTITY_BACKFILL_KEY ||
+    isRetiredIdentityRecord(key) ||
     readDocumentRecordPrefix(key) !== null ||
     KEPT_KEYS.has(key) ||
     KEPT_PREFIXES.some((prefix) => key.startsWith(prefix))
@@ -834,9 +788,9 @@ export function isRenamableIdentityRecord(key) {
 
 /**
  * A ledger record as it is once a store's records take other IDs, or null to drop it. An entity
- * and the associations and candidate index naming it take its new internal ID, and a count or retry
- * evidence kept for a stored document follows that document's key. The audit's progress names
- * documents by their old keys, so it goes, and coverage is checked again. A record
+ * and the associations and candidate index naming it take its new internal ID, and a count kept
+ * for a stored document follows that document's key. The audit's progress names documents by
+ * their old keys, so it goes, and coverage is checked again, and a retired record goes too. A record
  * `isRenamableIdentityRecord` refuses throws, so none keeps IDs no reader resolves.
  * @param {string} key
  * @param {any} value
@@ -858,10 +812,10 @@ export function renameIdentityRecord(key, value, { renameId, renameDocument }) {
     const id = renameId(/** @type {"game" | "player"} */ (readCandidateType(key)), value);
     return { key: `${key.slice(0, key.lastIndexOf(":") + 1)}${encodeURIComponent(id)}`, value: id };
   }
-  if (key === IDENTITY_BACKFILL_KEY) return null;
+  if (key === IDENTITY_BACKFILL_KEY || isRetiredIdentityRecord(key)) return null;
+  const documentKey = readIdentityCountDocument(key);
+  if (documentKey === null) return { key, value };
   const documentPrefix = readDocumentRecordPrefix(key);
-  if (documentPrefix === null) return { key, value };
-  const documentKey = decodeURIComponent(key.slice(documentPrefix.length));
   const renamed = renameDocument(documentKey);
   if (renamed === null) return null;
   return { key: `${documentPrefix}${encodeURIComponent(renamed ?? documentKey)}`, value };

@@ -95,7 +95,7 @@ import { describeError, respondError, respondJson, respondMethodNotAllowed } fro
 
 /**
  * The snapshot fields the store itself reads. Other fields belong to the league's callbacks.
- * @typedef {{ season: number, identityRecords?: { records: any[], rejected: number }, failures?: Record<string, string>, nextReadAt?: number }} SeasonSnapshot
+ * @typedef {{ season: number, failures?: Record<string, string>, nextReadAt?: number }} SeasonSnapshot
  */
 
 /**
@@ -503,7 +503,7 @@ export function createSeasonStore(league) {
       if (this.identities) {
         const prepared = await this.identities.prepareDocumentWrite(key, doc, previous);
         const data = sortKeys(prepared.document);
-        if (await this.identities.publishDocument(key, data, doc, previous, prepared.failure))
+        if (await this.identities.publishDocument(key, data, previous, prepared.failed))
           this.announceChange(key, data);
         return;
       }
@@ -620,7 +620,7 @@ export function createSeasonStore(league) {
       if (await this.refuseStaleParts(this.ctx.storage, merged, refused)) return "refused";
       const prepared = identities
         ? await identities.prepareDocumentWrite(key, merged.document, saved ?? undefined)
-        : { document: merged.document, failure: null };
+        : { document: merged.document, failed: false };
       const data = sortKeys(prepared.document);
       const origins = validateSportsData(
         PartOriginChanges,
@@ -641,9 +641,8 @@ export function createSeasonStore(league) {
         ? await identities.publishDocument(
             key,
             data,
-            merged.document,
             saved ?? undefined,
-            prepared.failure,
+            prepared.failed,
             condition,
           )
         : await this.ctx.storage.transaction(async (transaction) => {
@@ -921,9 +920,8 @@ export function createSeasonStore(league) {
             await this.identities.publishDocument(
               prefix + key,
               prepared.document,
-              value,
               undefined,
-              prepared.failure,
+              prepared.failed,
             );
           } else await storage.put(prefix + key, value);
         },
@@ -985,10 +983,6 @@ export function createSeasonStore(league) {
       try {
         before = await league.readUpdates(this.docs, snapshot.season);
         await league.saveSnapshot(this.docs, snapshot);
-        await this.identities?.saveVendorGames(
-          snapshot.identityRecords?.records ?? [],
-          snapshot.identityRecords?.rejected ?? 0,
-        );
         await this.saveCurrentSeason(snapshot.season);
       } catch (error) {
         await this.reminders.saveGames(null);

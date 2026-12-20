@@ -1,6 +1,4 @@
 import { LEAGUE_RECORD_IDS } from "../shared/worker/identity.js";
-import { readIdentityGames } from "../shared/worker/espn-adapter.js";
-import { findTeamCodeByEspnId } from "../apps/wnba/page/js/teams.js";
 import test from "node:test";
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
@@ -18,7 +16,6 @@ import { createWnbaGameDetailsJob } from "../apps/wnba/worker/src/game-details-u
 import { createMlbGameDetailsJob } from "../apps/mlb/worker/src/game-details-updater.js";
 import { createDurableObjectContext } from "./durable-object-context.js";
 import { nameSummaryRequest } from "../apps/wnba/worker/src/adapters/lead.js";
-import { buildSnapshot } from "../apps/wnba/worker/src/adapters/wnba.js";
 import { createHighlightsUpdater } from "../apps/mlb/worker/src/highlights-updater.js";
 import { DETAIL_REUSE_MS } from "../shared/worker/detail-reads.js";
 import { UPSTREAM_TIMEOUT_MS } from "../shared/worker/upstream.js";
@@ -186,31 +183,14 @@ const LEAGUES = [
   },
 ];
 
-test("ingested ESPN associations survive a store restart and avoid another scoreboard lookup", async () => {
+test("a game ESPN's event names reads its lead from that event after a store restart, with no scoreboard lookup", async () => {
   const lead = readFixture("wnba", "2026-10-01-espn-lead.json");
-  const afternoon = readFixture("wnba", "2026-09-30-afternoon.json");
   const game = {
-    id: "1042600112",
+    id: String(lead.eventId),
     ...lead.game,
     away: { team: lead.game.away },
     home: { team: lead.game.home },
   };
-  const scoreboard = {
-    events: lead.scoreboard.events.map((event) => ({ ...event, date: lead.game.start })),
-  };
-  const identityRecords = readIdentityGames([scoreboard], findTeamCodeByEspnId);
-  const ambiguous = structuredClone(scoreboard);
-  ambiguous.events.push({
-    ...ambiguous.events.find((event) => String(event.id) === String(lead.eventId)),
-    id: "other-event",
-  });
-  const uncertain = createHarness(LEAGUES[0], async () => new Response(null, { status: 503 }));
-  await uncertain.getStore().docs.write("seasons/2026", { year: 2026, games: [game] });
-  const uncertainLookup = uncertain.getStore().identities.lookup;
-  await uncertain
-    .getStore()
-    .identities.saveVendorGames(readIdentityGames([ambiguous], findTeamCodeByEspnId).records);
-  assert.equal(await uncertainLookup.readVendorId("game", "espn", game.id), null);
   const requests = [];
   const harness = createHarness(LEAGUES[0], async (url) => {
     requests.push(url);
@@ -218,20 +198,7 @@ test("ingested ESPN associations survive a store restart and avoid another score
       ? Response.json(lead.summary)
       : new Response(null, { status: 503 });
   });
-  const snapshot = buildSnapshot(afternoon.responses, {
-    season: 2026,
-    now: Date.parse(afternoon.now),
-  });
-  const update = { ...snapshot, games: [game], identityRecords };
-  await harness.getStore().saveSeason(update);
-  assert.equal(
-    await harness.getStore().identities.lookup.readVendorId("game", "espn", game.id),
-    String(lead.eventId),
-  );
-  assert.equal(
-    await harness.getStore().identities.lookup.read("game", "espn", String(lead.eventId)),
-    game.id,
-  );
+  await harness.getStore().docs.write("seasons/2026", { year: 2026, games: [game] });
   harness.restart();
   const params = new URLSearchParams({ id: game.id, ...lead.game });
   const response = await harness.request(`lead?${params}`);

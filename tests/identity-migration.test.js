@@ -179,13 +179,12 @@ const nameDocumentRecords = (documentKey) => {
   const encoded = encodeURIComponent(documentKey);
   return {
     [`identity:error:failed:${encoded}`]: 1,
-    [`identity:source-rejected:${encoded}`]: { espn: 2 },
+    [`identity:error:rejected:${encoded}`]: 2,
     [`identity:unregistered:${encoded}`]: 3,
-    [`identity:retry:${encoded}`]: { revision: 4, records: [{ id: "4433", season: 2026 }] },
   };
 };
 
-test("the ledger's counts and retry evidence follow their document's key, or go with it", async () => {
+test("the ledger's counts follow their document's key, or go with it", async () => {
   const detailAnswer = "job:details:detail-answer:preview:1";
   const context = seedStore({
     [`games/${GAME}`]: { id: GAME },
@@ -200,14 +199,14 @@ test("the ledger's counts and retry evidence follow their document's key, or go 
 
   const game = readMintedId(stored, "game", GAME);
   const identityKeys = [...stored.keys()].filter((key) =>
-    /^identity:(error|source-rejected|unregistered|retry|backfill)/.test(key),
+    /^identity:(error|unregistered|backfill)/.test(key),
   );
   assert.deepEqual(identityKeys.sort(), Object.keys(nameDocumentRecords(`games/${game}`)).sort());
   for (const [key, value] of Object.entries(nameDocumentRecords(`games/${game}`)))
     assert.deepEqual(stored.get(key), value, key);
 });
 
-test("a move back to the league's IDs takes the ledger's retry evidence back too", async () => {
+test("a move back to the league's IDs takes the ledger's counts back too", async () => {
   const context = seedStore({
     [`games/${GAME}`]: { id: GAME },
     ...nameDocumentRecords(`games/${GAME}`),
@@ -220,6 +219,24 @@ test("a move back to the league's IDs takes the ledger's retry evidence back too
   const after = listRecords(context.stored);
   after.delete(MODE_KEY);
   assert.deepEqual(after, records);
+});
+
+test("records only earlier releases kept go with the move, refusing nothing", async () => {
+  const encoded = encodeURIComponent(`games/${GAME}`);
+  const retired = [
+    `identity:retry:${encoded}`,
+    `identity:source-rejected:${encoded}`,
+    `identity:facts-revision:${encoded}`,
+  ];
+  const context = seedStore({
+    [`games/${GAME}`]: { id: GAME },
+    ...Object.fromEntries(retired.map((key) => [key, { revision: 1 }])),
+  });
+
+  assert.ok((await moveStore(context, "internal")).migratedAt);
+
+  for (const key of retired) assert.equal(context.stored.has(key), false, key);
+  assert.ok(context.stored.has(`games/${readMintedId(context.stored, "game", GAME)}`));
 });
 
 test("a move to minted IDs waits for the ledger's coverage, moving nothing until it holds", async () => {

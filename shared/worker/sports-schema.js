@@ -46,7 +46,6 @@ export const IdentityObservation = z.looseObject({
   evidence: IdentityEvidence,
   decisive: z.boolean().optional(),
   disputed: z.boolean().optional(),
-  preserveProblem: z.boolean().optional(),
   facts: z.record(z.string(), z.unknown()).optional(),
 });
 export const IdentityFactsUpdate = z.strictObject({
@@ -55,15 +54,6 @@ export const IdentityFactsUpdate = z.strictObject({
   internalId: Identifier,
   facts: z.record(z.string(), z.unknown()),
 });
-export const VendorGameIdentities = z.array(
-  z.object({
-    id: Identifier,
-    start: Start.optional(),
-    away: Identifier.nullable(),
-    home: Identifier.nullable(),
-    gameNumber: Count.positive().optional(),
-  }),
-);
 export const PartOriginChanges = z.strictObject({
   at: Time,
   parts: z.record(

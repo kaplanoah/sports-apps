@@ -17,7 +17,6 @@ import {
   OPAQUE_GAMES,
   OPAQUE_PLAYER,
   describeLedgerObservations,
-  describeEspnIdentities,
 } from "./opaque-identity-fixtures.js";
 
 async function createMappedGames() {
@@ -87,23 +86,6 @@ test("the summary reader names each opaque game's ESPN event from the ledger, re
     OPAQUE_GAMES.map((game) => nameSummaryRequest(game.espnId)),
   );
   assert.equal(budget.remaining(), 0);
-});
-
-test("ESPN's game identities add no second association, problem or record to a mapped or cold WNBA store", async () => {
-  const createColdStore = async () => createDurableObjectContext();
-  for (const createStore of [createMappedGames, createColdStore]) {
-    const { ctx, stored } = await createStore();
-    const before = structuredClone([...stored]);
-    const identities = createIdentityDocuments(ctx.storage, identityPolicy);
-    await identities.saveVendorGames([
-      describeEspnIdentities()[0],
-      { ...describeEspnIdentities()[1], home: "NYL" },
-    ]);
-    assert.deepEqual([...stored], before);
-    const status = await identities.readStatus();
-    assert.equal(status.unmatched, 0);
-    assert.equal(status.disputed, 0);
-  }
 });
 
 test("a disputed ESPN association keeps its opaque match and facts while recording its dispute", async () => {

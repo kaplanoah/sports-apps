@@ -19,10 +19,8 @@ function createStatusReader(harness, now) {
     harness.ctx.storage,
     {
       lookup: null,
-      policy: null,
       isInternalMode: async () => assert.fail("Status must not read the ID mode"),
       describeSource: async () => assert.fail("Status must not describe sources"),
-      saveErrors: async () => assert.fail("Status must not write errors"),
       hasFailedSources: async () => assert.fail("Status must not scan failures"),
       forgetSource: async () => assert.fail("Status must not clear source metadata"),
       registerObservations: async () => assert.fail("Status must not register identities"),
@@ -40,18 +38,7 @@ test("audit progress health uses three fixed reads without advancing work or exp
     checkedDocuments: 366,
     coverageRevision: "private-revision",
     savedAt: 100,
-    pending: {
-      key: "private-source-key",
-      stage: "candidates",
-      offset: 19,
-      groupOffset: 5,
-      candidateCursor: "private-candidate-key",
-      candidates: Array.from({ length: 10_000 }, () => ({ id: "private-player-id" })),
-    },
-    indexes: {
-      game: { complete: true, cursor: "private-index-key" },
-      player: { complete: true, cursor: "private-player-index" },
-    },
+    pending: { key: "private-source-key", stage: "native", offset: 19 },
   });
   harness.stored.set("identity:coverage-revision", "private-revision");
   harness.stored.set("identity:work", { day: 0, used: 40, nextAt: 60_000 });
@@ -70,12 +57,8 @@ test("audit progress health uses three fixed reads without advancing work or exp
   assert.deepEqual(first.backfill.checkpoint, {
     current: true,
     phase: "documents",
-    stage: "candidates",
+    stage: "native",
     offset: 19,
-    candidateGroupOffset: 5,
-    candidates: 10_000,
-    gameIndexComplete: true,
-    playerIndexComplete: true,
     savedAt: 100,
     retryAfter: null,
   });
@@ -139,7 +122,6 @@ test("legacy, obsolete and malformed checkpoints remain honestly unclassified", 
   assert.equal(absent.checkpoint.phase, null);
   assert.equal(absent.checkpoint.offset, null);
   assert.equal(absent.checkpoint.savedAt, null);
-  assert.equal(absent.checkpoint.candidates, null);
   assert.equal(absent.allowance.lastReservedAt, null);
   harness.stored.set("identity:backfill", {
     version: IDENTITY_AUDIT_VERSION,
@@ -163,13 +145,12 @@ test("legacy, obsolete and malformed checkpoints remain honestly unclassified", 
     version: IDENTITY_AUDIT_VERSION,
     phase: "private-phase",
     savedAt: "private-time",
-    pending: { stage: "private-stage", offset: -1, groupOffset: "private-offset" },
+    pending: { stage: "private-stage", offset: -1 },
   });
   status = await reader.readStatus(0);
   assert.equal(status.backfill.checkpoint.phase, null);
   assert.equal(status.backfill.checkpoint.stage, null);
   assert.equal(status.backfill.checkpoint.offset, null);
-  assert.equal(status.backfill.checkpoint.candidateGroupOffset, null);
   assert.doesNotMatch(JSON.stringify(status), /private-/);
 });
 
