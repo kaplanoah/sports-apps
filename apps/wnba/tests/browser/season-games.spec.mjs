@@ -307,6 +307,29 @@ test.describe("with reduced motion", () => {
     expect(await readStripLeft()).toBe(swiped);
   });
 
+  test("a game day added at the season's end while another tab shows leaves the strip where a swipe left it", async ({
+    page,
+  }) => {
+    const { app, readStripLeft, swiped } = await swipeStripThenMoveList(page);
+    const cellCount = await page.locator("#seasonGames .day-cell").count();
+    await openSeasonPart(page, "Standings");
+    await expect(page.locator("#standings-league")).toBeInViewport();
+
+    await app.changeSeason((season) => {
+      const last = season.games.reduce((latest, each) =>
+        each.start > latest.start ? each : latest,
+      );
+      const start = new Date(Date.parse(last.start) + 3 * 24 * 60 * 60 * 1000).toISOString();
+      season.games.push({ ...last, id: "added", start, state: "pre" });
+      return season;
+    });
+    await expect(page.locator("#seasonGames .day-cell")).toHaveCount(cellCount + 3);
+    await page.getByRole("tab", { name: "Games" }).click();
+
+    await expect(page.locator("#seasonGames .day-list")).toBeVisible();
+    expect(await readStripLeft()).toBe(swiped);
+  });
+
   test("the header holds still while the games scroll under the bar, which ends in a line once a day is under it", async ({
     page,
   }) => {
