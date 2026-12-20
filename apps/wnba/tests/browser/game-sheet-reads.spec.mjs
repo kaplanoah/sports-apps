@@ -1,17 +1,16 @@
-import { LEAGUE_STORE_IDS } from "../../../../shared/worker/basketball-season.js";
 import { test, expect, openApp, openGameSheet, findGameButton, matchPath } from "./harness.mjs";
 import { holdRequests } from "../../../../tests/browser/hold-requests.mjs";
 import { listLowContrastText } from "../../../../tests/browser/contrast.mjs";
 import { listTextOffRoles } from "../../../../tests/browser/type-roles.mjs";
 import { listChipsOffCenter } from "../../../../tests/browser/chip-centering.mjs";
 import { listStrayPeriods } from "../../../../tests/browser/stray-periods.mjs";
-import { describeBoxScore } from "../../worker/src/adapters/box-score.js";
 import {
   ACES_AT_FEVER,
   FEVER_AT_ACES,
   VALKYRIES_AT_WINGS,
   startValkyriesAtWings,
-  liveBoxScore,
+  liveSummary,
+  readLiveBoxScore,
   countBoxScoreReads,
 } from "./game-sheet-games.mjs";
 
@@ -36,7 +35,7 @@ function countLeadReads(page) {
 test("a live game's sheet reads its box score and lead once, then takes what the Worker pushes", async ({
   page,
 }) => {
-  const app = await openApp(page, { league: { boxScores: { 1042600112: liveBoxScore } } });
+  const app = await openApp(page, { league: { summaries: { 1042600112: liveSummary } } });
   await app.changeSeason(startValkyriesAtWings);
   const boxScoreReads = countBoxScoreReads(page);
   const leadReads = countLeadReads(page);
@@ -47,7 +46,7 @@ test("a live game's sheet reads its box score and lead once, then takes what the
   await page.clock.runFor(POLL_LIVE_MS * 2);
   expect([boxScoreReads.count, leadReads.count]).toEqual([1, 1]);
 
-  const boxScore = describeBoxScore(liveBoxScore, LEAGUE_STORE_IDS);
+  const boxScore = await readLiveBoxScore();
   boxScore.away.players[0].points = 41;
   boxScore.away.score += 2;
   await app.saveGameDetails("1042600112", { boxScore, lead: null });
@@ -58,9 +57,9 @@ test("a live game's sheet reads its box score and lead once, then takes what the
 test("details saved before the sheet's own read don't take a live box score back", async ({
   page,
 }) => {
-  const app = await openApp(page, { league: { boxScores: { 1042600112: liveBoxScore } } });
+  const app = await openApp(page, { league: { summaries: { 1042600112: liveSummary } } });
   await app.changeSeason(startValkyriesAtWings);
-  const earlier = describeBoxScore(liveBoxScore, LEAGUE_STORE_IDS);
+  const earlier = await readLiveBoxScore();
   earlier.away.players[0].points = 41;
   earlier.away.score -= 10;
   await app.saveGameDetails("1042600112", { boxScore: earlier, lead: null });
@@ -76,7 +75,7 @@ test("details saved before the sheet's own read don't take a live box score back
 test("a live game's sheet shows its game as it goes, and stops watching it once it closes", async ({
   page,
 }) => {
-  const app = await openApp(page, { league: { boxScores: { 1042600112: liveBoxScore } } });
+  const app = await openApp(page, { league: { summaries: { 1042600112: liveSummary } } });
   await app.changeSeason(startValkyriesAtWings);
   const sheet = await openGameSheet(page, VALKYRIES_AT_WINGS);
 
@@ -136,7 +135,7 @@ test("a game that hasn't started previews the meetings, the season stats, and th
 test("a sheet open on a preview switches to the box score once the game starts", async ({
   page,
 }) => {
-  const app = await openApp(page, { league: { boxScores: { 1042600112: liveBoxScore } } });
+  const app = await openApp(page, { league: { summaries: { 1042600112: liveSummary } } });
   const sheet = await openGameSheet(page, VALKYRIES_AT_WINGS);
   await expect(sheet.locator(".meetings")).toBeVisible();
 
@@ -147,12 +146,15 @@ test("a sheet open on a preview switches to the box score once the game starts",
   await expect(sheet.locator(".faceoff .clock")).toHaveText("Q3 4:32");
 });
 
-test("a game the league has no box score for says so, and a preview whose meetings can't load shows the rest", async ({
+test("a game ESPN has no box score for says so, and a preview whose meetings can't load shows the rest", async ({
   page,
 }) => {
-  await openApp(page, { league: { isScheduleRefused: true } });
+  await openApp(page);
+  await page.route(matchPath("/preview"), (route) =>
+    route.fulfill({ status: 502, json: { error: { code: "upstream_error", message: "test" } } }),
+  );
   const sheet = await openGameSheet(page, "Game details: Fever at Aces, First Round Game 1");
-  await expect(sheet.locator(".sheet-message")).toHaveText(
+  await expect(sheet.locator("#gameSection .sheet-message")).toHaveText(
     "The league hasn't posted a box score for this game yet",
   );
   await expect(sheet.locator("#gameSection [data-retry]")).toHaveCount(0);
@@ -240,7 +242,7 @@ test("a box score the Worker can't load says so over Try again, which holds the 
   const refuse = (route) =>
     route.fulfill({
       status: 502,
-      json: { error: { code: "upstream_error", message: "Couldn't read the WNBA: test" } },
+      json: { error: { code: "upstream_error", message: "Couldn't read ESPN: test" } },
     });
   await page.route(matchPath("/box-score"), refuse);
   const sheet = await openGameSheet(page, ACES_AT_FEVER);
@@ -288,6 +290,7 @@ test("while its box score loads, the sheet holds the box score's shape, then fil
   await expect(body).toHaveAttribute("aria-busy", "true");
   await expect(sheet.locator(".sheet-part-head h3")).toHaveText([
     "By quarter",
+    "Lead through the game",
     "Team stats",
     "Top scorers",
   ]);

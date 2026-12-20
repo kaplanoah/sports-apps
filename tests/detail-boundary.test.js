@@ -1,4 +1,3 @@
-import { LEAGUE_STORE_IDS } from "../shared/worker/basketball-season.js";
 import { LEAGUE_RECORD_IDS } from "../shared/worker/identity.js";
 import { readIdentityGames } from "../shared/worker/espn-adapter.js";
 import { findTeamCodeByEspnId } from "../apps/wnba/page/js/teams.js";
@@ -7,7 +6,13 @@ import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import wnbaWorker, { SeasonStore as WnbaStore } from "../apps/wnba/worker/src/index.js";
 import mlbWorker, { SeasonStore as MlbStore } from "../apps/mlb/worker/src/index.js";
-import { describeBoxScore as describeBasketball } from "../apps/wnba/worker/src/adapters/box-score.js";
+import { describeEspnBoxScore } from "../apps/wnba/worker/src/adapters/espn-box-score.js";
+import {
+  ESPN_BOX_SCORES,
+  mintPlayerIds,
+  readLiveSummary,
+  readServedPlayerIds,
+} from "../apps/wnba/tests/espn-box-score-fixtures.js";
 import { describeBoxScore as describeBaseball } from "../apps/mlb/worker/src/adapters/box-score.js";
 import { createWnbaGameDetailsJob } from "../apps/wnba/worker/src/game-details-updater.js";
 import { createMlbGameDetailsJob } from "../apps/mlb/worker/src/game-details-updater.js";
@@ -23,36 +28,64 @@ const readFixture = (app, file) =>
   JSON.parse(
     readFileSync(new URL(`../apps/${app}/tests/fixtures/${file}`, import.meta.url), "utf8"),
   );
-const BASKETBALL = readFixture("wnba", "2026-10-01-games.json").boxScores["1042600122"];
+const WNBA_GAME = ESPN_BOX_SCORES.games["1042600122"];
+const WNBA_FACTS = { id: "1042600122", season: 2026, isCupFinal: false };
 const BASEBALL = readFixture("mlb", "2026-10-07-games.json").feeds["849819"];
 const NOW = Date.parse("2026-10-30T12:00:00Z");
 
-test("native basketball box scores reject malformed team, player, shooting and game-state values", () => {
+/**
+ * A box score the store makes from ESPN's summary of the WNBA's game, naming each player as one it
+ * served did, or by minted ids without one.
+ * @param {any} summary
+ * @param {any} [served]
+ */
+const describeWnbaBoxScore = (summary, served) =>
+  describeEspnBoxScore(
+    summary,
+    WNBA_FACTS,
+    served ? readServedPlayerIds(summary, served) : mintPlayerIds(summary),
+  );
+
+/**
+ * What a league's vendor answers a box score read with: the feed it's given, any lookup the read
+ * takes first, and otherwise a failure.
+ * @param {any} league
+ * @param {string} url
+ * @param {any} feed
+ * @param {number} [status]
+ */
+const answerBoxScoreRead = (league, url, feed, status = 503) =>
+  (league.isBoxScoreRead(url) ? Response.json(feed) : league.answerLookup(url)) ??
+  new Response(null, { status });
+
+test("ESPN's basketball box scores reject malformed team, player, shooting and score values", () => {
+  const readAthletes = (summary) => summary.boxscore.players[1].statistics[0];
+  const readPlayed = (summary) =>
+    readAthletes(summary).athletes.find((entry) => entry.stats.length > 0).stats;
+  const placeKey = (summary, key) => readAthletes(summary).keys.indexOf(key);
   for (const corrupt of [
-    (feed) => {
-      feed.game.homeTeam.score = "bad";
+    (summary) => {
+      summary.header.competitions[0].competitors[0].score = "bad";
     },
-    (feed) => {
-      feed.game.period = -1;
+    (summary) => {
+      summary.header.competitions[0].competitors[0].linescores[0].displayValue = "-1";
     },
-    (feed) => {
-      feed.game.gameStatus = 999;
+    (summary) => {
+      readPlayed(summary)[placeKey(summary, "minutes")] = "invalid";
     },
-    (feed) => {
-      feed.game.homeTeam.players.find(
-        (player) => player.played === "1",
-      ).statistics.minutesCalculated = "invalid";
+    (summary) => {
+      readPlayed(summary)[placeKey(summary, "points")] = "-1";
     },
-    (feed) => {
-      feed.game.homeTeam.statistics.fieldGoalsMade = 999;
-    },
-    (feed) => {
-      feed.game.homeTeam.players.find((player) => player.played === "1").statistics.points = -1;
+    (summary) => {
+      const statistic = summary.boxscore.teams[1].statistics.find(
+        ({ name }) => name === "fieldGoalsMade-fieldGoalsAttempted",
+      );
+      statistic.displayValue = "99-1";
     },
   ]) {
-    const feed = structuredClone(BASKETBALL);
-    corrupt(feed);
-    assert.throws(() => describeBasketball(feed, LEAGUE_STORE_IDS), /Invalid sports data/);
+    const summary = structuredClone(WNBA_GAME.summary);
+    corrupt(summary);
+    assert.throws(() => describeWnbaBoxScore(summary), /Invalid sports data/);
   }
 });
 
@@ -97,11 +130,16 @@ const LEAGUES = [
     worker: wnbaWorker,
     Store: WnbaStore,
     id: "1042600122",
-    feed: BASKETBALL,
+    feed: WNBA_GAME.summary,
     query: "id=1042600122&away=LVA&home=IND&start=2026-09-29T22%3A30%3A00Z&season=2026",
-    describe: (feed) => describeBasketball(feed, LEAGUE_STORE_IDS),
-    corrupt: (feed) => {
-      feed.game.homeTeam.statistics.fieldGoalsMade = -1;
+    isBoxScoreRead: (url) => url.includes("/summary"),
+    answerLookup: (url) =>
+      url.includes("/scoreboard") ? Response.json(WNBA_GAME.scoreboard) : null,
+    describe: describeWnbaBoxScore,
+    makeLive: () => readLiveSummary("1042600122"),
+    readBoxScore: (details) => details?.boxScore ?? null,
+    corrupt: (summary) => {
+      summary.header.competitions[0].competitors[0].score = "-1";
     },
     createJob: createWnbaGameDetailsJob,
     game: {
@@ -124,7 +162,19 @@ const LEAGUES = [
     id: "849819",
     feed: BASEBALL,
     query: "id=849819",
+    isBoxScoreRead: (url) => url.includes("feed/live"),
+    answerLookup: () => null,
+    readBoxScore: (details) => details,
     describe: (feed) => describeBaseball("849819", feed),
+    makeLive: () => {
+      const feed = structuredClone(BASEBALL);
+      feed.gameData.status = {
+        abstractGameState: "Live",
+        codedGameState: "I",
+        detailedState: "In Progress",
+      };
+      return feed;
+    },
     corrupt: (feed) => {
       feed.liveData.linescore.teams.home.runs = -1;
     },
@@ -211,47 +261,6 @@ test("unfilled historical sheets return availability without vendor reads", asyn
   assert.equal(requests, 0);
 });
 
-test("malformed WNBA native details use a valid ESPN stand-in, preserve a league final and recover", async () => {
-  const league = LEAGUES[0];
-  const espn = readFixture("wnba", "2026-10-29-espn-box-scores.json").games[league.id];
-  let feed = structuredClone(league.feed);
-  league.corrupt(feed);
-  const harness = createHarness(league, async (url) => {
-    if (url.includes("boxscore")) return Response.json(feed);
-    if (url.includes("scoreboard")) return Response.json(espn.scoreboard);
-    if (url.includes("summary")) return Response.json(espn.summary);
-    return new Response(null, { status: 404 });
-  });
-  const store = harness.getStore();
-  await store.docs.write("live/current", { season: 2026 });
-  await store.docs.write("seasons/2026", { year: 2026, games: [league.game], nearestGames: [] });
-  await store.refreshDetails(league.id, { games: [league.game], nearestGames: [] });
-  assert.equal((await store.docs.read(`games/${league.id}`)).boxScore.source, "espn");
-  const fillArchive = async () => {
-    await store.createJobStorage("games").delete("final-reads:2026");
-    await createWnbaGameDetailsJob().updateStore({
-      docs: store.docs,
-      storage: store.createJobStorage("games"),
-      env: {},
-      recordIds: LEAGUE_RECORD_IDS,
-      now: () => NOW,
-      fetchImpl: store.fetchImpl,
-      createLoadSnapshot: () => async () => null,
-    });
-  };
-  const valid = describeBasketball(league.feed, LEAGUE_STORE_IDS);
-  await store.docs.write(`games/${league.id}`, { boxScore: valid, lead: null });
-  await fillArchive();
-  assert.deepEqual((await store.docs.read(`games/${league.id}`)).boxScore, valid);
-  await store.docs.write(`games/${league.id}`, {
-    boxScore: { ...valid, source: "espn" },
-    lead: null,
-  });
-  feed = structuredClone(league.feed);
-  await fillArchive();
-  assert.deepEqual((await store.docs.read(`games/${league.id}`)).boxScore, valid);
-});
-
 test("MLB historical highlights fill newest season first in the remaining budget and never use paid still checks", async () => {
   const media = readFixture("mlb", "2026-10-07-highlights.json");
   const requests = [];
@@ -324,18 +333,6 @@ test("MLB historical highlights fill newest season first in the remaining budget
   assert.ok(requests.length > beforeReread);
   assert.deepEqual(publications, []);
 });
-
-function describeLiveFeed(league) {
-  const feed = structuredClone(league.feed);
-  if (league.app === "wnba") feed.game.gameStatus = 2;
-  else
-    feed.gameData.status = {
-      abstractGameState: "Live",
-      codedGameState: "I",
-      detailedState: "In Progress",
-    };
-  return feed;
-}
 
 function createHarness(league, fetchImpl) {
   const context = createDurableObjectContext();
@@ -440,24 +437,24 @@ for (const league of LEAGUES) {
   });
 
   test(`${league.app}: concurrent and repeated route reads share the store's adapter request, survive restart and recover`, async () => {
-    const feed = describeLiveFeed(league);
+    const feed = league.makeLive();
     let reads = 0;
     let nativeReads = 0;
     let refusal = 0;
     const harness = createHarness(league, async (url) => {
       reads += 1;
-      if (url.includes("boxscore") || url.includes("feed/live")) nativeReads += 1;
-      if (refusal || (!url.includes("boxscore") && !url.includes("feed/live")))
-        return new Response(null, { status: refusal || 503 });
-      return Response.json(feed);
+      if (!league.isBoxScoreRead(url)) return answerBoxScoreRead(league, url, feed);
+      nativeReads += 1;
+      return refusal ? new Response(null, { status: refusal }) : Response.json(feed);
     });
     const results = await Promise.all(Array.from({ length: 5 }, () => harness.request()));
     assert.deepEqual(
       results.map((response) => response.status),
       [200, 200, 200, 200, 200],
     );
-    const expected = league.describe(feed);
-    for (const response of results) assert.deepEqual(await response.json(), expected);
+    const bodies = await Promise.all(results.map((response) => response.json()));
+    const expected = league.describe(feed, bodies[0]);
+    for (const body of bodies) assert.deepEqual(body, expected);
     assert.equal(reads, 1);
     assert.equal((await harness.request()).status, 200);
     assert.equal(reads, 1);
@@ -476,7 +473,7 @@ for (const league of LEAGUES) {
   });
 
   test(`${league.app}: a timed out cold read is retryable, and a stored live answer survives a timeout`, async (context) => {
-    const feed = describeLiveFeed(league);
+    const feed = league.makeLive();
     context.mock.timers.enable({ apis: ["setTimeout"] });
     let announce;
     let started = new Promise((resolve) => {
@@ -484,9 +481,7 @@ for (const league of LEAGUES) {
     });
     let hangs = true;
     const harness = createHarness(league, async (url, options) => {
-      if (!url.includes("boxscore") && !url.includes("feed/live"))
-        return new Response(null, { status: 503 });
-      if (!hangs) return Response.json(feed);
+      if (!league.isBoxScoreRead(url) || !hangs) return answerBoxScoreRead(league, url, feed);
       announce();
       return new Promise((resolve, reject) =>
         options.signal.addEventListener("abort", () => reject(options.signal.reason), {
@@ -499,7 +494,9 @@ for (const league of LEAGUES) {
     context.mock.timers.tick(UPSTREAM_TIMEOUT_MS);
     assert.equal((await pending).status, 502);
     hangs = false;
-    assert.equal((await harness.request()).status, 200);
+    const fresh = await harness.request();
+    assert.equal(fresh.status, 200);
+    const expected = league.describe(feed, await fresh.json());
     harness.advance();
     hangs = true;
     started = new Promise((resolve) => {
@@ -508,17 +505,13 @@ for (const league of LEAGUES) {
     const kept = harness.request();
     await started;
     context.mock.timers.tick(UPSTREAM_TIMEOUT_MS);
-    assert.deepEqual(await (await kept).json(), league.describe(feed));
+    assert.deepEqual(await (await kept).json(), expected);
   });
 
   test(`${league.app}: actual watched-game and background writers reject malformed native scores and preserve usable finals`, async () => {
     const broken = structuredClone(league.feed);
     league.corrupt(broken);
-    const harness = createHarness(league, async (url) =>
-      url.includes("boxscore") || url.includes("feed/live")
-        ? Response.json(broken)
-        : new Response(null, { status: 503 }),
-    );
+    const harness = createHarness(league, async (url) => answerBoxScoreRead(league, url, broken));
     const store = harness.getStore();
     const season = structuredClone(league.season);
     if (league.app === "wnba") season.games = [league.game];
@@ -530,7 +523,9 @@ for (const league of LEAGUES) {
       nearestGames: [],
       slate: { today: { games: [league.game] }, previous: [], next: [] },
     });
-    assert.equal(await store.docs.read(`games/${league.id}`), null);
+    const readKeptBoxScore = async () =>
+      league.readBoxScore(await store.docs.read(`games/${league.id}`));
+    assert.equal(await readKeptBoxScore(), null);
     const job = league.createJob();
     const fillArchive = () =>
       job.updateStore({
@@ -543,22 +538,21 @@ for (const league of LEAGUES) {
         createLoadSnapshot: () => async () => null,
       });
     await fillArchive();
-    const cold = await store.docs.read(`games/${league.id}`);
-    assert.ok(!cold || (league.app === "wnba" && cold.boxScore === null));
+    assert.equal(await readKeptBoxScore(), null);
     const valid = league.describe(league.feed);
     const raw = league.app === "wnba" ? { boxScore: valid, lead: null } : valid;
     await store.docs.write(`games/${league.id}`, raw);
-    const kept = await store.docs.read(`games/${league.id}`);
+    const kept = await readKeptBoxScore();
     const identity = await store.identities.lookup.readEntry("game", league.id);
     await store.refreshDetails(league.id, {
       games: [league.game],
       nearestGames: [],
       slate: { today: { games: [league.game] }, previous: [], next: [] },
     });
-    assert.deepEqual(await store.docs.read(`games/${league.id}`), kept);
+    assert.deepEqual(await readKeptBoxScore(), kept);
     await store.createJobStorage("games").delete("final-reads:2026");
     await fillArchive();
-    assert.deepEqual(await store.docs.read(`games/${league.id}`), kept);
+    assert.deepEqual(await readKeptBoxScore(), kept);
     assert.deepEqual(await store.identities.lookup.readEntry("game", league.id), identity);
     assert.equal(identity.facts.season, 2026);
   });
@@ -567,9 +561,7 @@ for (const league of LEAGUES) {
 for (const league of LEAGUES) {
   test(`${league.app}: repeated watched-game and background reads never republish an unchanged expanded final`, async () => {
     const harness = createHarness(league, async (url) =>
-      url.includes("boxscore") || url.includes("feed/live")
-        ? Response.json(league.feed)
-        : new Response(null, { status: 503 }),
+      answerBoxScoreRead(league, url, league.feed),
     );
     const store = harness.getStore();
     const season = structuredClone(league.season);
@@ -610,7 +602,7 @@ for (const league of LEAGUES) {
 for (const league of LEAGUES) {
   test(`${league.app}: a previously stored live box score survives failure before any detail cache exists`, async () => {
     const harness = createHarness(league, async () => new Response(null, { status: 503 }));
-    const boxScore = league.describe(describeLiveFeed(league));
+    const boxScore = league.describe(league.makeLive());
     const stored = league.app === "wnba" ? { boxScore, lead: null } : boxScore;
     await harness.getStore().docs.write(`games/${league.id}`, stored);
     const response = await harness.request();
@@ -630,53 +622,4 @@ test("WNBA keeps a stored live lead through a failed summary with no secondary c
   const response = await harness.request(`lead?${LEAGUES[0].query}`);
   assert.equal(response.status, 200);
   assert.deepEqual(await response.json(), lead);
-});
-
-test("a tapped ESPN final outside the background list is replaced when the league recovers", async () => {
-  const league = LEAGUES[0];
-  const espn = readFixture("wnba", "2026-10-29-espn-box-scores.json").games[league.id];
-  let refuses = true;
-  let leagueReads = 0;
-  const harness = createHarness(league, async (url) => {
-    if (url.includes("boxscore")) {
-      leagueReads += 1;
-      return refuses ? new Response(null, { status: 403 }) : Response.json(league.feed);
-    }
-    if (url.includes("scoreboard")) return Response.json(espn.scoreboard);
-    if (url.includes("summary")) return Response.json(espn.summary);
-    return new Response(null, { status: 404 });
-  });
-  const store = harness.getStore();
-  await store.docs.write("seasons/2026", { year: 2026, games: [], nearestGames: [] });
-  assert.equal((await (await harness.request()).json()).source, "espn");
-  assert.equal((await store.docs.read(`games/${league.id}`)).boxScore.source, "espn");
-  refuses = false;
-  harness.advance();
-  const expected = league.describe(league.feed);
-  assert.deepEqual(await (await harness.request()).json(), expected);
-  assert.deepEqual((await store.docs.read(`games/${league.id}`)).boxScore, expected);
-  assert.equal(leagueReads, 2);
-  harness.restart();
-  assert.deepEqual(await (await harness.request()).json(), expected);
-  assert.equal(leagueReads, 2);
-});
-
-test("the first ESPN fallback HTTP answer strips athlete matching metadata after actual persistence", async () => {
-  const league = LEAGUES[0];
-  const espn = readFixture("wnba", "2026-10-29-espn-box-scores.json").games[league.id];
-  espn.summary.boxscore.players[0].statistics[0].athletes[0].athlete.id = "espn-athlete";
-  const harness = createHarness(league, async (url) => {
-    if (url.includes("scoreboard")) return Response.json(espn.scoreboard);
-    if (url.includes("summary")) return Response.json(espn.summary);
-    return new Response(null, { status: 503 });
-  });
-  const store = harness.getStore();
-  await store.docs.write("live/current", { season: 2026 });
-  await store.docs.write("seasons/2026", { year: 2026, games: [league.game], nearestGames: [] });
-  const response = await harness.request();
-  assert.equal(response.status, 200);
-  const body = await response.json();
-  assert.equal(body.source, "espn");
-  assert.ok(!JSON.stringify(body).includes("espnIdentity"));
-  assert.ok(!JSON.stringify(await store.docs.read(`games/${league.id}`)).includes("espnIdentity"));
 });

@@ -1,18 +1,14 @@
-import { LEAGUE_STORE_IDS } from "../../../shared/worker/basketball-season.js";
 import { LEAGUE_RECORD_IDS, nameIdentityModeKey } from "../../../shared/worker/identity.js";
 import test from "node:test";
 import assert from "node:assert/strict";
-import { readFileSync } from "node:fs";
-import { namePlayerIndexKey } from "#shared/page-search.js";
 import { createBoxScoreServer } from "../worker/src/box-score.js";
 import { createReadDetail } from "../worker/src/detail-reads.js";
+import { listBoxScorePlayers } from "../worker/src/adapters/espn-box-score.js";
 import {
-  createBoxScoreReader,
-  describeBoxScore,
-  nameBoxScoreRequest,
-} from "../worker/src/adapters/box-score.js";
-import { REQUESTS } from "../worker/src/adapters/wnba.js";
-import { nameScoreboardRequest, nameSummaryRequest } from "../worker/src/adapters/lead.js";
+  createEspnGameReader,
+  nameScoreboardRequest,
+  nameSummaryRequest,
+} from "../worker/src/adapters/lead.js";
 import { createPreviewServer } from "../worker/src/preview.js";
 import {
   describePreview,
@@ -20,29 +16,21 @@ import {
   nameMeetingsKey,
 } from "../worker/src/adapters/preview.js";
 import { assertErrorAnswer } from "../../../tests/error-answer.js";
-import { readPlayerIndex } from "./player-fixtures.js";
-import { isMintedId, nameSchedulePath } from "../../../shared/page/store-path.js";
+import { nameSchedulePath, nameSeasonPath } from "../../../shared/page/store-path.js";
 import { identityPolicy } from "../worker/src/identity-policy.js";
 import { createLedger, saveGameAssociations } from "./game-ledger.js";
 import { createJobStorage } from "../../../tests/job-context.js";
+import { ESPN_BOX_SCORES } from "./espn-box-score-fixtures.js";
 
-const GAMES = JSON.parse(
-  readFileSync(`${import.meta.dirname}/fixtures/2026-10-01-games.json`, "utf8"),
-);
-const NOW = Date.parse(GAMES.now);
-// What ESPN answered for the same finals.
-const ESPN = JSON.parse(
-  readFileSync(`${import.meta.dirname}/fixtures/2026-10-29-espn-box-scores.json`, "utf8"),
-);
-// Aces at Fever, Game 2, and Valkyries at Wings, Game 2, which went to overtime.
+const NOW = Date.parse("2026-10-01T12:00:00Z");
 const ACES_AT_FEVER = "1042600122";
 const VALKYRIES_AT_WINGS = "1042600112";
 // Aces at Fever, Game 3, which hadn't started.
 const NEXT_ACES_AT_FEVER = "1042600123";
 /** @type {Record<string, { away: string, home: string, start: string }>} */
 const TEAMS = {
-  [ACES_AT_FEVER]: { away: "LVA", home: "IND", start: "2026-09-29T22:30:00Z" },
-  [VALKYRIES_AT_WINGS]: { away: "GSV", home: "DAL", start: "2026-10-01T01:00:00Z" },
+  [ACES_AT_FEVER]: ESPN_BOX_SCORES.games[ACES_AT_FEVER].game,
+  [VALKYRIES_AT_WINGS]: ESPN_BOX_SCORES.games[VALKYRIES_AT_WINGS].game,
   [NEXT_ACES_AT_FEVER]: { away: "IND", home: "LVA", start: "2026-10-03T00:00:00Z" },
 };
 
@@ -55,51 +43,57 @@ const nameGameQuery = (id, season = 2026) =>
   new URLSearchParams({ id, ...TEAMS[id], season: String(season) });
 
 /**
- * ESPN's scoreboards and summaries of the finals, with each summary as `changeSummary` leaves it.
- * @param {(summary: any) => any} [changeSummary]
- * @returns {[string, any][]}
+ * Answers ESPN's scoreboards and summaries of the finals from the fixture, each summary as
+ * `changeSummary` leaves it, recording each read, with any URL refused with its status.
+ * @param {{ changeSummary?: (summary: any) => any, refuse?: Record<string, number> }} [options]
  */
-const listEspnAnswers = (changeSummary = (summary) => summary) =>
-  Object.values(ESPN.games).flatMap(({ game, eventId, scoreboard, summary }) => [
-    [nameScoreboardRequest(game.start), scoreboard],
-    [nameSummaryRequest(eventId), changeSummary(structuredClone(summary))],
-  ]);
-
-/**
- * Answers the league's feeds from the fixture, and ESPN's with any answers given, recording each
- * read, with any feed refused.
- * @param {{ refuse?: Record<string, number | "page" | "empty">, espn?: [string, any][] }} [options] a refused feed's status, by URL
- */
-function createLeague({ refuse = {}, espn = [] } = {}) {
-  const answers = new Map([
-    ...Object.entries(GAMES.boxScores).map(
-      ([id, box]) => /** @type {[string, any]} */ ([nameBoxScoreRequest(id), box]),
-    ),
-    [REQUESTS.schedule, GAMES.preview.schedule],
-    ...espn,
-  ]);
+function createEspn({ changeSummary = (summary) => summary, refuse = {} } = {}) {
+  const answers = new Map(
+    Object.values(ESPN_BOX_SCORES.games).flatMap(({ game, eventId, scoreboard, summary }) => [
+      [nameScoreboardRequest(game.start), scoreboard],
+      [nameSummaryRequest(eventId), changeSummary(structuredClone(summary))],
+    ]),
+  );
+  /** @type {string[]} */
   const reads = [];
-  const fetchImpl = async (url, init) => {
-    reads.push({ url, init });
-    if (refuse[url] === "page") return new Response("<!DOCTYPE html><html></html>");
-    if (refuse[url] === "empty") return new Response(JSON.stringify({ meta: { code: 200 } }));
+  const fetchImpl = async (/** @type {string} */ url) => {
+    reads.push(url);
     if (refuse[url]) return new Response("<Error/>", { status: refuse[url] });
-    if (!answers.has(url)) return new Response("<Error/>", { status: 403 });
+    if (!answers.has(url)) return new Response("<Error/>", { status: 404 });
     return new Response(JSON.stringify(answers.get(url)));
   };
-  return { reads, fetchImpl };
+  return { reads, fetchImpl, espnGames: createEspnGameReader({ fetchImpl }) };
+}
+
+/**
+ * The store's ids as `LEAGUE_RECORD_IDS` names them, recording each batch of players it's asked to
+ * name.
+ */
+function createRecordingIds() {
+  /** @type {{ vendorId: string, facts?: object }[][]} */
+  const batches = [];
+  /** @type {import("../../../shared/worker/identity.js").RecordIds} */
+  const recordIds = {
+    ...LEAGUE_RECORD_IDS,
+    nameStoreIds: async (type, records) => {
+      batches.push(records);
+      return new Map(records.map(({ vendorId }) => [vendorId, vendorId]));
+    },
+  };
+  return { batches, recordIds };
 }
 
 /**
  * The fixture's games as the store keeps them in a season's schedule, with their stored facts.
  * @param {number} season
- * @param {{ isCupFinal?: boolean }} [facts]
+ * @param {{ isCupFinal?: boolean, round?: number }} [facts]
  */
-const listStoredGames = (season, { isCupFinal = false } = {}) =>
+const listStoredGames = (season, facts = {}) =>
   Object.entries(TEAMS).map(([id, { away, home, start }]) => ({
     id,
     season,
-    isCupFinal,
+    isCupFinal: false,
+    ...facts,
     start,
     away: { team: away },
     home: { team: home },
@@ -110,7 +104,7 @@ const listStoredGames = (season, { isCupFinal = false } = {}) =>
  * `readOther` reads it.
  * @param {number} season
  * @param {(key: string) => Promise<any>} [readOther]
- * @param {{ isCupFinal?: boolean }} [facts]
+ * @param {{ isCupFinal?: boolean, round?: number }} [facts]
  */
 const keepSchedule =
   (season, readOther = async () => null, facts = {}) =>
@@ -119,83 +113,76 @@ const keepSchedule =
       ? { year: season, games: listStoredGames(season, facts) }
       : readOther(key);
 
+/**
+ * @param {ReturnType<typeof createBoxScoreServer>} server
+ * @param {URLSearchParams | string} query
+ * @param {(key: string) => Promise<any>} [readDoc]
+ */
 const askBoxScore = (server, query, readDoc = keepSchedule(2026)) =>
   server.serveBoxScore(new URL(`https://app.example/k3y/box-score?${query}`), readDoc);
-const askPreview = (server, query) =>
-  server.servePreview(new URL(`https://app.example/k3y/preview?${query}`), async () => null);
 
-test("a box score gives each team's points by quarter, its stats, and the players who got in", () => {
-  const box = describeBoxScore(GAMES.boxScores[ACES_AT_FEVER], LEAGUE_STORE_IDS);
+/** @param {any} box */
+const listPlayers = (box) => [...box.away.players, ...box.home.players];
 
-  assert.equal(box.state, "final");
-  assert.deepEqual(
-    [box.away.team, box.away.score, box.home.team, box.home.score],
-    ["LVA", 89, "IND", 99],
-  );
-  assert.deepEqual(box.home.periods, [18, 30, 24, 27]);
-  assert.deepEqual(box.home.stats.fieldGoals, [37, 71]);
-  assert.deepEqual(box.home.stats.threePointers, [8, 21]);
-  assert.equal(box.home.stats.paintPoints, 58);
-  const roster = GAMES.boxScores[ACES_AT_FEVER].game.homeTeam.players;
-  const played = roster.filter((player) => player.played === "1");
-  assert.ok(played.length < roster.length);
-  assert.equal(box.home.players.length, played.length);
-  const hull = box.home.players.find((player) => player.lastName === "Hull");
-  assert.deepEqual(hull, {
-    id: "1631086",
-    firstName: "Lexie",
-    lastName: "Hull",
-    minutes: 26,
-    points: 4,
-    rebounds: 7,
-    assists: 1,
-    fouls: 3,
-  });
-});
+test("the box score route reads ESPN's summary of the game, naming each player by the store's id for her ESPN id, with her name, team, number and the game's season", async () => {
+  const espn = createEspn();
+  const { batches, recordIds } = createRecordingIds();
+  const server = createBoxScoreServer({ recordIds, espnGames: espn.espnGames });
 
-test("a box score whose league read names a player by an id that isn't a positive number fails, as the league's other reads do", async () => {
-  for (const personId of [0, "0001"]) {
-    const answer = structuredClone(GAMES.boxScores[ACES_AT_FEVER]);
-    answer.game.homeTeam.players.find((player) => player.played === "1").personId = personId;
-    const readBoxScore = createBoxScoreReader({
-      recordIds: LEAGUE_RECORD_IDS,
-      fetchImpl: async () => new Response(JSON.stringify(answer)),
-    });
-    const game = { id: ACES_AT_FEVER, ...TEAMS[ACES_AT_FEVER], season: 2026, isCupFinal: false };
-
-    await assert.rejects(
-      readBoxScore(
-        /** @type {any} */ (game),
-        async () => null,
-        async () => null,
-      ),
-      /Invalid sports data/,
-      String(personId),
-    );
-  }
-});
-
-test("a box score keeps a fifth period for overtime", () => {
-  const box = describeBoxScore(GAMES.boxScores[VALKYRIES_AT_WINGS], LEAGUE_STORE_IDS);
-  assert.deepEqual(box.away.periods, [26, 19, 29, 19, 7]);
-  assert.equal(box.period, 5);
-});
-
-test("the box score route reads the league's CDN as its own site would, briefly cached", async () => {
-  const league = createLeague();
-  const server = createBoxScoreServer({
-    recordIds: LEAGUE_RECORD_IDS,
-    fetchImpl: league.fetchImpl,
-  });
-
-  const response = await askBoxScore(server, nameGameQuery(ACES_AT_FEVER));
+  const response = await askBoxScore(server, nameGameQuery(VALKYRIES_AT_WINGS));
 
   assert.equal(response.status, 200);
-  assert.equal((await response.json()).home.team, "IND");
-  const [{ url, init }] = league.reads;
-  assert.equal(url, nameBoxScoreRequest(ACES_AT_FEVER));
-  assert.equal(init.headers.referer, "https://www.wnba.com/");
-  assert.equal(init.cf.cacheTtl, 5);
+  const box = await response.json();
+  assert.deepEqual(
+    [box.id, box.state, box.away.team, box.away.score, box.home.team, box.home.score],
+    [VALKYRIES_AT_WINGS, "final", "GSV", 100, "DAL", 108],
+  );
+  const { summary, eventId, game } = ESPN_BOX_SCORES.games[VALKYRIES_AT_WINGS];
+  assert.deepEqual(espn.reads, [nameScoreboardRequest(game.start), nameSummaryRequest(eventId)]);
+  const players = listBoxScorePlayers(summary);
+  assert.deepEqual(batches, [
+    players.map(({ espnId, firstName, lastName, team, number }) => ({
+      vendorId: espnId,
+      facts: { firstName, lastName, season: 2026, team, number },
+    })),
+  ]);
+  assert.deepEqual(
+    listPlayers(box).map(({ id }) => id),
+    players.map(({ espnId }) => espnId),
+  );
+});
+
+// A'ja Wilson, by the league's ID, ESPN's, and the one the ledger minted for her.
+const WILSON = { league: "1628932", espn: "3149391", minted: "p_7d14b2e9c650" };
+
+test("a player ESPN names first takes the store's id the league's entry for her has, by her name, team and number", async () => {
+  const ledger = createLedger();
+  await ledger.lookup.save([
+    {
+      type: "player",
+      vendor: "wnba",
+      vendorId: WILSON.league,
+      internalId: WILSON.minted,
+      facts: { firstName: "A'ja", lastName: "Wilson", team: "LVA", number: "22", season: 2026 },
+      evidence: { method: "existing-id" },
+    },
+  ]);
+  await ledger.storage.put(nameIdentityModeKey(identityPolicy.league), "internal");
+  const server = createBoxScoreServer({
+    recordIds: ledger.recordIds,
+    espnGames: createEspn().espnGames,
+  });
+
+  const box = await (await askBoxScore(server, nameGameQuery(ACES_AT_FEVER))).json();
+
+  const players = listPlayers(box);
+  assert.equal(players.find(({ lastName }) => lastName === "Wilson").id, WILSON.minted);
+  assert.equal(new Set(players.map(({ id }) => id)).size, players.length);
+  assert.ok(players.every(({ id }) => /^p_[0-9a-f]{12}$/.test(id)));
+  assert.equal(await ledger.recordIds.resolve("player", WILSON.espn), WILSON.minted);
+  assert.equal(await ledger.recordIds.resolve("player", WILSON.league), WILSON.minted);
+  const again = await (await askBoxScore(server, nameGameQuery(ACES_AT_FEVER))).json();
+  assert.deepEqual(listPlayers(again), players);
 });
 
 /**
@@ -206,242 +193,106 @@ test("the box score route reads the league's CDN as its own site would, briefly 
 const keepDetails = (id, details) =>
   keepSchedule(2026, async (/** @type {string} */ key) => (key === `games/${id}` ? details : null));
 
-test("a finished game's box score comes from the store, and from the league while the store keeps none or the game isn't over", async () => {
-  const league = createLeague();
+test("a finished game's box score comes from the store, and from ESPN while the store keeps none or the game isn't over", async () => {
+  const espn = createEspn();
   const server = createBoxScoreServer({
     recordIds: LEAGUE_RECORD_IDS,
-    fetchImpl: league.fetchImpl,
+    espnGames: espn.espnGames,
   });
-  const fromLeague = await (await askBoxScore(server, nameGameQuery(ACES_AT_FEVER))).json();
+  const fromEspn = await (await askBoxScore(server, nameGameQuery(ACES_AT_FEVER))).json();
   const askWithKept = async (/** @type {any} */ boxScore) =>
     (
-      await server.serveBoxScore(
-        new URL(`https://app.example/k3y/box-score?${nameGameQuery(ACES_AT_FEVER)}`),
+      await askBoxScore(
+        server,
+        nameGameQuery(ACES_AT_FEVER),
         keepDetails(ACES_AT_FEVER, { boxScore, lead: null }),
       )
     ).json();
-  league.reads.length = 0;
+  const summaryUrl = nameSummaryRequest(ESPN_BOX_SCORES.games[ACES_AT_FEVER].eventId);
+  const countSummaryReads = () => espn.reads.filter((url) => url === summaryUrl).length;
 
-  assert.deepEqual(await askWithKept(fromLeague), fromLeague);
-  assert.equal(league.reads.length, 0);
+  assert.deepEqual(await askWithKept(fromEspn), fromEspn);
+  assert.equal(countSummaryReads(), 1);
 
-  assert.deepEqual(await askWithKept({ ...fromLeague, state: "live" }), fromLeague);
-  assert.deepEqual(await askWithKept(null), fromLeague);
-  assert.equal(league.reads.length, 2);
+  assert.deepEqual(await askWithKept({ ...fromEspn, state: "live" }), fromEspn);
+  assert.deepEqual(await askWithKept(null), fromEspn);
+  assert.equal(countSummaryReads(), 3);
 });
 
-test("a live game's box score is read from the league every time", async () => {
-  const live = structuredClone(GAMES.boxScores[VALKYRIES_AT_WINGS]);
-  live.game.gameStatus = 2;
-  let liveReads = 0;
-  const liveServer = createBoxScoreServer({
-    recordIds: LEAGUE_RECORD_IDS,
-    fetchImpl: async () => {
-      liveReads += 1;
-      return new Response(JSON.stringify(live));
+test("a live game's box score is read from ESPN every time", async () => {
+  const espn = createEspn({
+    changeSummary: (summary) => {
+      summary.header.competitions[0].status.type = { state: "in", completed: false };
+      return summary;
     },
-  });
-  await askBoxScore(liveServer, nameGameQuery(VALKYRIES_AT_WINGS));
-  await askBoxScore(liveServer, nameGameQuery(VALKYRIES_AT_WINGS));
-  assert.equal(liveReads, 2);
-});
-
-test("a store that can't be read stops before reading the league", async () => {
-  const league = createLeague();
-  const server = createBoxScoreServer({
-    recordIds: LEAGUE_RECORD_IDS,
-    fetchImpl: league.fetchImpl,
-  });
-  const response = await server.serveBoxScore(
-    new URL(`https://app.example/k3y/box-score?${nameGameQuery(ACES_AT_FEVER)}`),
-    async () => {
-      throw new Error("The store answered 500");
-    },
-  );
-  assert.equal(response.status, 502);
-  assert.equal(league.reads.length, 0);
-});
-
-/**
- * A store that keeps the season's list of players.
- * @param {string} key
- */
-const keepPlayerIndex = keepSchedule(2026, async (key) =>
-  key === namePlayerIndexKey(2026) ? readPlayerIndex() : null,
-);
-
-/**
- * The query for a refused box score, naming a season or, with none, leaving it out.
- * @param {number | null} named
- */
-const nameStandInQuery = (named) => {
-  const query = nameGameQuery(VALKYRIES_AT_WINGS, named ?? undefined);
-  if (named == null) query.delete("season");
-  return query;
-};
-
-/** @param {any} box */
-const listBoxIds = (box) =>
-  [...box.away.players, ...box.home.players].map((player) => player.id).sort();
-
-/**
- * A store that keeps the game in one season and the list of players under another.
- * @param {number} kept the season the store keeps its list of players under
- * @param {number} stored the season the store keeps the game in
- */
-const keepPlayerIndexOf = (kept, stored) =>
-  keepSchedule(stored, async (key) =>
-    key === namePlayerIndexKey(kept) ? readPlayerIndex() : null,
-  );
-
-/**
- * The league's ids for the players ESPN's stand-in for a refused box score names, read with the
- * store's list of players kept under one season.
- * @param {number} kept the season the store keeps the list under
- * @param {number} named the season the read names, which the store keeps the game in
- */
-async function listStandInIds(kept, named) {
-  const league = createLeague({
-    refuse: { [nameBoxScoreRequest(VALKYRIES_AT_WINGS)]: 403 },
-    espn: listEspnAnswers(),
   });
   const server = createBoxScoreServer({
     recordIds: LEAGUE_RECORD_IDS,
-    fetchImpl: league.fetchImpl,
+    espnGames: espn.espnGames,
   });
-  const response = await server.serveBoxScore(
-    new URL(`https://app.example/k3y/box-score?${nameStandInQuery(named)}`),
-    keepPlayerIndexOf(kept, named),
-  );
-  return listBoxIds(await response.json());
-}
-
-/**
- * The same ids, read through the store's detail read, as a page's request reaches it.
- * @param {number} kept
- * @param {number} named
- */
-async function listStoredStandInIds(kept, named) {
-  const league = createLeague({
-    refuse: { [nameBoxScoreRequest(VALKYRIES_AT_WINGS)]: 403 },
-    espn: listEspnAnswers(),
-  });
-  const saved = new Map();
-  const readKept = keepPlayerIndexOf(kept, named);
-  const docs = {
-    read: async (key) => saved.get(key) ?? (await readKept(key)),
-    update: async (key, change) => saved.set(key, change(saved.get(key) ?? null)),
-  };
-  const readDetail = createReadDetail(
-    /** @type {any} */ ({
-      docs,
-      fetchImpl: league.fetchImpl,
-      now: () => NOW,
-      storage: new Map(),
-      recordIds: LEAGUE_RECORD_IDS,
-      countLeagueRead: async () => {},
-    }),
-  );
-  const response = await readDetail(
-    new URL(`https://app.example/box-score?${nameStandInQuery(named)}`),
-  );
-  return listBoxIds(await response.json());
-}
-
-test("while the league refuses a game's box score, it comes from ESPN's, with the store's id for each player the season's list names", async () => {
-  const url = nameBoxScoreRequest(VALKYRIES_AT_WINGS);
-  const fromLeague = describeBoxScore(GAMES.boxScores[VALKYRIES_AT_WINGS], LEAGUE_STORE_IDS);
-  const leagueIds = listBoxIds(fromLeague);
-  for (const refusal of /** @type {(number | "page" | "empty")[]} */ ([
-    403,
-    503,
-    "page",
-    "empty",
-  ])) {
-    const league = createLeague({ refuse: { [url]: refusal }, espn: listEspnAnswers() });
-    const server = createBoxScoreServer({
-      recordIds: LEAGUE_RECORD_IDS,
-      fetchImpl: league.fetchImpl,
-    });
-
-    const response = await server.serveBoxScore(
-      new URL(`https://app.example/k3y/box-score?${nameGameQuery(VALKYRIES_AT_WINGS)}`),
-      keepPlayerIndex,
-    );
-
-    assert.equal(response.status, 200, String(refusal));
-    const box = await response.json();
-    assert.deepEqual(
-      [box.id, box.state, box.away.score, box.home.score, box.away.periods],
-      [
-        VALKYRIES_AT_WINGS,
-        "final",
-        fromLeague.away.score,
-        fromLeague.home.score,
-        fromLeague.away.periods,
-      ],
-    );
-    assert.deepEqual(listBoxIds(box), leagueIds);
+  for (let read = 0; read < 2; read += 1) {
+    const box = await (await askBoxScore(server, nameGameQuery(VALKYRIES_AT_WINGS))).json();
+    assert.equal(box.state, "live");
   }
+  const summaryUrl = nameSummaryRequest(ESPN_BOX_SCORES.games[VALKYRIES_AT_WINGS].eventId);
+  assert.equal(espn.reads.filter((url) => url === summaryUrl).length, 2);
 });
 
-test("ESPN's stand-in finds the store's ids in the list of players of the season the store keeps the game in, whatever the game's id says", async () => {
-  const leagueIds = listBoxIds(
-    describeBoxScore(GAMES.boxScores[VALKYRIES_AT_WINGS], LEAGUE_STORE_IDS),
-  );
-  assert.deepEqual(await listStandInIds(2025, 2025), leagueIds);
-  assert.notDeepEqual(await listStandInIds(2026, 2025), leagueIds);
-  assert.deepEqual(await listStoredStandInIds(2025, 2025), leagueIds);
-});
-
-test("a box score read that names no season finds the game in the store's current season, whatever the calendar's year", async () => {
-  const leagueIds = listBoxIds(
-    describeBoxScore(GAMES.boxScores[VALKYRIES_AT_WINGS], LEAGUE_STORE_IDS),
-  );
-  const league = createLeague({
-    refuse: { [nameBoxScoreRequest(VALKYRIES_AT_WINGS)]: 403 },
-    espn: listEspnAnswers(),
-  });
+test("a store that can't be read stops before reading ESPN", async () => {
+  const espn = createEspn();
   const server = createBoxScoreServer({
     recordIds: LEAGUE_RECORD_IDS,
-    fetchImpl: league.fetchImpl,
+    espnGames: espn.espnGames,
   });
-  const readKept = keepPlayerIndexOf(2025, 2025);
+  const response = await askBoxScore(server, nameGameQuery(ACES_AT_FEVER), async () => {
+    throw new Error("The store answered 500");
+  });
+  assert.equal(response.status, 502);
+  assert.equal(espn.reads.length, 0);
+});
+
+test("a box score read that names no season finds the game in the store's current season, whatever the calendar's year, and names its players with that season", async () => {
+  const espn = createEspn();
+  const { batches, recordIds } = createRecordingIds();
+  const server = createBoxScoreServer({ recordIds, espnGames: espn.espnGames });
+  const readKept = keepSchedule(2025);
   /** @param {number | null} current */
   const keepCurrent = (current) => async (/** @type {string} */ key) =>
     key === "live/current" ? current && { season: current } : readKept(key);
+  const query = nameGameQuery(VALKYRIES_AT_WINGS);
+  query.delete("season");
 
-  const found = await askBoxScore(server, nameStandInQuery(null), keepCurrent(2025));
-  assert.deepEqual(listBoxIds(await found.json()), leagueIds);
+  const found = await (await askBoxScore(server, query, keepCurrent(2025))).json();
+  assert.equal(found.season, 2025);
+  assert.ok(batches[0].every(({ facts }) => /** @type {any} */ (facts).season === 2025));
   for (const current of [2026, 2027, null]) {
-    const response = await askBoxScore(server, nameStandInQuery(null), keepCurrent(current));
+    const response = await askBoxScore(server, query, keepCurrent(current));
     await assertErrorAnswer(response, 404, "not_found");
   }
 });
 
-test("ESPN's stand-in takes the game's Cup Final from the store, not from its id", async () => {
-  const league = createLeague({
-    refuse: { [nameBoxScoreRequest(VALKYRIES_AT_WINGS)]: 403 },
-    espn: listEspnAnswers(),
-  });
+test("a box score takes the game's season, Cup Final and round from the store, not from its id", async () => {
   const server = createBoxScoreServer({
     recordIds: LEAGUE_RECORD_IDS,
-    fetchImpl: league.fetchImpl,
+    espnGames: createEspn().espnGames,
   });
-  for (const isCupFinal of [true, false]) {
-    const readDoc = keepSchedule(2026, keepPlayerIndex, { isCupFinal });
+  for (const facts of [{ isCupFinal: true }, { isCupFinal: false, round: 3 }]) {
+    const readDoc = keepSchedule(2025, async () => null, facts);
     const box = await (
-      await askBoxScore(server, nameGameQuery(VALKYRIES_AT_WINGS), readDoc)
+      await askBoxScore(server, nameGameQuery(VALKYRIES_AT_WINGS, 2025), readDoc)
     ).json();
-    assert.equal(box.isCupFinal, isCupFinal);
+    assert.deepEqual(
+      [box.season, box.isCupFinal, box.round],
+      [2025, facts.isCupFinal, facts.round],
+    );
   }
 });
 
-test("the box score route finds the game in its season's schedule or record, and refuses one the store doesn't keep in that season before reading the league", async () => {
-  const league = createLeague();
+test("the box score route finds the game in its season's schedule or record, and refuses one the store doesn't keep in that season before reading ESPN", async () => {
+  const espn = createEspn();
   const server = createBoxScoreServer({
     recordIds: LEAGUE_RECORD_IDS,
-    fetchImpl: league.fetchImpl,
+    espnGames: espn.espnGames,
   });
   const aces = listStoredGames(2026).find((game) => game.id === ACES_AT_FEVER);
   /** @param {Record<string, any>} docs */
@@ -451,63 +302,61 @@ test("the box score route finds the game in its season's schedule or record, and
     const response = await askBoxScore(
       server,
       nameGameQuery(ACES_AT_FEVER),
-      keepDocs({ "seasons/2026": record }),
+      keepDocs({ [nameSeasonPath(2026)]: record }),
     );
     assert.equal(response.status, 200);
   }
-  league.reads.length = 0;
+  espn.reads.length = 0;
 
   for (const readDoc of [keepSchedule(2025), keepDocs({})]) {
     const response = await askBoxScore(server, nameGameQuery(ACES_AT_FEVER), readDoc);
     await assertErrorAnswer(response, 404, "not_found");
   }
-  assert.equal(league.reads.length, 0);
+  assert.equal(espn.reads.length, 0);
 });
 
-test("while the league refuses a game's box score, one ESPN hasn't started is a 404", async () => {
-  const league = createLeague({
-    refuse: { [nameBoxScoreRequest(ACES_AT_FEVER)]: 403 },
-    espn: listEspnAnswers((summary) => {
+test("a game ESPN hasn't started, or doesn't list that day, has no box score yet, saying so of ESPN", async () => {
+  const espn = createEspn({
+    changeSummary: (summary) => {
       summary.header.competitions[0].status.type = { state: "pre", completed: false };
       return summary;
-    }),
+    },
   });
-  const response = await askBoxScore(
-    createBoxScoreServer({ recordIds: LEAGUE_RECORD_IDS, fetchImpl: league.fetchImpl }),
-    nameGameQuery(ACES_AT_FEVER),
-  );
-  await assertErrorAnswer(response, 404, "not_found");
-});
-
-test("a game without a box score yet is a 404, and a league that fails without ESPN's is a 502", async () => {
-  const notStarted = await askBoxScore(
-    createBoxScoreServer({ recordIds: LEAGUE_RECORD_IDS, fetchImpl: createLeague().fetchImpl }),
-    nameGameQuery(NEXT_ACES_AT_FEVER),
-  );
-  assert.match(
-    await assertErrorAnswer(notStarted, 404, "not_found"),
-    /^Neither the WNBA nor ESPN has a box score for that game yet$/,
-  );
-
-  const url = nameBoxScoreRequest(ACES_AT_FEVER);
-  for (const refusal of /** @type {(number | "page" | "empty")[]} */ ([503, "page", "empty"])) {
-    const league = createLeague({ refuse: { [url]: refusal } });
-    const response = await askBoxScore(
-      createBoxScoreServer({ recordIds: LEAGUE_RECORD_IDS, fetchImpl: league.fetchImpl }),
-      nameGameQuery(ACES_AT_FEVER),
-    );
+  const server = createBoxScoreServer({
+    recordIds: LEAGUE_RECORD_IDS,
+    espnGames: espn.espnGames,
+  });
+  for (const id of [ACES_AT_FEVER, NEXT_ACES_AT_FEVER]) {
+    const response = await askBoxScore(server, nameGameQuery(id));
     assert.match(
-      await assertErrorAnswer(response, 502, "upstream_error"),
-      /^Couldn't read the WNBA or ESPN: /,
+      await assertErrorAnswer(response, 404, "not_found"),
+      /^ESPN has no box score for that game yet$/,
+      id,
     );
   }
 });
 
-test("a box score read that doesn't name a game by its id, teams, and start, or names no real season, is refused before reading the league", async () => {
-  const league = createLeague();
+test("a box score ESPN fails to answer is a 502 that names ESPN", async () => {
+  const { eventId, game } = ESPN_BOX_SCORES.games[ACES_AT_FEVER];
+  for (const url of [nameSummaryRequest(eventId), nameScoreboardRequest(game.start)]) {
+    const espn = createEspn({ refuse: { [url]: 503 } });
+    const response = await askBoxScore(
+      createBoxScoreServer({ recordIds: LEAGUE_RECORD_IDS, espnGames: espn.espnGames }),
+      nameGameQuery(ACES_AT_FEVER),
+    );
+    assert.match(
+      await assertErrorAnswer(response, 502, "upstream_error"),
+      /^Couldn't read ESPN: /,
+      url,
+    );
+  }
+});
+
+test("a box score read that doesn't name a game by its id, teams, and start, or names no real season, is refused before reading ESPN", async () => {
+  const espn = createEspn();
   const server = createBoxScoreServer({
     recordIds: LEAGUE_RECORD_IDS,
-    fetchImpl: league.fetchImpl,
+    espnGames: espn.espnGames,
   });
   const game = Object.fromEntries(nameGameQuery(ACES_AT_FEVER));
   const queries = [
@@ -523,327 +372,81 @@ test("a box score read that doesn't name a game by its id, teams, and start, or 
     const response = await askBoxScore(server, new URLSearchParams(query));
     await assertErrorAnswer(response, 400, "invalid_argument");
   }
-  assert.equal(league.reads.length, 0);
-});
-
-/** @param {any} schedule */
-const listScheduleGames = (schedule) =>
-  schedule.leagueSchedule.gameDates.flatMap((/** @type {any} */ day) => day.games);
-
-/**
- * The schedule's game a meeting describes, by its start and teams.
- * @param {any[]} games
- * @param {any} meeting
- */
-function findMeetingGame(games, meeting) {
-  const found = games.filter(
-    (game) =>
-      (game.gameDateTimeUTC ?? game.gameTimeUTC) === meeting.start &&
-      game.awayTeam.teamTricode === meeting.away.team &&
-      game.homeTeam.teamTricode === meeting.home.team,
-  );
-  assert.equal(found.length, 1);
-  return found[0];
-}
-
-test("a preview names each meeting by its start and teams, never by the league's id for the game", () => {
-  const preview = describePreview(GAMES.preview.schedule, {
-    season: 2026,
-    away: "IND",
-    home: "LVA",
-  });
-  assert.ok(preview.meetings.length > 0);
-  for (const meeting of preview.meetings) {
-    assert.deepEqual(Object.keys(meeting).sort(), ["away", "home", "start"]);
-  }
-});
-
-test("a preview lists the teams' finished regular-season meetings, as the schedule lists them, without the playoffs", () => {
-  const preview = describePreview(GAMES.preview.schedule, {
-    season: 2026,
-    away: "IND",
-    home: "LVA",
-  });
-
-  const games = listScheduleGames(GAMES.preview.schedule);
-  assert.deepEqual(
-    preview.meetings.map((meeting) => [
-      findMeetingGame(games, meeting).gameId.slice(0, 3),
-      `${meeting.away.team} ${meeting.away.score}`,
-      `${meeting.home.team} ${meeting.home.score}`,
-    ]),
-    [
-      ["102", "IND 84", "LVA 68"],
-      ["102", "IND 109", "LVA 75"],
-      ["102", "LVA 86", "IND 84"],
-    ],
-  );
-  const playedInPlayoffs = (game) =>
-    game.gameId.startsWith("104") &&
-    game.gameStatus === 3 &&
-    [game.awayTeam.teamTricode, game.homeTeam.teamTricode].sort().join() === "IND,LVA";
-  assert.equal(games.filter(playedInPlayoffs).length, 2);
-});
-
-test("a preview leaves out the preseason, games not yet played, and another season's schedule", () => {
-  const schedule = structuredClone(GAMES.preview.schedule);
-  const games = listScheduleGames(schedule);
-  const meetingIds = describePreview(schedule, {
-    season: 2026,
-    away: "DAL",
-    home: "GSV",
-  }).meetings.map((meeting) => findMeetingGame(games, meeting).gameId);
-  assert.ok(meetingIds.length > 0);
-  assert.ok(meetingIds.every((id) => !id.startsWith("101")));
-  assert.ok(!meetingIds.includes("1042600113"));
-  assert.ok(games.some((game) => game.gameId === "1042600113" && game.gameStatus === 1));
-
-  schedule.leagueSchedule.seasonYear = "2025";
-  const lastSeason = describePreview(schedule, { season: 2026, away: "DAL", home: "GSV" });
-  assert.equal(lastSeason.meetings, null);
-});
-
-test("the preview route reads only the schedule, outside Cloudflare's edge, for the two teams", async () => {
-  const league = createLeague();
-  const server = createPreviewServer({ fetchImpl: league.fetchImpl, now: () => NOW });
-
-  const response = await askPreview(server, "season=2026&away=IND&home=LVA");
-
-  assert.equal(response.status, 200);
-  const preview = await response.json();
-  assert.deepEqual([preview.season, preview.away, preview.home], [2026, "IND", "LVA"]);
-  assert.equal(preview.meetings.length, 3);
-  assert.deepEqual(
-    league.reads.map((read) => read.url),
-    [REQUESTS.schedule],
-  );
-  assert.equal(league.reads[0].init.cf, undefined);
-  assert.equal(league.reads[0].init.headers["accept-encoding"], "gzip");
-});
-
-test("the preview route keeps the schedule it checked for an hour, and never a refusal", async () => {
-  let time = NOW;
-  const refuse = { [REQUESTS.schedule]: /** @type {"page"} */ ("page") };
-  const league = createLeague({ refuse });
-  const server = createPreviewServer({ fetchImpl: league.fetchImpl, now: () => time });
-  const countReads = () => league.reads.filter((read) => read.url === REQUESTS.schedule).length;
-
-  assert.equal((await askPreview(server, "season=2026&away=IND&home=LVA")).status, 502);
-  delete refuse[REQUESTS.schedule];
-  await askPreview(server, "season=2026&away=IND&home=LVA");
-  assert.equal(countReads(), 2);
-
-  time += 59 * 60 * 1000;
-  await askPreview(server, "season=2026&away=ATL&home=NYL");
-  assert.equal(countReads(), 2);
-  time += 2 * 60 * 1000;
-  await askPreview(server, "season=2026&away=IND&home=LVA");
-  assert.equal(countReads(), 3);
-});
-
-test("a preview whose schedule didn't answer is a 502", async () => {
-  const server = createPreviewServer({
-    fetchImpl: createLeague({ refuse: { [REQUESTS.schedule]: 503 } }).fetchImpl,
-    now: () => NOW,
-  });
-  const response = await askPreview(server, "season=2026&away=IND&home=LVA");
-  assert.match(
-    await assertErrorAnswer(response, 502, "upstream_error"),
-    /^Couldn't read the WNBA: /,
-  );
-});
-
-test("a preview needs two different teams and a season, and is refused before reading otherwise", async () => {
-  const league = createLeague();
-  const server = createPreviewServer({ fetchImpl: league.fetchImpl, now: () => NOW });
-  for (const query of [
-    "away=IND",
-    "away=IND&home=IND",
-    "away=IND&home=XYZ",
-    "away=IND&home=LVA&season=x",
-  ]) {
-    await assertErrorAnswer(await askPreview(server, query), 400, "invalid_argument");
-  }
-  assert.equal(league.reads.length, 0);
-});
-
-/**
- * @param {string} id
- * @param {string} state
- * @param {string | null} away
- * @param {string | null} home
- */
-const createGame = (id, state, away, home) => ({
-  id,
-  state,
-  away: { team: away },
-  home: { team: home },
-});
-
-test("each upcoming game's meetings are kept once for its two teams, whichever is home", () => {
-  const games = [
-    createGame("1042600123", "pre", "IND", "LVA"),
-    createGame("1042600124", "pre", "LVA", "IND"),
-    createGame("1042600201", "pre", "NYL", null),
-    createGame("1042600131", "final", "WAS", "ATL"),
-  ];
-
-  const pairs = listUpcomingMeetings(GAMES.preview.schedule, { season: 2026, games });
-
-  assert.deepEqual(pairs, [
-    {
-      season: 2026,
-      teams: ["IND", "LVA"],
-      meetings: describePreview(GAMES.preview.schedule, { season: 2026, away: "IND", home: "LVA" })
-        .meetings,
-    },
-  ]);
-  assert.equal(nameMeetingsKey(2026, ["LVA", "IND"]), "meetings/2026-IND-LVA");
-  assert.deepEqual(listUpcomingMeetings(null, { season: 2026, games }), []);
-  assert.deepEqual(listUpcomingMeetings(GAMES.preview.schedule, { season: 2025, games }), []);
-});
-
-test("a preview from the store is the one the schedule makes, either team at home, read without the league", async () => {
-  const [pair] = listUpcomingMeetings(GAMES.preview.schedule, {
-    season: 2026,
-    games: [createGame("1042600123", "pre", "IND", "LVA")],
-  });
-  const readDoc = async (/** @type {string} */ key) =>
-    key === nameMeetingsKey(2026, pair.teams) ? pair : null;
-
-  for (const query of ["season=2026&away=IND&home=LVA", "season=2026&away=LVA&home=IND"]) {
-    const league = createLeague();
-    const server = createPreviewServer({ fetchImpl: league.fetchImpl, now: () => NOW });
-    const fromStore = await server.servePreview(
-      new URL(`https://app.example/k3y/preview?${query}`),
-      readDoc,
-    );
-    assert.equal(league.reads.length, 0);
-    const fromLeague = await askPreview(server, query);
-    assert.deepEqual(await fromStore.json(), await fromLeague.json());
-  }
-});
-
-test("a preview from meetings kept with the league's ids serves them without the ids", async () => {
-  const [pair] = listUpcomingMeetings(GAMES.preview.schedule, {
-    season: 2026,
-    games: [createGame("1042600123", "pre", "IND", "LVA")],
-  });
-  const kept = {
-    ...pair,
-    meetings: pair.meetings.map((meeting, index) => ({ ...meeting, id: `10226001${index}` })),
-  };
-  const server = createPreviewServer({ fetchImpl: createLeague().fetchImpl, now: () => NOW });
-  const response = await server.servePreview(
-    new URL("https://app.example/k3y/preview?season=2026&away=IND&home=LVA"),
-    async () => kept,
-  );
-  assert.deepEqual((await response.json()).meetings, pair.meetings);
-});
-
-test("a missing preview is read through the adapter, and failed storage stops the read", async () => {
-  const league = createLeague();
-  const server = createPreviewServer({ fetchImpl: league.fetchImpl, now: () => NOW });
-  const url = new URL("https://app.example/k3y/preview?season=2026&away=IND&home=LVA");
-  const response = await server.servePreview(url, async () => null);
-  assert.equal((await response.json()).meetings.length, 3);
-  assert.deepEqual(
-    league.reads.map((read) => read.url),
-    [REQUESTS.schedule],
-  );
-  await assert.rejects(
-    server.servePreview(url, async () => {
-      throw new Error("Storage unavailable");
-    }),
-    /Storage unavailable/,
-  );
-  assert.equal(league.reads.length, 1);
+  assert.equal(espn.reads.length, 0);
 });
 
 // The ID the ledger mints for Aces at Fever once the store names its games by minted IDs.
 const MINTED_ACES_AT_FEVER = "g_5f2a9c41d07e";
 
 /**
- * The ids a store naming its records by minted IDs reads by, its ledger naming each game by one with
- * a vendor's ID kept as one more, and the ledger.
- * @param {{ game: string, vendor: string, vendorId: string, internalId: string }[]} names each
- *   fixture game, by the league's ID, and how a vendor names it
+ * A ledger naming Aces at Fever by its minted ID, with the league's ID and ESPN's event for it, and
+ * the store's ID mode switched to minted IDs.
  */
-async function mintGameIds(names) {
+async function mintAcesAtFever() {
   const ledger = createLedger();
-  await saveGameAssociations(
-    ledger.lookup,
-    names.map(({ game, vendor, vendorId, internalId }) => ({
-      internalId,
-      vendor,
-      vendorId,
-      game: TEAMS[game],
-    })),
-  );
+  const game = TEAMS[ACES_AT_FEVER];
+  await saveGameAssociations(ledger.lookup, [
+    { internalId: MINTED_ACES_AT_FEVER, vendor: "wnba", vendorId: ACES_AT_FEVER, game },
+    {
+      internalId: MINTED_ACES_AT_FEVER,
+      vendor: "espn",
+      vendorId: ESPN_BOX_SCORES.games[ACES_AT_FEVER].eventId,
+      game,
+    },
+  ]);
   await ledger.storage.put(nameIdentityModeKey(identityPolicy.league), "internal");
-  return { recordIds: ledger.recordIds, lookup: ledger.lookup };
+  return ledger;
 }
 
 /**
- * A store that keeps the season's schedule with one game under its minted ID, and every other
- * document as `readOther` reads it.
- * @param {string} vendorId
- * @param {string} internalId
+ * A store that keeps the season's schedule with Aces at Fever under its minted ID, and every
+ * other document as `readOther` reads it.
  * @param {(key: string) => Promise<any>} [readOther]
  */
 const keepMintedSchedule =
-  (vendorId, internalId, readOther = async () => null) =>
+  (readOther = async () => null) =>
   async (/** @type {string} */ key) =>
     key === nameSchedulePath(2026)
       ? {
           year: 2026,
           games: listStoredGames(2026).map((game) =>
-            game.id === vendorId ? { ...game, id: internalId } : game,
+            game.id === ACES_AT_FEVER ? { ...game, id: MINTED_ACES_AT_FEVER } : game,
           ),
         }
       : readOther(key);
 
 /**
- * A game sheet's query for a game the store keeps under its minted ID.
- * @param {string} vendorId
- * @param {string} internalId
+ * The store's detail read, as a page's request reaches it, over a store that keeps `saved` beside
+ * the minted schedule.
+ * @param {ReturnType<typeof createLedger>} ledger
+ * @param {Map<string, any>} saved
+ * @param {(url: string) => Promise<Response>} fetchImpl
  */
-const nameMintedQuery = (vendorId, internalId) => {
-  const query = nameGameQuery(vendorId);
-  query.set("id", internalId);
-  return query;
-};
-
-test("an old link's league ID opens the game the store keeps under its minted ID, without reading the league", async () => {
-  const { recordIds } = await mintGameIds([
-    {
-      game: ACES_AT_FEVER,
-      vendor: "wnba",
-      vendorId: ACES_AT_FEVER,
-      internalId: MINTED_ACES_AT_FEVER,
-    },
-  ]);
-  const kept = {
-    ...describeBoxScore(GAMES.boxScores[ACES_AT_FEVER], LEAGUE_STORE_IDS),
-    id: MINTED_ACES_AT_FEVER,
-  };
-  const saved = new Map([[`games/${MINTED_ACES_AT_FEVER}`, { boxScore: kept, lead: null }]]);
-  const readOther = async (/** @type {string} */ key) => saved.get(key) ?? null;
+function createMintedReadDetail(ledger, saved, fetchImpl) {
   const docs = {
-    read: keepMintedSchedule(ACES_AT_FEVER, MINTED_ACES_AT_FEVER, readOther),
-    update: async (key, change) => saved.set(key, change(saved.get(key) ?? null)),
+    read: keepMintedSchedule(async (key) => saved.get(key) ?? null),
+    update: async (/** @type {string} */ key, /** @type {(doc: any) => any} */ change) =>
+      saved.set(key, change(saved.get(key) ?? null)),
   };
-  const league = createLeague();
-  const readDetail = createReadDetail(
+  return createReadDetail(
     /** @type {any} */ ({
       docs,
-      fetchImpl: league.fetchImpl,
+      fetchImpl,
       now: () => NOW,
       storage: createJobStorage(),
-      recordIds,
+      recordIds: ledger.recordIds,
+      identityLookup: ledger.lookup,
       countLeagueRead: async () => {},
     }),
   );
+}
+
+test("an old link's league ID opens the game the store keeps under its minted ID, without reading ESPN", async () => {
+  const ledger = await mintAcesAtFever();
+  const espn = createEspn();
+  const kept = { id: MINTED_ACES_AT_FEVER, state: "final" };
+  const saved = new Map([[`games/${MINTED_ACES_AT_FEVER}`, { boxScore: kept, lead: null }]]);
+  const readDetail = createMintedReadDetail(ledger, saved, espn.fetchImpl);
 
   const response = await readDetail(
     new URL(`https://app.example/box-score?${nameGameQuery(ACES_AT_FEVER)}`),
@@ -851,133 +454,223 @@ test("an old link's league ID opens the game the store keeps under its minted ID
 
   assert.equal(response.status, 200);
   assert.deepEqual(await response.json(), kept);
-  assert.equal(league.reads.length, 0);
+  assert.equal(espn.reads.length, 0);
 });
 
-// A'ja Wilson, by the league's ID and the one the ledger mints for her.
-const WILSON = "1628932";
-const MINTED_WILSON = "p_7d14b2e9c650";
+test("a game asked by its minted ID reads ESPN's event the ledger ties to it, without the day's scoreboard", async () => {
+  const ledger = await mintAcesAtFever();
+  const espn = createEspn();
+  const readDetail = createMintedReadDetail(ledger, new Map(), espn.fetchImpl);
+  const query = nameGameQuery(ACES_AT_FEVER);
+  query.set("id", MINTED_ACES_AT_FEVER);
 
-/**
- * A side of a box score with each player it names by the store's minted ID named by the
- * league's, from the ledger.
- * @param {any} side
- * @param {import("../../../shared/worker/identity.js").RecordIds} recordIds
- */
-async function nameLeaguePlayers(side, recordIds) {
-  const players = await Promise.all(
-    side.players.map(async (/** @type {any} */ player) => {
-      assert.ok(isMintedId("player", player.id), player.id);
-      return { ...player, id: await recordIds.nameLeagueId("player", player.id) };
-    }),
-  );
-  return { ...side, players };
-}
-
-test("a game asked by its minted ID reads the league by the league's own ID, naming each player by the ledger's ID for her", async () => {
-  const { recordIds, lookup } = await mintGameIds([
-    {
-      game: ACES_AT_FEVER,
-      vendor: "wnba",
-      vendorId: ACES_AT_FEVER,
-      internalId: MINTED_ACES_AT_FEVER,
-    },
-  ]);
-  await lookup.save([
-    {
-      type: "player",
-      vendor: "wnba",
-      vendorId: WILSON,
-      internalId: MINTED_WILSON,
-      facts: { id: MINTED_WILSON, firstName: "A'ja", lastName: "Wilson", team: "LVA" },
-      evidence: { method: "existing-id" },
-    },
-  ]);
-  const league = createLeague();
-  const query = nameMintedQuery(ACES_AT_FEVER, MINTED_ACES_AT_FEVER);
-  const readBoxScore = async () => {
-    const response = await createBoxScoreServer({
-      recordIds,
-      fetchImpl: league.fetchImpl,
-    }).serveBoxScore(
-      new URL(`https://app.example/k3y/box-score?${query}`),
-      keepMintedSchedule(ACES_AT_FEVER, MINTED_ACES_AT_FEVER),
-    );
-    assert.equal(response.status, 200);
-    return response.json();
-  };
-
-  const box = await readBoxScore();
-  const fromLeague = describeBoxScore(GAMES.boxScores[ACES_AT_FEVER], LEAGUE_STORE_IDS);
-  assert.equal(box.id, MINTED_ACES_AT_FEVER);
-  assert.equal(
-    box.away.players.find((/** @type {any} */ player) => player.lastName === "Wilson").id,
-    MINTED_WILSON,
-  );
-  assert.deepEqual(
-    [await nameLeaguePlayers(box.away, recordIds), await nameLeaguePlayers(box.home, recordIds)],
-    [fromLeague.away, fromLeague.home],
-  );
-  assert.deepEqual(await readBoxScore(), box);
-  assert.deepEqual(
-    league.reads.map((read) => read.url),
-    [nameBoxScoreRequest(ACES_AT_FEVER), nameBoxScoreRequest(ACES_AT_FEVER)],
-  );
-});
-
-test("a game the league doesn't name never asks the league, and comes from ESPN", async () => {
-  const minted = "g_93b0e6a1c2f4";
-  const { recordIds } = await mintGameIds([
-    {
-      game: VALKYRIES_AT_WINGS,
-      vendor: "espn",
-      vendorId: ESPN.games[VALKYRIES_AT_WINGS].eventId,
-      internalId: minted,
-    },
-  ]);
-  const league = createLeague({ espn: listEspnAnswers() });
-  const server = createBoxScoreServer({ recordIds, fetchImpl: league.fetchImpl });
-
-  const response = await server.serveBoxScore(
-    new URL(`https://app.example/k3y/box-score?${nameMintedQuery(VALKYRIES_AT_WINGS, minted)}`),
-    keepMintedSchedule(VALKYRIES_AT_WINGS, minted, async (key) =>
-      key === namePlayerIndexKey(2026) ? readPlayerIndex() : null,
-    ),
-  );
+  const response = await readDetail(new URL(`https://app.example/box-score?${query}`));
 
   assert.equal(response.status, 200);
   const box = await response.json();
-  const fromLeague = describeBoxScore(GAMES.boxScores[VALKYRIES_AT_WINGS], LEAGUE_STORE_IDS);
-  assert.deepEqual(
-    [box.away.score, box.home.score, box.away.periods],
-    [fromLeague.away.score, fromLeague.home.score, fromLeague.away.periods],
-  );
-  const leagueHost = new URL(nameBoxScoreRequest(VALKYRIES_AT_WINGS)).origin;
-  assert.ok(league.reads.every(({ url }) => !url.startsWith(leagueHost)));
+  assert.deepEqual([box.id, box.away.score, box.home.score], [MINTED_ACES_AT_FEVER, 89, 99]);
+  assert.deepEqual(espn.reads, [nameSummaryRequest(ESPN_BOX_SCORES.games[ACES_AT_FEVER].eventId)]);
 });
 
-test("a game the league doesn't name has no box score until ESPN starts it", async () => {
-  const minted = "g_93b0e6a1c2f4";
-  const { recordIds } = await mintGameIds([
+/**
+ * A game as the store keeps it in a season.
+ * @param {string} id
+ * @param {string} state
+ * @param {[string | null, number | null]} away the away team and its score
+ * @param {[string | null, number | null]} home
+ * @param {object} [facts]
+ */
+const createGame = (id, state, [awayTeam, awayScore], [homeTeam, homeScore], facts = {}) => ({
+  id,
+  season: 2026,
+  start: `2026-0${id.slice(-1)}-01T23:00:00Z`,
+  state,
+  away: { team: awayTeam, score: awayScore, record: "1-0" },
+  home: { team: homeTeam, score: homeScore, record: "0-1" },
+  ...facts,
+});
+
+// Fever and Aces games of every kind, and others', as the store keeps a season's.
+const SEASON_GAMES = [
+  createGame("1022600001", "final", ["IND", 84], ["LVA", 68]),
+  createGame("1022600002", "final", ["LVA", 86], ["IND", 84], { isCupFinal: false }),
+  createGame("1022600003", "final", ["NYL", 90], ["IND", 80]),
+  createGame("1062600004", "final", ["IND", 77], ["LVA", 70], { isCupFinal: true }),
+  createGame("1032600005", "final", ["IND", 120], ["LVA", 118], {
+    allStar: { away: "Team Clark", home: "Team Wilson" },
+  }),
+  createGame("1042600006", "final", ["LVA", 89], ["IND", 99], { round: 2 }),
+  createGame("1022600007", "in", ["IND", 40], ["LVA", 38]),
+  createGame("1022600008", "pre", ["LVA", null], ["IND", null]),
+];
+
+test("a preview lists the two teams' finished regular-season meetings, either team at home, by their starts and scores", () => {
+  const preview = describePreview(SEASON_GAMES, { season: 2026, away: "LVA", home: "IND" });
+  assert.deepEqual(preview, {
+    season: 2026,
+    away: "LVA",
+    home: "IND",
+    meetings: [
+      {
+        start: "2026-01-01T23:00:00Z",
+        away: { team: "IND", score: 84 },
+        home: { team: "LVA", score: 68 },
+      },
+      {
+        start: "2026-02-01T23:00:00Z",
+        away: { team: "LVA", score: 86 },
+        home: { team: "IND", score: 84 },
+      },
+    ],
+  });
+});
+
+test("a preview leaves out the Cup's final, the All-Star Game, the playoffs, and games not yet final", () => {
+  for (const id of ["1062600004", "1032600005", "1042600006", "1022600007", "1022600008"]) {
+    const game = SEASON_GAMES.find((entry) => entry.id === id);
+    const counted = { ...game, isCupFinal: false, allStar: undefined, round: null, state: "final" };
+    const meetings = (games) =>
+      describePreview(games, { season: 2026, away: "IND", home: "LVA" }).meetings.length;
+    assert.equal(meetings([game]), 0, id);
+    assert.equal(meetings([counted]), 1, id);
+  }
+});
+
+/**
+ * A store that keeps the season's games in its schedule, records each key it's asked for, and
+ * keeps whatever `kept` holds.
+ * @param {Record<string, any>} [kept]
+ */
+function keepSeasonGames(kept = {}) {
+  /** @type {string[]} */
+  const keys = [];
+  const readDoc = async (/** @type {string} */ key) => {
+    keys.push(key);
+    if (key === nameSchedulePath(2026)) return { year: 2026, games: SEASON_GAMES };
+    return kept[key] ?? null;
+  };
+  return { keys, readDoc };
+}
+
+/**
+ * @param {ReturnType<typeof createPreviewServer>} server
+ * @param {string} query
+ * @param {(key: string) => Promise<any>} readDoc
+ */
+const askPreview = (server, query, readDoc) =>
+  server.servePreview(new URL(`https://app.example/k3y/preview?${query}`), readDoc);
+
+test("the preview route serves the meetings from the season's games the store keeps", async () => {
+  const { keys, readDoc } = keepSeasonGames();
+  const server = createPreviewServer({ now: () => NOW });
+
+  const response = await askPreview(server, "season=2026&away=IND&home=LVA", readDoc);
+
+  assert.equal(response.status, 200);
+  assert.deepEqual(
+    await response.json(),
+    describePreview(SEASON_GAMES, { season: 2026, away: "IND", home: "LVA" }),
+  );
+  assert.deepEqual(keys.sort(), [
+    nameMeetingsKey(2026, ["IND", "LVA"]),
+    nameSchedulePath(2026),
+    nameSeasonPath(2026),
+  ]);
+});
+
+test("a preview of a season the store keeps no games for is a 404", async () => {
+  const server = createPreviewServer({ now: () => NOW });
+  const { readDoc } = keepSeasonGames();
+  const response = await askPreview(server, "season=2025&away=IND&home=LVA", readDoc);
+  assert.match(
+    await assertErrorAnswer(response, 404, "not_found"),
+    /^The store keeps no schedule for that season$/,
+  );
+});
+
+test("a preview needs two different teams and a season, and is refused before reading the store otherwise", async () => {
+  const { keys, readDoc } = keepSeasonGames();
+  const server = createPreviewServer({ now: () => NOW });
+  for (const query of [
+    "away=IND",
+    "away=IND&home=IND",
+    "away=IND&home=XYZ",
+    "away=IND&home=LVA&season=x",
+  ]) {
+    await assertErrorAnswer(await askPreview(server, query, readDoc), 400, "invalid_argument");
+  }
+  assert.deepEqual(keys, []);
+});
+
+test("each upcoming game's meetings are kept once for its two teams, whichever is home, from the season's games, and none while the store keeps none of them", () => {
+  const games = [
+    createGame("1042600123", "pre", ["IND", null], ["LVA", null]),
+    createGame("1042600124", "pre", ["LVA", null], ["IND", null]),
+    createGame("1042600201", "pre", ["NYL", null], [null, null]),
+    createGame("1042600131", "final", ["WAS", 70], ["ATL", 80]),
+  ];
+  const nearestGames = [createGame("1022600009", "pre", ["NYL", null], ["IND", null])];
+
+  const pairs = listUpcomingMeetings(SEASON_GAMES, { season: 2026, games, nearestGames });
+
+  assert.deepEqual(pairs, [
     {
-      game: VALKYRIES_AT_WINGS,
-      vendor: "espn",
-      vendorId: ESPN.games[VALKYRIES_AT_WINGS].eventId,
-      internalId: minted,
+      season: 2026,
+      teams: ["IND", "LVA"],
+      meetings: describePreview(SEASON_GAMES, { season: 2026, away: "IND", home: "LVA" }).meetings,
+    },
+    {
+      season: 2026,
+      teams: ["IND", "NYL"],
+      meetings: describePreview(SEASON_GAMES, { season: 2026, away: "NYL", home: "IND" }).meetings,
     },
   ]);
-  const league = createLeague({
-    espn: listEspnAnswers((summary) => {
-      summary.header.competitions[0].status.type = { state: "pre", completed: false };
-      return summary;
-    }),
+  assert.equal(pairs[1].meetings.length, 1);
+  assert.equal(nameMeetingsKey(2026, ["LVA", "IND"]), "meetings/2026-IND-LVA");
+  assert.deepEqual(listUpcomingMeetings([], { season: 2026, games }), []);
+  const unmet = listUpcomingMeetings(SEASON_GAMES.slice(2, 3), { season: 2026, games });
+  assert.deepEqual(unmet[0], { season: 2026, teams: ["IND", "LVA"], meetings: [] });
+});
+
+test("a preview from the meetings the store keeps is the one its games make, either team at home, read without the season's games", async () => {
+  const [pair] = listUpcomingMeetings(SEASON_GAMES, {
+    season: 2026,
+    games: [createGame("1042600123", "pre", ["IND", null], ["LVA", null])],
   });
-  const response = await createBoxScoreServer({
-    recordIds,
-    fetchImpl: league.fetchImpl,
-  }).serveBoxScore(
-    new URL(`https://app.example/k3y/box-score?${nameMintedQuery(VALKYRIES_AT_WINGS, minted)}`),
-    keepMintedSchedule(VALKYRIES_AT_WINGS, minted),
+  for (const query of ["season=2026&away=IND&home=LVA", "season=2026&away=LVA&home=IND"]) {
+    const server = createPreviewServer({ now: () => NOW });
+    const kept = keepSeasonGames({ [nameMeetingsKey(2026, pair.teams)]: pair });
+    const fromKept = await askPreview(server, query, kept.readDoc);
+    assert.deepEqual(kept.keys, [nameMeetingsKey(2026, pair.teams)]);
+    const fromGames = await askPreview(server, query, keepSeasonGames().readDoc);
+    assert.deepEqual(await fromKept.json(), await fromGames.json());
+  }
+});
+
+test("a preview from meetings kept with more than a meeting serves them without it", async () => {
+  const [pair] = listUpcomingMeetings(SEASON_GAMES, {
+    season: 2026,
+    games: [createGame("1042600123", "pre", ["IND", null], ["LVA", null])],
+  });
+  const kept = {
+    ...pair,
+    meetings: pair.meetings.map((meeting, index) => ({
+      ...meeting,
+      id: `10226001${index}`,
+      away: { ...meeting.away, record: "1-0" },
+    })),
+  };
+  const server = createPreviewServer({ now: () => NOW });
+  const response = await askPreview(server, "season=2026&away=IND&home=LVA", async () => kept);
+  assert.deepEqual((await response.json()).meetings, pair.meetings);
+});
+
+test("a preview whose store fails to read fails", async () => {
+  const server = createPreviewServer({ now: () => NOW });
+  await assert.rejects(
+    askPreview(server, "season=2026&away=IND&home=LVA", async () => {
+      throw new Error("Storage unavailable");
+    }),
+    /Storage unavailable/,
   );
-  await assertErrorAnswer(response, 404, "not_found");
 });

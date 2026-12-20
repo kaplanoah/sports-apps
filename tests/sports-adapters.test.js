@@ -18,6 +18,7 @@ import {
 import { REQUESTS } from "../apps/wnba/worker/src/adapters/wnba.js";
 import { MLB_API, listMlbRequests } from "../apps/mlb/worker/src/adapters/mlb.js";
 import { describeEspnBoxScore } from "../apps/wnba/worker/src/adapters/espn-box-score.js";
+import { ESPN_BOX_SCORES, mintPlayerIds } from "../apps/wnba/tests/espn-box-score-fixtures.js";
 
 const LEAGUES = [
   {
@@ -184,18 +185,13 @@ test("a partial historical MLB read cannot save invalid postseason log scores", 
 });
 
 test("recorded ESPN box scores reject malformed team counts and shooting before persistence", () => {
-  const fixture = JSON.parse(
-    readFileSync(
-      new URL("../apps/wnba/tests/fixtures/2026-10-29-espn-box-scores.json", import.meta.url),
-      "utf8",
-    ),
-  );
-  const [id, game] = Object.entries(fixture.games)[0];
+  const [id, game] = Object.entries(ESPN_BOX_SCORES.games)[0];
   for (const key of ["assists", "fieldGoalsMade-fieldGoalsAttempted"]) {
     const summary = structuredClone(game.summary);
     summary.boxscore.teams[0].statistics.find((stat) => stat.name === key).displayValue = "bad";
+    const playerIds = mintPlayerIds(summary);
     assert.throws(
-      () => describeEspnBoxScore(summary, { id, season: 2026, isCupFinal: false }, null),
+      () => describeEspnBoxScore(summary, { id, season: 2026, isCupFinal: false }, playerIds),
       /Invalid sports data at (away|home).stats/,
     );
   }

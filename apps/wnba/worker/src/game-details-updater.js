@@ -1,14 +1,13 @@
-import { createBoxScoreReader, isLeagueFinal } from "./adapters/box-score.js";
-import { isFromEspn } from "./adapters/espn-box-score.js";
+import { createBoxScoreReader, describeBoxScoreGame } from "./adapters/box-score.js";
 import { createEspnGameReader, describeGameLead } from "./adapters/lead.js";
 import { listSeasonGames } from "../../page/js/snapshot.js";
 import { nameSeasonPath } from "../../../../shared/page/store-path.js";
 import { GAME_DETAIL_FIELDS, nameGameDetailsKey } from "./store-docs.js";
 import { createGameDetailsJob, nameReadsKey } from "../../../../shared/worker/game-details-job.js";
 
-// Keeps each finished game's box score and lead, as the shared job reads each final
-// (game-details-job.js), until the league and ESPN have both caught up: a season's playoff games
-// and each team's last, newest first.
+// Keeps each finished game's box score and lead from ESPN's summary of it, as the shared job reads
+// each final (game-details-job.js), until ESPN has caught up: a season's playoff games and each
+// team's last, newest first.
 
 const NO_DETAILS = Object.fromEntries(GAME_DETAIL_FIELDS.map((field) => [field, null]));
 // Where the WNBA's own job kept each season's reads, before the shared job kept them.
@@ -38,52 +37,37 @@ async function listFinals(context, year) {
 const readAnswer = (result) => (result.status === "fulfilled" ? result.value : null);
 
 /**
- * Whether the league answered with a final box score, and ESPN with a lead that's over, or that it
- * has no such game. ESPN's box score stands in only until the league's answers, so it isn't whole.
+ * Whether ESPN answered with a final box score, and with a lead that's over, or that it has no such
+ * game.
  * @param {PromiseSettledResult<any>} boxScore
  * @param {PromiseSettledResult<any>} lead
  */
 const isWhole = (boxScore, lead) =>
-  isLeagueFinal(readAnswer(boxScore)) &&
+  readAnswer(boxScore)?.state === "final" &&
   lead.status === "fulfilled" &&
   (lead.value?.isOver ?? true);
 
 /**
- * The box score to keep: the one read, but that ESPN's never replaces the league's final.
- * @param {any} read
- * @param {any} kept
- */
-const chooseBoxScore = (read, kept) =>
-  isFromEspn(read) && isLeagueFinal(kept) ? kept : (read ?? kept);
-
-/** @param {any} details */
-const isStandIn = (details) => isFromEspn(details.boxScore);
-
-/**
  * A game's box score and lead, each kept as stored when it didn't answer.
  * @param {JobContext} context
- * @param {any} game
+ * @param {any} final the game as the store keeps it in its season
  * @param {any} stored
  */
-async function readDetails(context, game, stored) {
+async function readDetails(context, final, stored) {
   const { fetchImpl, recordIds, identityLookup } = context;
+  const game = describeBoxScoreGame(final, final.season);
   const espnGames = createEspnGameReader({ fetchImpl, identityLookup });
-  const readBoxScore = createBoxScoreReader({ recordIds, fetchImpl, espnGames });
-  const teams = { away: game.away.team, home: game.home.team, start: game.start };
-  const summary = espnGames.fetchSummary({ id: game.id, ...teams });
+  const readBoxScore = createBoxScoreReader({ recordIds, espnGames });
+  const summary = espnGames.fetchSummary(game);
   const [boxScore, lead] = await Promise.allSettled([
-    readBoxScore(
-      { id: game.id, season: game.season, isCupFinal: game.isCupFinal, ...teams },
-      (key) => context.docs.read(key),
-      () => summary,
-    ),
-    summary.then((read) => describeGameLead(teams, read)),
+    readBoxScore(game, () => summary),
+    summary.then((read) => describeGameLead(game, read)),
   ]);
   if (boxScore.status === "rejected" && lead.status === "rejected") throw boxScore.reason;
   const kept = stored ?? NO_DETAILS;
   return {
     details: {
-      boxScore: chooseBoxScore(readAnswer(boxScore), kept.boxScore),
+      boxScore: readAnswer(boxScore) ?? kept.boxScore,
       lead: readAnswer(lead) ?? kept.lead,
     },
     isWhole: isWhole(boxScore, lead),
@@ -116,7 +100,6 @@ export function createWnbaGameDetailsJob() {
     readDetails,
     nameKey: nameGameDetailsKey,
     detailFields: GAME_DETAIL_FIELDS,
-    isStandIn,
   });
   return {
     chooseDelay: job.chooseDelay,

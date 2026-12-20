@@ -1,13 +1,16 @@
 import { LEAGUE_RECORD_IDS } from "../../../../shared/worker/identity.js";
 import { createPlayerJob } from "../../worker/src/player-updater.js";
 import { readFileSync } from "node:fs";
-import { buildSnapshot, REQUESTS } from "../../worker/src/adapters/wnba.js";
+import { buildSnapshot } from "../../worker/src/adapters/wnba.js";
 import { createBoxScoreServer } from "../../worker/src/box-score.js";
-import { nameBoxScoreRequest } from "../../worker/src/adapters/box-score.js";
 import { createHighlightsServer } from "../../worker/src/highlights.js";
 import { describeHighlights } from "../../worker/src/adapters/highlights.js";
 import { createLeadServer } from "../../worker/src/lead.js";
-import { nameScoreboardRequest, nameSummaryRequest } from "../../worker/src/adapters/lead.js";
+import {
+  createEspnGameReader,
+  nameScoreboardRequest,
+  nameSummaryRequest,
+} from "../../worker/src/adapters/lead.js";
 import { createPlayerServer } from "../../worker/src/player.js";
 import {
   PLAYOFFS,
@@ -39,6 +42,7 @@ import {
 } from "../../../../tests/browser/harness.mjs";
 import { holdStore } from "../../../../tests/browser/hold-store.mjs";
 import { joinGameLogs } from "../player-fixtures.js";
+import { ESPN_BOX_SCORES } from "../espn-box-score-fixtures.js";
 
 const AFTERNOON = JSON.parse(
   readFileSync(new URL("../fixtures/2026-09-30-afternoon.json", import.meta.url), "utf8"),
@@ -50,9 +54,6 @@ const ESPN_SCOREBOARD = JSON.parse(
 );
 const GAMES = JSON.parse(
   readFileSync(new URL("../fixtures/2026-10-01-games.json", import.meta.url), "utf8"),
-);
-const LEAD = JSON.parse(
-  readFileSync(new URL("../fixtures/2026-10-01-espn-lead.json", import.meta.url), "utf8"),
 );
 // The league's rosters of the Liberty, Dream, Aces, Fever, and Wings this season and the Liberty's
 // last, and its list of every player trimmed to theirs, as they were.
@@ -112,7 +113,7 @@ const listPlayerAnswers = () => [
   }),
 ];
 
-export { test, expect, matchPath, GAMES, NOW, LOCKED_PAGE_PATH };
+export { test, expect, matchPath, NOW, LOCKED_PAGE_PATH };
 
 /**
  * A hex color as the browser's computed style writes it.
@@ -122,36 +123,45 @@ export const formatRgb = (hex) =>
   `rgb(${[1, 3, 5].map((start) => parseInt(hex.slice(start, start + 2), 16)).join(", ")})`;
 
 /**
- * The league's answers to the game sheet's routes, and to what the store reads ahead of them, from
- * the recorded box scores and schedule, with any box score changed, or the schedule refused. A game
- * without a box score is one that hasn't started. ESPN answers for the one game its lead was
- * recorded for, Valkyries at Wings, Game 2.
- * @param {{ boxScores?: Record<string, any>, isScheduleRefused?: boolean }} league
+ * The answers to the game sheet's routes, and to what the store reads ahead of them: ESPN's day
+ * scoreboard and summary of each game its box score was recorded for, Aces at Fever and Valkyries
+ * at Wings, each Game 2, with any summary changed, and the league's rosters and players.
+ * @param {{ summaries?: Record<string, any> }} league
  */
-function listLeagueAnswers({ boxScores = {}, isScheduleRefused = false }) {
-  const answers = new Map([
-    ...Object.entries({ ...GAMES.boxScores, ...boxScores }).map(
-      ([id, box]) => /** @type {[string, any]} */ ([nameBoxScoreRequest(id), box]),
+function listLeagueAnswers({ summaries = {} }) {
+  return new Map([
+    ...Object.entries(ESPN_BOX_SCORES.games).flatMap(
+      ([id, { game, eventId, scoreboard, summary }]) =>
+        /** @type {[string, any][]} */ ([
+          [nameScoreboardRequest(game.start), scoreboard],
+          [nameSummaryRequest(eventId), summaries[id] ?? summary],
+        ]),
     ),
-    [nameScoreboardRequest(LEAD.game.start), LEAD.scoreboard],
-    [nameSummaryRequest(LEAD.eventId), LEAD.summary],
     ...listRosterAnswers(),
     ...listPlayerAnswers(),
   ]);
-  if (!isScheduleRefused) answers.set(REQUESTS.schedule, GAMES.preview.schedule);
-  return answers;
 }
 
+const ESPN_SCOREBOARD_PATH = new URL(nameScoreboardRequest(NOW)).pathname;
+
 /**
- * The league as the game sheet's routes read it, refusing what it has no answer for.
+ * ESPN's answer for a day it lists no game of the recorded ones on.
+ * @param {string} url
+ */
+const isOtherEspnDay = (url) => new URL(url).pathname === ESPN_SCOREBOARD_PATH;
+
+/**
+ * What the game sheet's routes read, refusing what it has no answer for, but for a day's
+ * scoreboard, which lists none of that day's games.
  * @param {Parameters<typeof listLeagueAnswers>[0]} league
  */
 function createLeagueFetch(league) {
   const answers = listLeagueAnswers(league);
-  return async (/** @type {string} */ url) =>
-    answers.has(url)
-      ? new Response(JSON.stringify(answers.get(url)))
-      : new Response("<Error>AccessDenied</Error>", { status: 403 });
+  return async (/** @type {string} */ url) => {
+    if (answers.has(url)) return new Response(JSON.stringify(answers.get(url)));
+    if (isOtherEspnDay(url)) return Response.json({ events: [] });
+    return new Response("<Error>AccessDenied</Error>", { status: 403 });
+  };
 }
 
 /**
@@ -183,12 +193,16 @@ function readAfternoonSnapshot(season) {
 }
 
 /**
- * The league as the store's jobs read it: the recorded box scores, leads, rosters, and players'
- * numbers. Anything else, like the news, answers with nothing.
+ * What the store's jobs read: ESPN's recorded summaries, and the league's rosters and players'
+ * numbers. Anything else, like the news, answers with nothing. The store's ledger takes each
+ * game's id for ESPN's, as a store naming its games by ESPN's ids does, so ESPN answers the
+ * summary of each recorded game by its id too.
  * @param {Parameters<typeof listLeagueAnswers>[0]} league
  */
 function createStoreFetch(league) {
   const answers = listLeagueAnswers(league);
+  for (const [id, { summary }] of Object.entries(ESPN_BOX_SCORES.games))
+    answers.set(nameSummaryRequest(id), league.summaries?.[id] ?? summary);
   return async (/** @type {string} */ url) =>
     answers.has(url)
       ? new Response(JSON.stringify(answers.get(url)))
@@ -209,15 +223,15 @@ export function readWholeSeasonSchedule() {
 
 /**
  * The Worker's store, already updated once from the afternoon's feeds, with each upcoming game's
- * meetings from the schedule, and what its jobs keep: the rosters, players' numbers, every
+ * meetings from the season's games, and what its jobs keep: the rosters, players' numbers, every
  * player's averages with each team's leading scorers, and finals' box scores and leads.
  * @param {Parameters<typeof listLeagueAnswers>[0]} [league]
  */
 async function createAfternoonStore(league = {}) {
+  const seasonGames = readWholeSeasonSchedule().games;
   const loadSnapshot = async (season) => {
     const snapshot = readAfternoonSnapshot(season);
-    const schedule = league.isScheduleRefused ? null : GAMES.preview.schedule;
-    return { ...snapshot, meetings: listUpcomingMeetings(schedule, snapshot) };
+    return { ...snapshot, meetings: listUpcomingMeetings(seasonGames, snapshot) };
   };
   const testStore = createTestStore(SeasonStore, {
     loadSnapshot,
@@ -306,8 +320,11 @@ export async function openApp(
   const fetchImpl = isLeagueDownForPage
     ? async () => new Response("", { status: 503 })
     : createLeagueFetch(league);
-  const boxScores = createBoxScoreServer({ recordIds: LEAGUE_RECORD_IDS, fetchImpl });
-  const previews = createPreviewServer({ fetchImpl, now: () => Date.parse(NOW) });
+  const boxScores = createBoxScoreServer({
+    recordIds: LEAGUE_RECORD_IDS,
+    espnGames: createEspnGameReader({ fetchImpl }),
+  });
+  const previews = createPreviewServer({ now: () => Date.parse(NOW) });
   const leads = createLeadServer({ fetchImpl });
   const highlights = createHighlightsServer({ fetchImpl });
   const rosters = createRosterServer({
