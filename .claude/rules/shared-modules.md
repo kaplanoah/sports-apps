@@ -269,6 +269,7 @@ Pages link these before their own stylesheet, and theme them with the tokens the
 - `espn-months.js`: a league's ESPN scoreboard for each month, kept, read every few hours, and final a day after it ends
 - `espn-standings.js`: ESPN's standings tables read into a league's, placed by conference and, where the league seeds league-wide, in the league
 - `basketball-season.js`: a basketball season's parts, series from its games, if-needed games, when to read again, and reuse of reads
+- `espn-basketball.js`: a basketball league's season, current season, and updates from ESPN, given its months, rounds, seeding, and tables
 - `basketball-documents.js`: a basketball season's record and schedule saved part by part from each source, and which feeds answered fresh
 - `player-name.js`: normalized player-name letters shared by matching and injury reports
 - `identity.js`: atomic vendor mappings, candidate-group indexes, discovery, reconciliation, quarantine, eligibility guards, and the IDs readers and vendors take
