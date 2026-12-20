@@ -18,13 +18,28 @@ import { mintId } from "./mint-id.js";
 import { SeasonStore as MlbStore } from "../apps/mlb/worker/src/store.js";
 import { SeasonStore as WnbaStore } from "../apps/wnba/worker/src/store.js";
 import { buildSnapshot as buildMlb } from "../apps/mlb/worker/src/adapters/mlb.js";
-import { buildSnapshot as buildWnba } from "../apps/wnba/worker/src/adapters/wnba.js";
+import { createSnapshotLoader as createWnbaLoader } from "../apps/wnba/worker/src/snapshot.js";
+import { createFakeEspn as createWnbaEspn } from "../apps/wnba/tests/espn-fake.js";
 import { createSeasonStore } from "../shared/worker/season-store.js";
 import { LeagueStore } from "./league-store.js";
 import { identityPolicy } from "../apps/mlb/worker/src/identity-policy.js";
 
 const createNativeLookup = (storage, league) =>
   createIdentityLookup(storage, league, { readNativeVendor: async () => "espn" });
+const AFTER_WNBA_SEASON = Date.parse("2026-12-20T12:00Z");
+
+/**
+ * The WNBA's 2026 season as its store reads it from ESPN's, recorded after the Finals.
+ * @param {any} storage
+ */
+const loadWnbaSeason = (storage) =>
+  createWnbaLoader({
+    fetchImpl: createWnbaEspn().fetchImpl,
+    now: () => AFTER_WNBA_SEASON,
+    storage,
+    identityLookup: createNativeLookup(storage, "wnba"),
+  }).loadSnapshot(2026);
+
 const createNative = (type, id, facts = {}) => ({
   type,
   vendor: "league",
@@ -256,7 +271,7 @@ test("actual backfill resumes across restarts, fills all seasons and cached deta
   assert.equal(requests, 0);
 });
 
-test("recorded adapters populate explicit facts without changing IDs", () => {
+test("recorded adapters populate explicit facts without changing IDs", async () => {
   const readFixture = (path) => JSON.parse(readFileSync(new URL(path, import.meta.url), "utf8"));
   const mlb = readFixture("../apps/mlb/tests/fixtures/2026-10-09-season.json");
   const baseball = buildMlb(mlb.responses, { season: mlb.season, now: Date.parse(mlb.now) });
@@ -273,13 +288,7 @@ test("recorded adapters populate explicit facts without changing IDs", () => {
   const doubleheader = games.find((game) => game.doubleheader === 2);
   assert.ok(doubleheader);
   assert.equal(Object.hasOwn(doubleheader, "gameNumber"), false);
-  const wnba = readFixture("../apps/wnba/tests/fixtures/2026-09-30-afternoon.json");
-  const wholeSchedule = readFixture("../apps/wnba/tests/fixtures/2026-10-01-games.json").preview
-    .schedule;
-  const basketball = buildWnba(
-    { ...wnba.responses, schedule: wholeSchedule },
-    { season: wnba.season, now: Date.parse(wnba.now) },
-  );
+  const basketball = await loadWnbaSeason(createDurableObjectContext().ctx.storage);
   assert.ok(basketball.schedule.some((game) => game.isCupFinal));
   assert.ok(
     basketball.schedule.every(
@@ -534,10 +543,6 @@ test("an alarm restarts incomplete coverage from an older audit version", async 
   assert.equal((await store.identities.readStatus()).checks.verified, true);
 });
 
-const readIdentityFixture = (app, file) =>
-  JSON.parse(
-    readFileSync(new URL(`../apps/${app}/tests/fixtures/${file}.json`, import.meta.url), "utf8"),
-  );
 const createEspnEvent = (id, gameNumber = undefined) => ({
   id,
   date: "2026-06-01T18:00:00Z",
@@ -553,13 +558,9 @@ const createEspnEvent = (id, gameNumber = undefined) => ({
 });
 
 test("identity failure preserves sports writes, season notifications and reminder verification", async () => {
-  const fixture = readIdentityFixture("wnba", "2026-09-30-afternoon");
-  const snapshot = buildWnba(fixture.responses, {
-    season: fixture.season,
-    now: Date.parse(fixture.now),
-  });
   const { ctx, stored } = createDurableObjectContext();
-  const store = new WnbaStore(ctx, {}, { now: () => Date.parse(fixture.now) });
+  const snapshot = await loadWnbaSeason(ctx.storage);
+  const store = new WnbaStore(ctx, {}, { now: () => AFTER_WNBA_SEASON });
   const notified = [];
   const reminders = [];
   store.notifyUpdates = async (before, after) => {
