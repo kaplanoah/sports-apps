@@ -27,6 +27,25 @@ export const createFakeEspn = ({ months = SEASON.months, standings = SEASON.stan
     leagueStandings: standings.league,
   });
 
+/** @param {any} event */
+function rewindEvent(event) {
+  const competition = event.competitions[0];
+  competition.status = { period: 0, type: { state: "pre", completed: false, shortDetail: "" } };
+  for (const side of competition.competitors) delete side.score;
+}
+
+/**
+ * The recorded season's months as ESPN had them at `now`, each game after it yet to start.
+ * @param {number} now
+ * @returns {Record<string, any>}
+ */
+export function rewindSeason(now) {
+  const months = structuredClone(SEASON.months);
+  for (const month of Object.values(months))
+    for (const event of month.events) if (Date.parse(event.date) > now) rewindEvent(event);
+  return months;
+}
+
 /**
  * ESPN's scoreboard of a month with one game between two teams of the season.
  * @param {string} id

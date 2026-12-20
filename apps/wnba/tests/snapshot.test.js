@@ -2,7 +2,7 @@ import test from "node:test";
 import assert from "node:assert/strict";
 import { wnba } from "../worker/src/espn-season.js";
 import { TEAMS } from "../page/js/teams.js";
-import { SEASON } from "./espn-fake.js";
+import { rewindSeason, SEASON } from "./espn-fake.js";
 
 const { buildSnapshot, choosePollDelay, readEspnSeason } = wnba;
 /** @param {any} answers @param {any[] | undefined} saved */
@@ -27,22 +27,6 @@ const AFTER_CUP_FINAL = Date.parse("2026-07-01T12:00Z");
 /** @param {string} espnId */
 const nameGameId = (espnId) => `game-${espnId}`;
 const GAME_IDS = new Map(EVENTS.map((event) => [event.id, nameGameId(event.id)]));
-
-/** @param {any} event */
-function rewindEvent(event) {
-  const competition = event.competitions[0];
-  competition.status = { period: 0, type: { state: "pre", completed: false, shortDetail: "" } };
-  for (const side of competition.competitors) delete side.score;
-}
-
-// The season as ESPN's months had it at `now`, each game after it yet to start.
-/** @param {number} now */
-function rewindMonths(now) {
-  const months = structuredClone(MONTHS);
-  for (const event of months.flatMap((month) => month.events))
-    if (Date.parse(event.date) > now) rewindEvent(event);
-  return months;
-}
 
 /**
  * The recorded season with one game's ESPN competition changed.
@@ -109,7 +93,7 @@ test("without ESPN's standings, the saved ones seed the playoffs, and the standi
 
 test("during the best-of-seven Finals, its next game is its first not finished, and only the games it may not need are if needed", () => {
   const snapshot = buildSeason(
-    { months: rewindMonths(AFTER_FINALS_GAME_5) },
+    { months: Object.values(rewindSeason(AFTER_FINALS_GAME_5)) },
     { now: AFTER_FINALS_GAME_5 },
   );
   const finals = snapshot.series.find((series) => series.id === "3-0");
@@ -141,7 +125,7 @@ test("a team's nearest games come from its whole season, regular season and all,
 });
 
 test("the Commissioner's Cup final counts among a team's nearest games, where the preseason and the All-Star Game never do", () => {
-  const snapshot = buildSeason({ months: rewindMonths(AFTER_CUP_FINAL) }, { now: AFTER_CUP_FINAL });
+  const snapshot = buildSeason({ months: Object.values(rewindSeason(AFTER_CUP_FINAL)) }, { now: AFTER_CUP_FINAL });
   const nearest = new Set(listIds(snapshot.nearestGames));
   const cupFinal = snapshot.nearestGames.find((game) => game.id === nameGameId(CUP_FINAL));
   assert.equal(cupFinal?.isCupFinal, true);
@@ -154,7 +138,7 @@ test("the Commissioner's Cup final counts among a team's nearest games, where th
 
 test("the schedule lists the season from its first regular-season game in order, with no preseason, and a score only on a final", () => {
   const now = Date.parse("2026-08-01T12:00Z");
-  const { schedule } = buildSeason({ months: rewindMonths(now) }, { now });
+  const { schedule } = buildSeason({ months: Object.values(rewindSeason(now)) }, { now });
   const ids = new Set(listIds(schedule));
   const preseason = EVENTS.filter((event) => event.season.type === 1);
   assert.ok(preseason.every((event) => !ids.has(nameGameId(event.id))));
@@ -212,7 +196,7 @@ test("every game the season lists carries the season", () => {
 /** @param {number} period @param {string | null} clock */
 function pollDuringFinalsGame(period, clock) {
   const snapshot = buildSeason(
-    { months: rewindMonths(AFTER_FINALS_GAME_5) },
+    { months: Object.values(rewindSeason(AFTER_FINALS_GAME_5)) },
     { now: AFTER_FINALS_GAME_5 },
   );
   const games = snapshot.games.map((game) =>
