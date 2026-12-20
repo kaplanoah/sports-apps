@@ -253,6 +253,31 @@ test.describe("with reduced motion", () => {
     await expect(month).toHaveText("September");
   });
 
+  test("a score's update leaves the strip where a swipe left it, after the list has moved too", async ({
+    page,
+  }) => {
+    const app = await openSeasonGames(page);
+    await expectDayAtTop(page, "2026-09-30");
+    const strip = page.locator("#seasonGames .day-strip");
+    const readStripLeft = () => strip.evaluate((element) => element.scrollLeft);
+    const box = await strip.boundingBox();
+    await page.mouse.move(box.x + box.width / 2, box.y + box.height / 2);
+    await page.mouse.wheel(-2400, 0);
+    await expect(page.locator("#seasonGames .strip-month")).toHaveText("August");
+    await findList(page).evaluate((list) => list.scrollBy({ top: 1, behavior: "instant" }));
+    await expect(page.locator("#seasonGames .strip-month")).toHaveText("September");
+    const swiped = await readStripLeft();
+
+    await app.changeSeason((season) => {
+      const game = season.games.find((each) => each.id === "1042600132");
+      Object.assign(game, { state: "live", status: "Q1 8:00", period: 1, clock: "8:00" });
+      return season;
+    });
+
+    await expect(page.locator('[data-game="1042600132"] .clock')).toHaveText("Q1 8:00");
+    expect(await readStripLeft()).toBe(swiped);
+  });
+
   test("the header holds still while the games scroll under the bar, which ends in a line once a day is under it", async ({
     page,
   }) => {
