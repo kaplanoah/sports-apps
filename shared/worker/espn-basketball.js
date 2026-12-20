@@ -127,7 +127,7 @@ export function createEspnBasketball(league) {
   function readCompetitionGame(game, { seasonType, competitionType, gameNumber, teamNames }) {
     const record = validateSportsData(EspnCompetitionGame, {
       ...game,
-      phase: seasonType === null ? undefined : PHASES[/** @type {keyof PHASES} */ (seasonType)],
+      phase: seasonType === null ? undefined : PHASES[/** @type {keyof typeof PHASES} */ (seasonType)],
       isCupFinal: competitionType === CUP_FINAL,
       round: league.rounds[competitionType ?? ""] ?? null,
       number: gameNumber,
