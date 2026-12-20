@@ -253,26 +253,11 @@ export const nameStoreGameIds = (lookup, policy, games, season) =>
  * @param {"game" | "player"} type
  * @param {string | number} id the league's id for the record
  */
-function readStoreId(ids, type, id) {
+export function readStoreId(ids, type, id) {
   const named = ids.get(String(id));
   if (named === undefined) throw new Error(`The store has no id for a ${type} of the season`);
   return named;
 }
-
-/**
- * The store's id for each player and game a league's read names, by the league's id.
- * @typedef {{ player: (leagueId: string | number) => string, game: (leagueId: string | number) => string }} StoreIds
- */
-
-/**
- * The store's ids for a read's records, from the ids the ledger named them by.
- * @param {{ player: Map<string, string>, game: Map<string, string> }} named
- * @returns {StoreIds}
- */
-export const createStoreIds = (named) => ({
-  player: (id) => readStoreId(named.player, "player", id),
-  game: (id) => readStoreId(named.game, "game", id),
-});
 
 /**
  * A season's snapshot with each game named by the id the store keeps it under, in every part that

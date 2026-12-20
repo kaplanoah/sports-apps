@@ -6,10 +6,11 @@ import { SEASON } from "./espn-fake.js";
 
 const { isSeasonStandings, nameStandingsRequest } = wnba;
 const listWnbaGames = wnba.listGames;
-/** @param {any} answers @param {any[] | undefined} saved */
-const readStandings = (answers, saved) => wnba.readStandings(answers, saved, Object.keys(TEAMS));
 
 const MONTHS = Object.values(SEASON.months);
+const SEASON_GAMES = wnba.listGames(MONTHS, []).games;
+/** @param {any} answers @param {any[] | undefined} saved */
+const readStandings = (answers, saved) => wnba.readStandings(answers, saved, SEASON_GAMES);
 const FINALS_OPENER = "401918305";
 const ALL_STAR_GAME = "401857320";
 

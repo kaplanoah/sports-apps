@@ -20,6 +20,12 @@ export const ESPN_VENDOR = "espn";
 const ESPN_SITE = "https://site.api.espn.com/apis/site/v2/sports";
 // ESPN answers any caller, so it needs only to be asked for JSON.
 const JSON_HEADERS = { accept: "application/json" };
+
+/**
+ * The headers an app asks ESPN with, naming the app as the caller.
+ * @param {string} userAgent
+ */
+export const nameEspnHeaders = (userAgent) => ({ ...JSON_HEADERS, "user-agent": userAgent });
 // ESPN's word for a detail it doesn't know.
 const NO_DETAIL = "Not Specified";
 // Where ESPN's word isn't the league's.
@@ -800,7 +806,7 @@ function describeEspnPlayer({ athlete, stats }, keys, playerIds) {
   /** @param {string} key */
   const read = (key) => Number(stats[keys.indexOf(key)] ?? 0);
   return {
-    id: playerIds.get(String(athlete.id)),
+    id: playerIds.get(String(athlete.id)) ?? null,
     ...readAthleteName(athlete),
     minutes: read("minutes"),
     points: read("points"),

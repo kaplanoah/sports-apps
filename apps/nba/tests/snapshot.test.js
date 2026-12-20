@@ -1,14 +1,14 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 import { nba } from "../worker/src/espn-season.js";
-import { TEAMS } from "../page/js/teams.js";
 import { SEASON } from "./espn-fake.js";
 
 const { buildSnapshot, choosePollDelay, readEspnSeason } = nba;
-/** @param {any} answers @param {any[] | undefined} saved */
-const readStandings = (answers, saved) => nba.readStandings(answers, saved, Object.keys(TEAMS));
 
 const MONTHS = Object.values(SEASON.months);
+const SEASON_GAMES = nba.listGames(MONTHS, []).games;
+/** @param {any} answers @param {any[] | undefined} saved */
+const readStandings = (answers, saved) => nba.readStandings(answers, saved, SEASON_GAMES);
 const EVENTS = MONTHS.flatMap((month) => month.events);
 const FINALS = ["401859963", "401859964", "401859965", "401859966", "401859967"];
 const AFTER_FINALS_OPENER = Date.parse("2026-06-05T12:00Z");

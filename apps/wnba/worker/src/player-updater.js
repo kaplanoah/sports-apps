@@ -37,7 +37,7 @@ import { describeOvertimes } from "./overtimes.js";
 import { describeAveragesDoc, listLeaders, nameAveragesKey } from "./season-averages.js";
 import { indexRosters } from "./player-index.js";
 import { nameSchedulePath, nameSeasonPath } from "../../../../shared/page/store-path.js";
-import { nameStoreRecords } from "./store-ids.js";
+import { namePlayerIds } from "./store-ids.js";
 import { readCurrentSeason } from "../../../../shared/worker/store-reads.js";
 import { describeRoster, nameRosterKey } from "./adapters/roster.js";
 import {
@@ -551,11 +551,8 @@ function createStoreUpdate(historyOnly = false) {
       return roster ? [{ team, roster }] : [];
     });
     const seasonPlayers = listSeasonPlayers(stats, answeredRosters, keptRosters);
-    const storeIds = await nameStoreRecords(context.recordIds, season, {
-      players: seasonPlayers,
-      games: [],
-    });
-    const ids = new Map(seasonPlayers.map(({ id }) => [String(id), storeIds.player(id)]));
+    const readPlayerId = await namePlayerIds(context.recordIds, season, seasonPlayers);
+    const ids = new Map(seasonPlayers.map(({ id }) => [String(id), readPlayerId(id)]));
     const isWhole = stats
       ? await savePlayers(reads, season, { stats, games, boxScores, ids })
       : false;

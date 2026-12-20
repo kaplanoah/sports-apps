@@ -1,25 +1,27 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { nameStoreRecords } from "../worker/src/store-ids.js";
+import { namePlayerIds } from "../worker/src/store-ids.js";
 
-test("a read names only the players and games the source's ids name, minting nothing for the rest", async () => {
+test("a read names only the players the source's ids name, minting nothing for the rest", async () => {
   /** @type {Record<string, string[]>} */
   const named = { player: [], game: [] };
   const recordIds = {
     /** @param {"game" | "player"} type @param {{ vendorId: string }[]} records */
     nameStoreIds: async (type, records) => {
       named[type].push(...records.map(({ vendorId }) => vendorId));
-      return new Map(records.map(({ vendorId }) => [vendorId, vendorId]));
+      return new Map(records.map(({ vendorId }) => [vendorId, `p_${vendorId}`]));
     },
   };
-  const ids = await nameStoreRecords(recordIds, 2026, {
-    players: [{ id: 1627668 }, { id: "p_0123456789ab" }, { id: "Stewart" }, { id: "" }],
-    games: ["1022600101", "g_0123456789ab", ""],
-  });
+  const readPlayerId = await namePlayerIds(recordIds, 2026, [
+    { id: 1627668 },
+    { id: "p_0123456789ab" },
+    { id: "Stewart" },
+    { id: "" },
+  ]);
 
-  assert.deepEqual(named, { player: ["1627668"], game: ["1022600101"] });
-  assert.equal(ids.player(1627668), "1627668");
-  assert.throws(() => ids.player("p_0123456789ab"), /no id for a player/);
+  assert.deepEqual(named, { player: ["1627668"], game: [] });
+  assert.equal(readPlayerId(1627668), "p_1627668");
+  assert.throws(() => readPlayerId("p_0123456789ab"), /no id for a player/);
 });
 
 test("a player a read names twice is named once, with every fact each read gives", async () => {
@@ -32,14 +34,11 @@ test("a player a read names twice is named once, with every fact each read gives
       return new Map(records.map(({ vendorId }) => [vendorId, vendorId]));
     },
   };
-  await nameStoreRecords(recordIds, 2026, {
-    players: [
-      { id: "2998928", name: { firstName: "Breanna", lastName: "Stewart" } },
-      { id: "4066533", name: { firstName: "Sabrina", lastName: "Ionescu" } },
-      { id: 2998928, facts: { team: "NYL", birthdate: "1994-08-27" } },
-    ],
-    games: [],
-  });
+  await namePlayerIds(recordIds, 2026, [
+    { id: "2998928", name: { firstName: "Breanna", lastName: "Stewart" } },
+    { id: "4066533", name: { firstName: "Sabrina", lastName: "Ionescu" } },
+    { id: 2998928, facts: { team: "NYL", birthdate: "1994-08-27" } },
+  ]);
 
   assert.deepEqual(named, [
     {

@@ -1,17 +1,20 @@
 import { createTeamFinder } from "#shared/team-finder.js";
 
 // Keyed by each team's three-letter code. `espnId` is ESPN's team ID, which its scoreboards,
-// standings, and rosters name teams by. Colors are the top and bottom of the team's dot, in the shades of its own logo, and `dotSplit` is the
-// share of the dot, in percent, its top takes: a lighter half looks larger, so it gets a little
-// less, by eye. `chartColors` are what the game sheet draws the team's side of its charts and bars
-// in, on each theme, first choice then other, each its color made just dark or light enough for
-// the team's name to read in it. The first choice is the color that best tells the team apart,
-// which is usually its dot's top. A first choice too gray or too dark to tell apart at a mark's
-// size, like the Storm's green and the Tempo's bordeaux, is made stronger, and on Maple lighter, at
-// its own hue; where that takes it lighter than text needs, `nameColors` keeps the shade of it the
-// team's name and numbers read in. `markColors` mark a player on the curves of her sheet, on each theme: the color its first chart color comes from, made only as dark or light as a mark needs to stand out, so it stays as near the team's own as it can. `titles` are the seasons the franchise won the WNBA Finals
-// before the current one, which the page counts from its bracket, and `titlesAs` names the team
-// the franchise was when it won them, if it has since moved.
+// standings, and rosters name teams by. Colors are the top and bottom of the team's dot, in the
+// shades of its own logo, and `dotSplit` is the share of the dot, in percent, its top takes: a
+// lighter half looks larger, so it gets a little less, by eye. `chartColors` are what the game
+// sheet draws the team's side of its charts and bars in, on each theme, first choice then other,
+// each its color made just dark or light enough for the team's name to read in it. The first choice
+// is the color that best tells the team apart, which is usually its dot's top. A first choice too
+// gray or too dark to tell apart at a mark's size, like the Storm's green and the Tempo's bordeaux,
+// is made stronger, and on Maple lighter, at its own hue; where that takes it lighter than text
+// needs, `nameColors` keeps the shade of it the team's name and numbers read in. `markColors` mark
+// a player on the curves of her sheet, on each theme: the color its first chart color comes from,
+// made only as dark or light as a mark needs to stand out, so it stays as near the team's own as it
+// can. `titles` are the seasons the franchise won the WNBA Finals before the current one, which the
+// page counts from its bracket, and `titlesAs` names the team the franchise was when it won them,
+// if it has since moved.
 export const TEAMS = {
   ATL: {
     espnId: 20,

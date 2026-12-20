@@ -22,9 +22,6 @@ export const listSeasonMonths = (season) =>
 /** @param {string | null} clincher */
 const readClinch = (clincher) => (!clincher ? null : clincher === "e" ? "o" : "x");
 
-/** @type {Record<number, string[]>} */
-const SERIES_BY_ROUND = BRACKET_ORDER;
-
 export const wnba = createEspnBasketball({
   name: "wnba",
   sport: ESPN_SPORT,
@@ -45,7 +42,7 @@ export const wnba = createEspnBasketball({
     readPlace: (row) => row.place,
     readSlotOffset: () => 0,
     firstRoundSlots: { 1: 1, 4: 2, 2: 3, 3: 4 },
-    nameSeriesAt: (round, position) => SERIES_BY_ROUND[round][position - 1],
+    nameSeriesAt: (round, position) => BRACKET_ORDER[round][position - 1],
   },
   standings: { nameSeason: (season) => season, isLeagueWide: true, readClinch },
 });

@@ -10,6 +10,7 @@ import {
   listEspnSeasonGames,
   listRecentEspnDays,
   nameEspnDayRequest,
+  nameEspnHeaders,
   nameEspnNetworksRequest,
   readEspnDayMonth,
   readEspnDays,
@@ -259,12 +260,12 @@ export function createEspnBasketball(league) {
    * games played than the saved ones, and otherwise null.
    * @param {EspnStandingsAnswers | null} answers
    * @param {any[] | undefined} savedStandings
-   * @param {string[]} [teams] the season's teams
+   * @param {any[]} games the season's games, whose teams the standings must list
    */
-  const readStandings = (answers, savedStandings, teams = []) =>
+  const readStandings = (answers, savedStandings, games) =>
     readEspnStandingsTables(answers, savedStandings, {
       findTeam: league.findTeam,
-      teams,
+      teams: listSeasonTeams(games),
       readClinch: league.standings.readClinch,
     });
 
@@ -291,8 +292,7 @@ export function createEspnBasketball(league) {
    */
   function buildSnapshot(responses, { season, gameIds, savedStandings, now = Date.now() }) {
     const { espn } = responses;
-    const teams = listSeasonTeams(espn.games);
-    const read = readStandings(responses.standings, savedStandings, teams);
+    const read = readStandings(responses.standings, savedStandings, espn.games);
     const standings = read.standings ?? savedStandings ?? [];
     const places = placePlayoffTeams(espn.games, standings);
     const listedGames = BasketballSeason.sortByStart(
@@ -305,7 +305,7 @@ export function createEspnBasketball(league) {
     const parts = BasketballSeason.describeSeasonParts(
       listedGames,
       countSeries(listedGames.filter(BasketballSeason.isPlayoffGame)),
-      { teams, countWinsNeeded: league.countWinsNeeded },
+      { teams: listSeasonTeams(espn.games), countWinsNeeded: league.countWinsNeeded },
     );
     return validateSportsData(BasketballSnapshot, {
       version: league.snapshotVersion,
@@ -382,7 +382,7 @@ export function createEspnBasketball(league) {
     readDoc = async () => null,
     identityLookup = null,
   } = {}) {
-    const headers = { accept: "application/json", "user-agent": league.userAgent };
+    const headers = nameEspnHeaders(league.userAgent);
     const standingsFeeds = createFeedKeeper({ feeds: STANDINGS_FEEDS, now, storage });
 
     /** @param {string} url */
@@ -495,7 +495,9 @@ export function createEspnBasketball(league) {
     /** @param {any[]} games ESPN's games @param {number} season */
     function readGameIds(games, season) {
       if (!identityLookup)
-        throw new Error(`The store has no identities to name the ${league.name}'s games by`);
+        throw new Error(
+          `The store has no identities to name the ${league.name.toUpperCase()}'s games by`,
+        );
       return BasketballSeason.nameStoreGameIds(
         identityLookup,
         league.identityPolicy,

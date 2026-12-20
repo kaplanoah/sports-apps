@@ -103,6 +103,18 @@ test("each player in ESPN's box score takes the store's id for her ESPN id", () 
   );
 });
 
+test("a player the store has no id for keeps her line in the box score, with none to open her sheet by", () => {
+  const { summary } = ESPN_BOX_SCORES.games["1042600112"];
+  const playerIds = mintPlayerIds(summary);
+  const [unnamed] = listBoxScorePlayers(summary);
+  playerIds.delete(unnamed.espnId);
+  const box = describeEspnBoxScore(summary, { id: "1042600112", season: 2026 }, playerIds);
+  const line = [...box.away.players, ...box.home.players].find(
+    ({ firstName, lastName }) => firstName === unnamed.firstName && lastName === unnamed.lastName,
+  );
+  assert.equal(line?.id, null);
+});
+
 test("ESPN's box score lists each player who played by her ESPN id, name, team and number", () => {
   const players = listBoxScorePlayers(ESPN_BOX_SCORES.games["1042600112"].summary);
   assert.deepEqual(new Set(players.map(({ team }) => team)), new Set(["GSV", "DAL"]));

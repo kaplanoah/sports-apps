@@ -1,16 +1,16 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 import { wnba } from "../worker/src/espn-season.js";
-import { TEAMS } from "../page/js/teams.js";
 import { rewindSeason, SEASON } from "./espn-fake.js";
 import { AFTERNOON_NOW, readAfternoonSeason, readWholeSeason } from "./season-fixtures.js";
 import { BasketballSnapshot, validateSportsData } from "../../../shared/worker/sports-schema.js";
 
 const { buildSnapshot, choosePollDelay, readEspnSeason } = wnba;
-/** @param {any} answers @param {any[] | undefined} saved */
-const readStandings = (answers, saved) => wnba.readStandings(answers, saved, Object.keys(TEAMS));
 
 const MONTHS = Object.values(SEASON.months);
+const SEASON_GAMES = wnba.listGames(MONTHS, []).games;
+/** @param {any} answers @param {any[] | undefined} saved */
+const readStandings = (answers, saved) => wnba.readStandings(answers, saved, SEASON_GAMES);
 const EVENTS = MONTHS.flatMap((month) => month.events);
 const FINALS = [
   "401918305",

@@ -2,6 +2,7 @@
 import {
   fetchEspnJson as fetchSharedEspnJson,
   nameEspnDayRequest,
+  nameEspnHeaders,
   nameEspnSite,
 } from "../../../../shared/worker/espn-adapter.js";
 import { LIVE_CACHE_SECONDS } from "../../../../shared/worker/upstream.js";
@@ -11,7 +12,7 @@ export { formatEspnDay } from "../../../../shared/worker/espn-adapter.js";
 export const ESPN_SPORT = "basketball/wnba";
 export const ESPN_SITE = nameEspnSite(ESPN_SPORT);
 export const ESPN_USER_AGENT = "wnba-page/1.0";
-export const ESPN_HEADERS = { accept: "application/json", "user-agent": ESPN_USER_AGENT };
+export const ESPN_HEADERS = nameEspnHeaders(ESPN_USER_AGENT);
 
 /** @param {string} day as YYYYMMDD */
 export const ESPN_DAY_REQUEST = (day) => nameEspnDayRequest(ESPN_SPORT, day);

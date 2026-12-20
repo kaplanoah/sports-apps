@@ -1,7 +1,6 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 import {
-  createStoreIds,
   listSeasonGames,
   readGameFacts,
   renameSeasonGames,
@@ -61,17 +60,6 @@ test("a game the store has no id for stops the season's naming", () => {
   const ids = new Map(IDS);
   ids.delete("3");
   assert.throws(() => renameSeasonGames(SNAPSHOT, ids), /no id for a game/);
-});
-
-test("a read's players and games take the ids the ledger named them by, and one it didn't name stops the read", () => {
-  const ids = createStoreIds({
-    player: new Map([["1627668", "p_0123456789ab"]]),
-    game: new Map([["1022600101", "g_0123456789ab"]]),
-  });
-  assert.equal(ids.player(1627668), "p_0123456789ab");
-  assert.equal(ids.game("1022600101"), "g_0123456789ab");
-  assert.throws(() => ids.player("1022600101"), /no id for a player/);
-  assert.throws(() => ids.game("1627668"), /no id for a game/);
 });
 
 test("a game's facts keep each fact it holds and the season it's read for unless it names its own", () => {

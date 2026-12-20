@@ -1,15 +1,16 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 import { listSeasonMonths, nba } from "../worker/src/espn-season.js";
-import { findTeamCodeByEspnId, TEAMS } from "../page/js/teams.js";
+import { findTeamCodeByEspnId } from "../page/js/teams.js";
 import { SEASON } from "./espn-fake.js";
 
 const { isSeasonStandings, nameDayRequest, nameMonthRequest, nameStandingsRequest } = nba;
 const listNbaGames = nba.listGames;
-/** @param {any} answers @param {any[] | undefined} saved */
-const readStandings = (answers, saved) => nba.readStandings(answers, saved, Object.keys(TEAMS));
 
 const MONTHS = Object.values(SEASON.months);
+const SEASON_GAMES = nba.listGames(MONTHS, []).games;
+/** @param {any} answers @param {any[] | undefined} saved */
+const readStandings = (answers, saved) => nba.readStandings(answers, saved, SEASON_GAMES);
 const FINALS_OPENER = "401859963";
 
 /** @param {any[]} months @param {any[]} [days] */
