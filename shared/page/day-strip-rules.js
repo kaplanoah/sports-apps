@@ -36,14 +36,6 @@ export function listStripDays(days) {
 }
 
 /**
- * Whether two fills' strips hold the same dates, so each date stays where it was.
- * @param {ListedDay[]} before
- * @param {ListedDay[]} after
- */
-export const hasSameStripDays = (before, after) =>
-  before[0]?.day === after[0]?.day && before.at(-1)?.day === after.at(-1)?.day;
-
-/**
  * What names a day in the strip: Today, the month on its first, and otherwise its weekday.
  * @param {string} day
  * @param {string} today

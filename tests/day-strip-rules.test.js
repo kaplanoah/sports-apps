@@ -7,7 +7,6 @@ import {
   describeWhyNoSlide,
   findCellScrollLeft,
   findDayScrollTop,
-  hasSameStripDays,
   isFollowingStartDay,
   isKeepingPutBack,
   isLedByOne,
@@ -29,16 +28,6 @@ test("the strip holds every day from the first game day to the last, across a mo
   assert.deepEqual(listStripDays(days), ["2026-05-30", "2026-05-31", "2026-06-01", "2026-06-02"]);
   assert.deepEqual(listStripDays([listedDay("2026-06-02")]), ["2026-06-02"]);
   assert.deepEqual(listStripDays([]), []);
-});
-
-test("a strip holds the same dates while its first and last game days stay, whatever game days come between", () => {
-  const record = ["2026-09-29", "2026-09-30", "2026-10-01"].map(listedDay);
-  const season = ["2026-05-16", "2026-09-30", "2026-10-01"].map(listedDay);
-  assert.equal(hasSameStripDays(season, season), true);
-  assert.equal(hasSameStripDays(season, [season[0], season[2]]), true);
-  assert.equal(hasSameStripDays(record, season), false);
-  assert.equal(hasSameStripDays(season, season.slice(0, 2)), false);
-  assert.equal(hasSameStripDays([], season), false);
 });
 
 test("a day in the strip is named Today, its month on the first, and otherwise its weekday", () => {
