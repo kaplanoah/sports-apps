@@ -168,15 +168,6 @@ async function answerFromWorker(route, serve) {
   await route.fulfill({ status: answer.status, json: await answer.json() });
 }
 
-/**
- * The afternoon's record, with where ESPN said each game was on, for its season, and for any other
- * a season ESPN doesn't list.
- * @param {number} season
- */
-function readAfternoonSnapshot(season) {
-  const record = addNetworks(readAfternoonSeason());
-  return season === record.season ? record : { season, listsSeason: false };
-}
 
 /**
  * What the store's jobs read: ESPN's recorded summaries, and the league's rosters and players'
@@ -205,17 +196,24 @@ export function readWholeSeasonSchedule() {
 }
 
 /**
+ * The afternoon's record, with where ESPN said each game was on and each upcoming game's meetings
+ * from the whole season's games, for its season, and for any other a season ESPN doesn't list.
+ * @param {number} season
+ */
+function readAfternoonSnapshot(season) {
+  const record = addNetworks(readAfternoonSeason());
+  if (season !== record.season) return { season, listsSeason: false };
+  return { ...record, meetings: listUpcomingMeetings(readWholeSeason().schedule, record) };
+}
+
+/**
  * The Worker's store, already updated once from the afternoon's feeds, with each upcoming game's
  * meetings from the season's games, and what its jobs keep: the rosters, players' numbers, every
  * player's averages with each team's leading scorers, and finals' box scores and leads.
  * @param {Parameters<typeof listLeagueAnswers>[0]} [league]
  */
 async function createAfternoonStore(league = {}) {
-  const seasonGames = readWholeSeasonSchedule().games;
-  const loadSnapshot = async (season) => {
-    const snapshot = readAfternoonSnapshot(season);
-    return { ...snapshot, meetings: listUpcomingMeetings(seasonGames, snapshot) };
-  };
+  const loadSnapshot = async (season) => readAfternoonSnapshot(season);
   const testStore = createTestStore(SeasonStore, {
     loadSnapshot,
     now: NOW,
