@@ -13,7 +13,7 @@ export const LEAGUE = {
 };
 
 /**
- * A league whose own IDs name its records, with ESPN's reconciled to them as a second vendor.
+ * A league whose own IDs name its records, with ESPN's tied to them as a second vendor.
  * @type {import("../shared/worker/identity-documents.js").IdentityPolicy}
  */
 const LEAGUE_POLICY = {

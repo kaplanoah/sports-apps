@@ -272,7 +272,7 @@ Pages link these before their own stylesheet, and theme them with the tokens the
 - `espn-basketball.js`: a basketball league's season, current season, and updates from ESPN, given its months, rounds, seeding, and tables
 - `basketball-documents.js`: a basketball season's record and schedule saved part by part from each source, and which feeds answered fresh
 - `player-name.js`: normalized player-name letters shared by matching and injury reports
-- `identity.js`: atomic vendor mappings, candidate-group indexes, discovery, quarantine, eligibility guards, and the IDs readers and vendors take
+- `identity.js`: atomic vendor mappings, candidate-group indexes, discovery, reconciliation, quarantine, eligibility guards, and the IDs readers and vendors take
 - `identity-matching.js`: confident game and player matches with explicit doubleheader evidence
 - `identity-diagnostics.js`: bounded aggregate diagnosis of stored identity problems without writes or vendor reads
 - `identity-documents.js`: additive facts and identity registration for stored sports documents
