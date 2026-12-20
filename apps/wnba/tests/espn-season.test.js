@@ -130,10 +130,7 @@ test("ESPN's WNBA standings take each team's record from the league-wide table a
   const team = findTeamCodeByEspnId(String(first.team.id));
   const listed = standings?.find((row) => row.team === team);
   const before = saved?.find((row) => row.team === team);
-  assert.deepEqual(
-    [listed.clinch, listed.streak, listed.gamesBack],
-    ["o", "L 9", 2],
-  );
+  assert.deepEqual([listed.clinch, listed.streak, listed.gamesBack], ["o", "L 9", 2]);
   assert.deepEqual(
     [listed.conferencePlace, listed.conferenceGamesBack],
     [before.conferencePlace, before.conferenceGamesBack],

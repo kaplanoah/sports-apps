@@ -75,7 +75,7 @@ function listRowPlayers(markup, table) {
   return [...rows.matchAll(/data-player-row="([^"]+)"/g)].map((match) => match[1]);
 }
 
-test("each player on the roster has her averages from the league, or none before she's played", () => {
+test("each player on the roster has her averages, or none before she's played", () => {
   const rows = matchAverages(LIBERTY.players, AVERAGES);
   const findRow = (lastName) => rows.find((row) => row.lastName === lastName);
   assert.equal(rows.length, 15);
@@ -86,7 +86,7 @@ test("each player on the roster has her averages from the league, or none before
   assert.equal(findRow("Balogun").averages, null);
 });
 
-test("a player finds her averages by the league's id, under whatever team they were last counted for, whether saved as a number or as text", () => {
+test("a player finds her averages by her id, under whatever team they were last counted for, whether saved as a number or as text", () => {
   const player = { ...LIBERTY.players[0], id: "1630149" };
   for (const id of [1630149, "1630149"]) {
     const averages = [{ ...AVERAGES[0], id, team: "TOR" }];

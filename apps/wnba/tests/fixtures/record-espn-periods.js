@@ -1,7 +1,8 @@
 import fs from "node:fs";
 import path from "node:path";
 import { findTeamCodeByEspnId } from "../../page/js/teams.js";
-import { NETWORKS_REQUEST } from "../../worker/src/adapters/wnba.js";
+import { nameEspnNetworksRequest } from "../../../../shared/worker/espn-adapter.js";
+import { ESPN_SPORT } from "../../worker/src/espn.js";
 import { fetchEspnJsonAsWorker } from "./espn-recording.js";
 
 // Records the last period of every final in each month asked for, from ESPN's scoreboard of the
@@ -32,7 +33,7 @@ function trimFinal(event) {
  */
 async function recordFixture(name, months) {
   const answers = await Promise.all(
-    months.map((month) => fetchEspnJsonAsWorker(NETWORKS_REQUEST(month))),
+    months.map((month) => fetchEspnJsonAsWorker(nameEspnNetworksRequest(ESPN_SPORT, month))),
   );
   const finals = answers
     .flatMap((answer) => answer.events)

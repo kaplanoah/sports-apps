@@ -115,13 +115,13 @@ const Season = {
 };
 
 const SeriesSide = z.looseObject({ team: Identifier, wins: Count }).nullable();
-export const BasketballSeries = z.array(
+const BasketballSeries = z.array(
   z.looseObject({ id: Identifier, round: Count, top: SeriesSide, bottom: SeriesSide }),
 );
-export const BasketballStandings = z.array(
+const BasketballStandings = z.array(
   z.looseObject({ team: Identifier, wins: Count, losses: Count }),
 );
-export const BasketballGames = z.array(BasketballGame);
+const BasketballGames = z.array(BasketballGame);
 
 export const BasketballSnapshot = z.looseObject({
   ...Season,
@@ -203,13 +203,6 @@ export const EspnStandingsRow = z.object({
   pointDifferential: z.number().int().nullable(),
   home: RecordText,
   road: RecordText,
-});
-export const GameListing = z.object({
-  start: Start.optional(),
-  isTimeSet: z.boolean(),
-  home: EspnSide.optional(),
-  away: EspnSide.optional(),
-  networks: z.array(z.string()),
 });
 
 export const BaseballSnapshot = z.looseObject({
@@ -295,7 +288,7 @@ export const BaseballHighlights = z.object({
 });
 
 const Day = z.iso.date();
-export const PositiveId = Count.positive();
+const PositiveId = Count.positive();
 const PlayerId = z.string().regex(VENDOR_ID);
 const PlayerRecordId = z.string().refine((id) => isRecordId("player", id));
 const GameRecordId = z.string().refine((id) => isRecordId("game", id));

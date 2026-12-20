@@ -1,7 +1,7 @@
 import fs from "node:fs";
 import path from "node:path";
 import { nameInjuriesRequest } from "../../worker/src/injuries.js";
-import { ESPN_HEADERS } from "../../worker/src/wnba.js";
+import { ESPN_HEADERS } from "../../worker/src/espn.js";
 
 // Records ESPN's injury report of today, trimmed to what the rosters keep of it. Run with
 // NODE_USE_ENV_PROXY=1 behind a proxy.

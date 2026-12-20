@@ -9,7 +9,6 @@ import {
   EspnSeasonGame,
   EspnRoster,
   EspnPlayerStats,
-  GameListing,
   validateSportsData,
 } from "./sports-schema.js";
 import { fetchFeedJson } from "./upstream.js";
@@ -354,21 +353,6 @@ function listEspnNetworks(competition) {
   const ordered = [...broadcasts.filter(isNational), ...broadcasts.filter(isLocal)];
   return [...new Set(ordered.flatMap((broadcast) => broadcast.names ?? []))];
 }
-
-export function readNetworkGame(event, findTeam) {
-  const { competition, start, home, away } = readEspnEvent(event, () => ({}), findTeam);
-  return validateSportsData(GameListing, {
-    start,
-    isTimeSet: competition.timeValid === true,
-    home,
-    away,
-    networks: listEspnNetworks(competition),
-  });
-}
-
-/** @param {any[]} answers @param {(id: string) => string | null} findTeam */
-export const readNetworkGames = (answers, findTeam) =>
-  answers.flatMap((answer) => answer.events ?? []).map((event) => readNetworkGame(event, findTeam));
 
 // A stored month keeps what its games' listings, scores, series, arenas and competitions read,
 // without team profiles, leaders, links or media.

@@ -5,8 +5,7 @@ import {
   readEspnRoster,
 } from "../../../../../shared/worker/espn-adapter.js";
 import { TEAMS } from "../../../page/js/teams.js";
-import { fetchEspnJson } from "../wnba.js";
-import { ESPN_SPORT } from "./wnba.js";
+import { ESPN_SPORT, fetchEspnJson } from "../espn.js";
 
 /** @typedef {ReturnType<typeof readEspnRoster>} EspnRoster */
 /** @typedef {ReturnType<typeof readEspnPlayerStats>} EspnPlayerStats */

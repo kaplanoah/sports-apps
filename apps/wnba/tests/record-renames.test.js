@@ -1,8 +1,5 @@
-import { readFileSync } from "node:fs";
 import test from "node:test";
 import assert from "node:assert/strict";
-import { REQUESTS } from "../worker/src/adapters/wnba.js";
-import { nameScoreboardRequest, nameSummaryRequest } from "../worker/src/adapters/lead.js";
 import { nameHighlightsKey } from "../worker/src/adapters/highlights.js";
 import { RETIRED_MATCHES } from "../worker/src/game-details-updater.js";
 import { GAME_ENDS_KEY } from "../worker/src/game-ends.js";
@@ -12,7 +9,9 @@ import { WNBA_RECORD_RENAMES } from "../worker/src/record-renames.js";
 import { nameGameDetailsKey } from "../worker/src/store-docs.js";
 import { SeasonStore } from "../worker/src/store.js";
 import { ESPN_BOX_SCORES } from "./espn-box-score-fixtures.js";
+import { createFakeEspn, rewindSeason } from "./espn-fake.js";
 import { listPlayerAnswers } from "./player-fixtures.js";
+import { AFTERNOON_NOW } from "./season-fixtures.js";
 import { createDurableObjectContext } from "../../../tests/durable-object-context.js";
 import {
   SEASON_RECORD_PARTS,
@@ -32,38 +31,25 @@ import { nameProvenanceKey, readPartOrigin } from "../../../shared/worker/part-p
 import { STORE_RECORD_RENAMES } from "../../../shared/worker/store-record-renames.js";
 import { isMintedId } from "../../../shared/page/store-path.js";
 
-/** @param {string} name */
-const readFixture = (name) =>
-  JSON.parse(readFileSync(new URL(`./fixtures/${name}`, import.meta.url), "utf8"));
-
-const afternoon = readFixture("2026-09-30-afternoon.json");
-const games = readFixture("2026-10-01-games.json");
-const NOW = Date.parse(afternoon.now);
+const NOW = Date.parse(AFTERNOON_NOW);
+const SEASON = 2026;
 const RULES = [...WNBA_RECORD_RENAMES, ...STORE_RECORD_RENAMES];
 const MINTED_ID = /\b[gp]_[0-9a-f]{12}\b/g;
 const PROVENANCE_PREFIX = nameProvenanceKey("");
-const GAME_DOCUMENT = "gameDocument";
-const DECODED_FACT_HOLDERS = new Set([GAME_DOCUMENT, "lastGame", "nextGame"]);
-const GAME_DOCUMENT_KEY = /^(?:games|highlights)\//;
 const DOCUMENT_PARTS = { seasons: SEASON_RECORD_PARTS, schedules: SEASON_SCHEDULE_PARTS };
 
-const FEEDS = {
-  ...listPlayerAnswers(),
-  [REQUESTS.scoreboard]: afternoon.responses.scoreboard,
-  [REQUESTS.schedule]: games.preview.schedule,
-  [REQUESTS.bracket(afternoon.season)]: afternoon.responses.bracket,
-  [REQUESTS.standings(afternoon.season)]: afternoon.responses.standings,
-  ...Object.fromEntries(
-    Object.values(ESPN_BOX_SCORES.games).flatMap(({ game, eventId, scoreboard, summary }) => [
-      [nameScoreboardRequest(game.start), scoreboard],
-      [nameSummaryRequest(eventId), summary],
-    ]),
-  ),
-};
+const PLAYER_ANSWERS = listPlayerAnswers();
 
-/** @param {string} url */
-const fetchFeed = async (url) =>
-  url in FEEDS ? Response.json(FEEDS[url]) : new Response("", { status: 404 });
+/** ESPN as it was at the afternoon's time, with its recorded summaries and players. */
+function createEspn() {
+  const espn = createFakeEspn({ months: rewindSeason(NOW) });
+  for (const { eventId, summary } of Object.values(ESPN_BOX_SCORES.games))
+    espn.summaries[eventId] = summary;
+  /** @param {string} url */
+  const fetchFeed = async (url) =>
+    url in PLAYER_ANSWERS ? Response.json(PLAYER_ANSWERS[url]) : espn.fetchImpl(url);
+  return fetchFeed;
+}
 
 /**
  * A store's every document as its update and background jobs save them from the recorded feeds,
@@ -73,7 +59,7 @@ const fetchFeed = async (url) =>
 async function buildStore(mode) {
   const { ctx, stored, blocked } = createDurableObjectContext();
   stored.set(nameIdentityModeKey("wnba"), mode);
-  const store = new SeasonStore(ctx, {}, { now: () => NOW, fetchImpl: fetchFeed });
+  const store = new SeasonStore(ctx, {}, { now: () => NOW, fetchImpl: createEspn() });
   await Promise.all(blocked);
   await store.updateSeason();
   await store.startDueJobs(NOW);
@@ -86,14 +72,16 @@ async function buildStore(mode) {
  * @param {Map<string, any>} stored
  */
 const listGameIdsByDetails = (stored) =>
-  Object.keys(ESPN_BOX_SCORES.games).sort(
-    (first, second) =>
-      Number(stored.has(nameGameDetailsKey(second))) -
-      Number(stored.has(nameGameDetailsKey(first))),
-  );
+  Object.values(ESPN_BOX_SCORES.games)
+    .map(({ eventId }) => eventId)
+    .sort(
+      (first, second) =>
+        Number(stored.has(nameGameDetailsKey(second))) -
+        Number(stored.has(nameGameDetailsKey(first))),
+    );
 
 /**
- * A store on the league's IDs moved as it starts once its backfill is done, after the retry time of
+ * A store on ESPN's IDs moved as it starts once its backfill is done, after the retry time of
  * the refusal it met as it was built.
  * @param {any} storage
  */
@@ -111,7 +99,7 @@ async function moveToMintedIds(storage) {
 }
 
 /**
- * Text with each minted ID swapped for the league's ID the ledger keeps it for, so two stores that
+ * Text with each minted ID swapped for ESPN's ID the ledger keeps it for, so two stores that
  * minted different IDs for one record read alike.
  * @param {Map<string, any>} stored
  */
@@ -125,13 +113,10 @@ function createIdNamer(stored) {
 
 /**
  * A value with games that share a start in one order, since a store orders those by their IDs.
- * The Cup Final flag a store decodes from the league's ID onto a game document and its nearest
- * games is left out, since a minted ID can't give it and no reader takes it from there.
  * @param {any} value
- * @param {string} [field]
  * @returns {any}
  */
-function normalizeValue(value, field = "") {
+function normalizeValue(value) {
   if (Array.isArray(value)) {
     const items = value.map((item) => normalizeValue(item));
     return items.every(
@@ -145,17 +130,16 @@ function normalizeValue(value, field = "") {
       : items;
   }
   if (!value || typeof value !== "object") return value;
-  const entries = Object.entries(value).filter(
-    ([name]) => !(name === "isCupFinal" && DECODED_FACT_HOLDERS.has(field)),
+  return Object.fromEntries(
+    Object.entries(value).map(([name, part]) => [name, normalizeValue(part)]),
   );
-  return Object.fromEntries(entries.map(([name, part]) => [name, normalizeValue(part, name)]));
 }
 
 /** @param {string} key */
 const isStatusKey = (key) => key.endsWith("/status");
 
 /**
- * The documents a store keeps, keyed and named by the league's IDs. A status's message names a
+ * The documents a store keeps, keyed and named by ESPN's IDs. A status's message names a
  * game by the ID it had when the run failed, until the next run writes it again.
  * @param {Map<string, any>} stored
  */
@@ -171,17 +155,15 @@ function describeDocuments(stored) {
       )
       .map(([key, value]) => [
         nameIds(key),
-        normalizeValue(
-          JSON.parse(nameIds(JSON.stringify(value))),
-          GAME_DOCUMENT_KEY.test(key) ? GAME_DOCUMENT : "",
-        ),
+        normalizeValue(JSON.parse(nameIds(JSON.stringify(value)))),
       ]),
   );
 }
 
 /**
- * The ledger's mappings, records and candidate groups, named by the league's IDs. How a record
- * came to be known, and its association's token, differ by mode.
+ * The ledger's mappings, records and candidate groups, named by ESPN's IDs. How a record
+ * came to be known, and its association's token, differ by mode, as does a player's birthdate,
+ * which only discovering her under a minted ID records.
  * @param {Map<string, any>} stored
  */
 function describeLedger(stored) {
@@ -190,12 +172,13 @@ function describeLedger(stored) {
   for (const [key, value] of stored) {
     if (key.startsWith(`${IDENTITY_PREFIX}vendor:`))
       described.set(nameIds(key), nameIds(value.internalId));
-    else if (key.startsWith(`${IDENTITY_PREFIX}entity:`))
+    else if (key.startsWith(`${IDENTITY_PREFIX}entity:`)) {
+      const { birthdate, ...facts } = value.facts;
       described.set(
         nameIds(key),
-        JSON.parse(nameIds(JSON.stringify({ vendors: value.vendors, facts: value.facts }))),
+        JSON.parse(nameIds(JSON.stringify({ vendors: value.vendors, facts }))),
       );
-    else if (
+    } else if (
       key.startsWith(`${IDENTITY_PREFIX}candidate:`) ||
       key.startsWith(`${IDENTITY_PREFIX}status:`)
     )
@@ -205,7 +188,7 @@ function describeLedger(stored) {
 }
 
 /**
- * Each document part's source and time, named by the league's IDs. A part's digest covers its IDs.
+ * Each document part's source and time, named by ESPN's IDs. A part's digest covers its IDs.
  * @param {Map<string, any>} stored
  */
 function describeProvenance(stored) {
@@ -238,7 +221,7 @@ async function listStaleOrigins(stored) {
   return stale;
 }
 
-test("a store moved from the league's IDs to minted ones keeps what a store on minted IDs saves, in every document, part and mapping", async (context) => {
+test("a store moved from ESPN's IDs to minted ones keeps what a store on minted IDs saves, in every document, part and mapping", async (context) => {
   context.mock.timers.enable({ apis: ["Date"], now: NOW });
   const moved = await buildStore("vendor");
   const migration = await moveToMintedIds(moved.ctx.storage);
@@ -253,10 +236,10 @@ test("a store moved from the league's IDs to minted ones keeps what a store on m
   assert.deepEqual(await listStaleOrigins(moved.stored), []);
 });
 
-test("an old link's league ID opens the record under the minted ID it moved to", async () => {
+test("an old link's ESPN ID opens the record under the minted ID it moved to", async () => {
   const { ctx, stored } = await buildStore("vendor");
-  const [leagueGameId] = listGameIdsByDetails(stored);
-  const leaguePlayerId = stored.get("rosters/2026-NYL").players[0].id;
+  const [espnGameId] = listGameIdsByDetails(stored);
+  const espnPlayerId = stored.get("rosters/2026-NYL").players[0].id;
   await moveToMintedIds(ctx.storage);
 
   const recordIds = createRecordIds(
@@ -264,23 +247,23 @@ test("an old link's league ID opens the record under the minted ID it moved to",
     identityPolicy.vendor,
     identityPolicy.formerVendors,
   );
-  const gameId = await recordIds.resolve("game", leagueGameId);
-  const playerId = await recordIds.resolve("player", leaguePlayerId);
+  const gameId = await recordIds.resolve("game", espnGameId);
+  const playerId = await recordIds.resolve("player", espnPlayerId);
   assert.ok(isMintedId("game", gameId));
   assert.ok(isMintedId("player", playerId));
   assert.equal(stored.get(nameGameDetailsKey(gameId)).boxScore.id, gameId);
   assert.ok(stored.has(`players/2026-${playerId}`));
-  assert.equal(stored.get(nameGameDetailsKey(leagueGameId)), undefined);
-  assert.equal(stored.get(`players/2026-${leaguePlayerId}`), undefined);
-  assert.equal(await recordIds.nameLeagueId("game", gameId), leagueGameId);
+  assert.equal(stored.get(nameGameDetailsKey(espnGameId)), undefined);
+  assert.equal(stored.get(`players/2026-${espnPlayerId}`), undefined);
+  assert.equal(await recordIds.nameLeagueId("game", gameId), espnGameId);
 });
 
 test("the documents a game's later reads keep move with its ID, and ESPN's kept match and what names a record the ledger lacks go", async () => {
   const { ctx, stored } = await buildStore("vendor");
   const [gameId, otherGameId] = listGameIdsByDetails(stored);
-  const unknownGameId = "1042699999";
+  const unknownGameId = "401999999";
   const details = stored.get(nameGameDetailsKey(gameId));
-  const scheduled = stored.get(`schedules/${games.season}`).games.find(({ id }) => id === gameId);
+  const scheduled = stored.get(`schedules/${SEASON}`).games.find(({ id }) => id === gameId);
   const [player] = details.boxScore.away.players;
   stored.set(nameGameDetailsKey(gameId), {
     ...details,

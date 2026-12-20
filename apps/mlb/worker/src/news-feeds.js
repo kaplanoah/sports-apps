@@ -8,7 +8,6 @@ import {
 
 // The outlets MLB's news reads, the Mets' own beat writers among them.
 
-
 /** @type {import("../../../../shared/worker/news-feeds.js").NewsFeed[]} */
 export const NEWS_FEEDS = [
   {
@@ -105,5 +104,4 @@ export const NEWS_FEEDS = [
 ];
 
 /** @param {typeof fetch} fetchImpl */
-export const readMlbNews = (fetchImpl) =>
-  readNewsFeeds(fetchImpl, NEWS_FEEDS);
+export const readMlbNews = (fetchImpl) => readNewsFeeds(fetchImpl, NEWS_FEEDS);

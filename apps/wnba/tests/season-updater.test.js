@@ -94,7 +94,11 @@ function listMonthsBeforeGameSeven(status, [away, home]) {
  */
 function playGameSeven(score = [41, 38]) {
   const { months, event } = listMonthsBeforeGameSeven(
-    { period: 2, displayClock: "0.0", type: { state: "in", completed: false, shortDetail: "Half" } },
+    {
+      period: 2,
+      displayClock: "0.0",
+      type: { state: "in", completed: false, shortDetail: "Half" },
+    },
     score,
   );
   return buildSeason(months, "2026-11-01T01:00:00.000Z", [{ events: [event] }]);

@@ -2,10 +2,10 @@ import fs from "node:fs";
 import path from "node:path";
 import { recordEspnGame } from "./espn-recording.js";
 
-// Records ESPN's box score of each playoff final of the afternoon in 2026-09-30-afternoon.json
-// whose league box score 2026-10-01-games.json doesn't hold, trimmed to each player's line, so the
-// browser tests' store keeps a box score for every final its players' numbers count. Run with
-// NODE_USE_ENV_PROXY=1 behind a proxy.
+// Records ESPN's box score of each playoff final of the afternoon in
+// 2026-09-30-afternoon-season.json that record-espn-box-scores.js doesn't, trimmed to each
+// player's line, so the browser tests' store keeps a box score for every final its players'
+// numbers count. Run with NODE_USE_ENV_PROXY=1 behind a proxy.
 
 const GAMES = {
   1042600101: { away: "NYL", home: "MIN", start: "2026-09-27T18:00:00Z" },

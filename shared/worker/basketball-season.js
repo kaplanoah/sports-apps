@@ -116,7 +116,7 @@ function readScheduledGame(game) {
  * @param {any[]} series
  * @param {string[]} teams
  */
-export function listNearestGames(games, series, teams) {
+function listNearestGames(games, series, teams) {
   const seriesById = mapById(series);
   const nearest = new Set(
     teams.flatMap((team) =>
@@ -263,12 +263,6 @@ function readStoreId(ids, type, id) {
  * The store's id for each player and game a league's read names, by the league's id.
  * @typedef {{ player: (leagueId: string | number) => string, game: (leagueId: string | number) => string }} StoreIds
  */
-
-/**
- * The ids of a store that names its records by the league's.
- * @type {StoreIds}
- */
-export const LEAGUE_STORE_IDS = { player: String, game: String };
 
 /**
  * The store's ids for a read's records, from the ids the ledger named them by.

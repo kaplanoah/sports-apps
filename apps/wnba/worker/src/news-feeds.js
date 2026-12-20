@@ -62,5 +62,4 @@ export const NEWS_FEEDS = [
 ];
 
 /** @param {typeof fetch} fetchImpl */
-export const readWnbaNews = (fetchImpl) =>
-  readNewsFeeds(fetchImpl, NEWS_FEEDS);
+export const readWnbaNews = (fetchImpl) => readNewsFeeds(fetchImpl, NEWS_FEEDS);

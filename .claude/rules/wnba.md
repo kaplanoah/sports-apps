@@ -25,21 +25,23 @@ paths:
   - It shows its roster under its Roster pill, beside its stats under its Team pill.
 - The roster and the player's sheet:
   - The roster (`worker/src/roster.js`, `season-averages.js`, `page/js/roster-section.js`, and `roster-view.js`):
-    - Each team's roster for any season comes from the league's roster of that season and its list of every player it has had.
-    - While the league refuses a team's roster for the current season, ESPN's roster stands in, only when it lists players and each has a league id of her own from that list (`worker/src/adapters/espn-roster.js`); otherwise the roster stays as the league last gave it. ESPN's is read every six hours, a few teams a run, the team read longest ago first, and the league's takes it back once it answers.
+    - Each team's roster for the current season comes from ESPN's (`worker/src/adapters/espn-roster.js`), read every few hours until the finals are decided, since ESPN's then lists the next season's players.
+    - ESPN keeps no roster of a past season, so a past season keeps the rosters the store saved for it.
     - It shows each player's averages.
     - With ESPN's injury report, it marks each player who is out, only while the team still plays (see Injuries below).
     - The store keeps the averages apart from the season, worked out once for the Roster, the leaders, and her sheet.
   - Each player's sheet (`worker/src/player.js`, `page/js/player-sheet.js`, and `player-view.js`):
     - A tap on her name in a roster, a box score, or a list of leaders opens it over the sheet it's in.
     - A player ESPN's box score names whom the season's list of players doesn't has no sheet to open, so her name isn't a button.
-    - It shows her facts from that roster.
+    - It shows her facts from that roster, with her college, or her country for a player who skipped college.
     - Then, while she is out, it shows a box saying why (see Injuries below).
     - It shows her last game and her points in each playoff game, from every player's game logs.
     - It shows her regular season's averages, ranked among the players who meet the WNBA's rule for its leaders, from every player's totals.
   - The store keeps the game logs and the totals (`worker/src/player-updater.js`):
-    - It keeps both for the current season and each one it keeps from before, reading the league as a game ends. Past rosters and players fill incrementally after live work and reminders, newest season first. An unfilled sheet says Not available yet.
-    - Live runs report in `players/status`, including how often a sheet still read the league. Historical runs report only when active in `players-history/status`, without repeating that count.
+    - The totals come from ESPN's whole-league statistics, read as a game ends.
+    - The game logs, and the finals that went to overtime, come from the box scores the store keeps for each final, so her last game reads as its game sheet does.
+    - It keeps both for the current season and each one it keeps from before. Past seasons fill a little at a time after live work and reminders, newest season first. An unfilled sheet says Not available yet.
+    - Live runs report in `players/status`. Historical runs report only when active in `players-history/status`.
 - Injuries:
   - ESPN's injury report, read once for the whole league, says who is out and why (`worker/src/injuries.js`).
   - On her sheet, while a player is out, the box saying why carries RotoWire's sentence on it.

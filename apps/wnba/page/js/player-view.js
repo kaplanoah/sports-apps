@@ -105,7 +105,7 @@ const REST_OF_SEASON = "rest of season";
 const REST_OF_SEASON_ALONE = "Rest of season";
 
 /**
- * A position as the league writes it, like G-F, in words.
+ * A position as a roster abbreviates it, like G or G-F, in words.
  * @param {string | null} position
  */
 export const describePosition = (position) =>

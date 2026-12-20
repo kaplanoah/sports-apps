@@ -7,7 +7,6 @@ import { findTeamCodeByEspnId } from "../apps/wnba/page/js/teams.js";
 import {
   describeBasketballLead,
   describeHighlights,
-  readNetworkGame,
   fetchInjuryReport,
   listReportedPlayers,
   nameInjuryReportRequest,
@@ -172,22 +171,6 @@ test("recorded highlights reject a malformed recap still without exposing its pa
   );
 });
 
-test("a recorded ESPN listing rejects malformed channels before it can enter a month cache", () => {
-  const { answers } = readRecorded("2026-10-02-espn-scoreboard");
-  const event = Object.values(answers)
-    .flatMap((answer) => answer.events)
-    .find((game) => game.competitions[0].broadcasts?.some((broadcast) => broadcast.names?.length));
-  assert.ok(event);
-  assert.ok(readNetworkGame(event, findTeamCodeByEspnId).networks.length);
-  event.competitions[0].broadcasts.find((broadcast) => broadcast.names?.length).names[0] = {
-    value: "private-payload",
-  };
-  assertInvalidOutput(
-    () => readNetworkGame(event, findTeamCodeByEspnId),
-    /Invalid sports data at networks/,
-  );
-});
-
 test("each league injury report has its own address", () => {
   assert.equal(
     nameInjuryReportRequest("baseball/mlb"),
@@ -303,6 +286,22 @@ test("a season game ESPN's scoreboard can't say is counted and left out, and the
   assert.equal(rejected.size, 1);
   assert.equal(records.length, month.events.length - 1);
   assert.ok(!records.some((game) => game.id === PLAYOFF_ID));
+});
+
+test("a season game whose channels ESPN's scoreboard garbles is left out with them", () => {
+  const month = structuredClone(SEASON.months["202610"]);
+  const event = month.events.find((game) =>
+    game.competitions[0].broadcasts?.some((broadcast) => broadcast.names?.length),
+  );
+  assert.ok(event);
+  const [read] = readEspnSeasonGames([{ events: [event] }], findTeamCodeByEspnId).records;
+  assert.ok(read.networks.length);
+  event.competitions[0].broadcasts.find((broadcast) => broadcast.names?.length).names[0] = {
+    value: "private-payload",
+  };
+  const { records, rejected } = readEspnSeasonGames([month], findTeamCodeByEspnId);
+  assert.equal(rejected.size, 1);
+  assert.ok(!records.some((game) => game.id === event.id));
 });
 
 test("a season game ESPN's scoreboards can't say is counted against each kind that listed it", () => {

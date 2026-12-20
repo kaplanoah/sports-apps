@@ -151,8 +151,7 @@ function renderDetails(opened, game) {
       isSeriesOver: isSeasonSeriesOver(game),
     });
   }
-  if (opened.error?.status === 404)
-    return renderSheetMessage("No box score for this game yet");
+  if (opened.error?.status === 404) return renderSheetMessage("No box score for this game yet");
   if (opened.error) return renderRetryBlock("box score", classifyReadFailure(opened.error));
   return opened.details
     ? renderBoxScore(opened.details, opened, isGameToday(game, Date.now()))
