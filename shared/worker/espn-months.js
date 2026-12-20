@@ -17,7 +17,7 @@ const EDITION = 4;
 export const nameEspnMonthKey = (month) => `networks:${month}`;
 
 /** @param {number} ms */
-export const formatEspnMonth = (ms) => readEspnDayMonth(formatEspnDay(ms));
+const formatEspnMonth = (ms) => readEspnDayMonth(formatEspnDay(ms));
 
 /**
  * What a month keeps of its last read.

@@ -16,7 +16,7 @@ export const LEAGUE = {
  * A league whose own IDs name its records, with ESPN's reconciled to them as a second vendor.
  * @type {import("../shared/worker/identity-documents.js").IdentityPolicy}
  */
-export const LEAGUE_POLICY = {
+const LEAGUE_POLICY = {
   league: "league",
   vendor: "league",
   gameFactFields: GAME_FACT_FIELDS,

@@ -9,15 +9,15 @@ import { listSourceOrder } from "./source-merge.js";
 // part by part from each source that answered: each game is one part, which the record's playoff
 // games and each team's nearest games share.
 
-export const STATE_ORDER = { pre: 0, live: 1, final: 2 };
+const STATE_ORDER = { pre: 0, live: 1, final: 2 };
 
 /** @param {string} id */
-export const nameGamePart = (id) => `games/${id}`;
+const nameGamePart = (id) => `games/${id}`;
 
 // What the store adds to a game as it saves it isn't any source's, and association guards belong
 // to internal reminder facts, never page-facing game documents.
 /** @param {any} game */
-export function readGamePart(game) {
+function readGamePart(game) {
   const { finalAt: _finalAt, identityGuards: _guards, ...part } = game;
   return part;
 }
