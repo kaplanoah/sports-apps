@@ -1,16 +1,11 @@
 // Resumable identity work with independent writer versions and a conservative storage-work allowance.
 import { isSameJson } from "../page/compare.js";
-import { hashTextInFull } from "./hash-text.js";
-import { reconcileIdentities } from "./identity-matching.js";
-import { ESPN_VENDOR } from "./espn-adapter.js";
 import {
-  IdentityFactsChanged,
-  nameIdentityEntityPrefix,
-  nameIdentityCandidatePrefix,
   IDENTITY_CANDIDATE_PREFIX,
   IDENTITY_CANDIDATE_END,
-  isIdentityNativeCandidate,
   isIdentityEntityKey,
+  isRetiredIdentityRecord,
+  readIdentityCountDocument,
   IDENTITY_PREFIX,
   IDENTITY_PREFIX_END,
   IDENTITY_COVERAGE_KEY,
@@ -18,20 +13,17 @@ import {
   IDENTITY_WORK_KEY,
   saveIdentitySourceProblems,
   saveIdentityError,
-  saveIdentitySourceRejections,
-  readIdentitySourceRejections,
 } from "./identity.js";
 
-export const IDENTITY_AUDIT_VERSION = 4;
+export const IDENTITY_AUDIT_VERSION = 5;
 export const IDENTITY_WORK_PER_RUN = 20;
 export const IDENTITY_WORK_PER_DAY = 10_000;
 export const IDENTITY_WORK_INTERVAL_MS = 60_000;
 const DAY_MS = 24 * 60 * 60 * 1000;
-const MAX_CANDIDATE_BYTES = 512 * 1024;
 const RETRY_DELAY_MS = 60_000;
 const MAX_RETRY_MS = 60 * 60 * 1000;
 export const AUDIT_PHASES = { documents: "documents", facts: "facts", vendors: "vendors" };
-const AUDIT_STAGES = { native: "native", candidates: "candidates", vendor: "vendor", done: "done" };
+const AUDIT_STAGES = { native: "native", done: "done" };
 
 const createProgress = (coverageRevision = null) => ({
   version: IDENTITY_AUDIT_VERSION,
@@ -44,11 +36,8 @@ const createProgress = (coverageRevision = null) => ({
   missingFacts: 0,
   conflicts: 0,
   coverageRevision,
-  indexes: {},
   pending: null,
 });
-
-const describeSignature = (value) => hashTextInFull(JSON.stringify(value));
 
 const readOptionalCount = (value) => (Number.isSafeInteger(value) && value >= 0 ? value : null);
 
@@ -82,31 +71,23 @@ function describeCheckpoint(progress, current) {
     phase: Object.values(AUDIT_PHASES).includes(progress?.phase) ? progress.phase : null,
     stage: Object.values(AUDIT_STAGES).includes(pending?.stage) ? pending.stage : null,
     offset: readOptionalCount(pending?.offset),
-    candidateGroupOffset: readOptionalCount(pending?.groupOffset),
-    candidates: Array.isArray(pending?.candidates) ? pending.candidates.length : null,
-    gameIndexComplete: progress?.indexes?.game?.complete === true,
-    playerIndexComplete: progress?.indexes?.player?.complete === true,
     savedAt: readOptionalCount(progress?.savedAt),
     retryAfter: current && progress?.complete ? readOptionalCount(progress.retryAfter) : null,
   };
 }
 
-function countSourceRejections(source, pending) {
-  return (source.rejected ?? 0) + (pending.nativeMissingEntries ?? 0);
-}
+const countMissingNatives = (pending) => pending.nativeMissingEntries ?? 0;
 
 /**
  * @param {any} storage
- * @param {{ lookup: any, policy: any, isInternalMode: (reader: any) => Promise<boolean>, describeSource: (key: string, value: any, phase: string, docs: any) => Promise<any>, saveErrors: (key: string, count: number, kind?: string, processedRetry?: any) => Promise<void>, hasFailedSources: () => Promise<boolean>, forgetSource: (key: string) => Promise<void>, registerObservations: (observations: any[], source: import("./identity.js").IdentitySource) => Promise<any[]> }} options
+ * @param {{ lookup: any, isInternalMode: (reader: any) => Promise<boolean>, describeSource: (key: string, value: any, phase: string, docs: any) => Promise<any>, hasFailedSources: () => Promise<boolean>, forgetSource: (key: string) => Promise<void>, registerObservations: (observations: any[], source: import("./identity.js").IdentitySource) => Promise<any[]> }} options
  * @param {() => number} now
  */
 export function createIdentityBackfill(storage, options, now) {
   const {
     lookup,
-    policy,
     isInternalMode,
     describeSource,
-    saveErrors,
     hasFailedSources,
     forgetSource,
     registerObservations,
@@ -149,113 +130,21 @@ export function createIdentityBackfill(storage, options, now) {
     });
   }
 
-  async function buildCandidateIndex(type, progress, work) {
-    const index = (progress.indexes[type] ??= { cursor: "", complete: false });
-    if (index.complete) return true;
-    const limit = work.remaining;
-    work.remaining = 0;
-    const entries = await storage.list({
-      prefix: nameIdentityEntityPrefix(policy.league, type),
-      startAfter: index.cursor,
-      limit,
-    });
-    for (const [key, entry] of entries) {
-      await lookup.indexCandidate(type, entry.id);
-      index.cursor = key;
-    }
-    work.remaining = limit - Math.max(1, entries.size);
-    index.complete = entries.size < limit;
-    return index.complete;
-  }
-
-  async function collectCandidates(source, pending, progress, work) {
-    if (!(await buildCandidateIndex(source.type, progress, work)) || !work.remaining) return;
-    const revision = await lookup.readFactsRevision();
-    if (pending.nativeRevision !== revision) {
-      pending.nativeRevision = revision;
-      pending.candidateCursor = "";
-      pending.groupOffset = 0;
-      pending.candidates = [];
-      pending.offset = 0;
-    }
-    const prefixes = [
-      ...new Set(
-        source.records.map((record) =>
-          nameIdentityCandidatePrefix(policy.league, source.type, record),
-        ),
-      ),
-    ];
-    while (work.remaining && pending.groupOffset < prefixes.length) {
-      const limit = work.remaining;
-      work.remaining = 0;
-      const entries = await storage.list({
-        prefix: prefixes[pending.groupOffset],
-        startAfter: pending.candidateCursor,
-        limit,
-      });
-      for (const [key, id] of entries) {
-        const entry = await lookup.readEntry(source.type, id);
-        if (entry && isIdentityNativeCandidate(source.type, entry, policy.vendor))
-          pending.candidates.push({ id: entry.id, ...entry.facts });
-        pending.candidateCursor = key;
-      }
-      work.remaining = limit - Math.max(1, entries.size);
-      if (new TextEncoder().encode(JSON.stringify(pending.candidates)).length > MAX_CANDIDATE_BYTES)
-        throw new Error("Identity candidate evidence exceeds the checkpoint limit");
-      if (entries.size < limit) {
-        pending.groupOffset += 1;
-        pending.candidateCursor = "";
-      }
-    }
-    if (pending.groupOffset === prefixes.length) pending.stage = AUDIT_STAGES.vendor;
-  }
-
-  async function saveVendorBatch(source, pending, work) {
-    if (pending.nativeRevision !== (await lookup.readFactsRevision())) {
-      pending.stage = AUDIT_STAGES.candidates;
-      return;
-    }
-    const count = new Set(source.records.map((record) => String(record.id))).size;
-    const limit = work.remaining;
-    work.remaining -= Math.max(1, Math.min(count - pending.offset, limit));
-    let results;
-    try {
-      results = await reconcileIdentities(lookup, {
-        type: source.type,
-        vendor: ESPN_VENDOR,
-        natives: pending.candidates,
-        records: source.records,
-        offset: pending.offset,
-        limit,
-        factsRevision: pending.nativeRevision,
-      });
-    } catch (error) {
-      if (!(error instanceof IdentityFactsChanged)) throw error;
-      pending.stage = AUDIT_STAGES.candidates;
-      return;
-    }
-    pending.offset += results.length;
-    if (pending.offset >= count) pending.stage = AUDIT_STAGES.done;
-  }
-
   async function registerNativeBatch(source, pending, work) {
     const batch = source.observations.slice(pending.offset, pending.offset + work.remaining);
     work.remaining -= Math.max(1, batch.length);
     if (batch.length) {
       const results = await registerObservations(batch, {
         key: pending.key,
-        rejected: countSourceRejections(source, pending),
-        unregistered: pending.nativeMissingEntries ?? 0,
+        rejected: countMissingNatives(pending),
+        unregistered: countMissingNatives(pending),
         partial: true,
       });
       pending.nativeMissingEntries =
-        (pending.nativeMissingEntries ?? 0) + results.filter((result) => result.missing).length;
+        countMissingNatives(pending) + results.filter((result) => result.missing).length;
     }
     pending.offset += batch.length;
-    if (pending.offset >= source.observations.length) {
-      pending.offset = 0;
-      pending.stage = source.records.length ? AUDIT_STAGES.candidates : AUDIT_STAGES.done;
-    }
+    if (pending.offset >= source.observations.length) pending.stage = AUDIT_STAGES.done;
   }
 
   async function checkNativeBatch(source, pending, work) {
@@ -274,8 +163,8 @@ export function createIdentityBackfill(storage, options, now) {
               observation.internalId,
               {
                 key: pending.key,
-                rejected: countSourceRejections(source, pending),
-                unregistered: pending.nativeMissingEntries ?? 0,
+                rejected: countMissingNatives(pending),
+                unregistered: countMissingNatives(pending),
                 partial: true,
               },
             ))
@@ -284,20 +173,19 @@ export function createIdentityBackfill(storage, options, now) {
       if (missing) {
         pending.missingEntries += 1;
         if (observation.vendorId === undefined)
-          pending.nativeMissingEntries = (pending.nativeMissingEntries ?? 0) + 1;
+          pending.nativeMissingEntries = countMissingNatives(pending) + 1;
       }
       if (observation.type === "game" && !Number.isInteger(entry?.facts?.season))
         pending.missingFacts += 1;
     }
     pending.offset += batch.length;
-    if (pending.offset >= source.observations.length) {
-      pending.offset = 0;
-      pending.stage = source.records.length ? AUDIT_STAGES.candidates : AUDIT_STAGES.done;
-    }
+    if (pending.offset >= source.observations.length) pending.stage = AUDIT_STAGES.done;
   }
 
   async function checkMappingBatch(key, value, pending, work) {
-    const vendors = isIdentityEntityKey(key) ? Object.keys(value.vendors).sort() : null;
+    const isEntity = isIdentityEntityKey(key);
+    if (isEntity && pending.offset === 0) await lookup.indexCandidate(value.type, value.id);
+    const vendors = isEntity ? Object.keys(value.vendors).sort() : null;
     const batch = vendors?.slice(pending.offset, pending.offset + work.remaining) ?? null;
     const consumed = Math.max(1, batch?.length ?? 1);
     work.remaining -= consumed;
@@ -307,17 +195,11 @@ export function createIdentityBackfill(storage, options, now) {
   }
 
   async function advanceSource(docs, key, value, source, progress, work, isActive) {
-    const signature = await describeSignature(source.records ?? []);
     if (progress.pending?.key !== key) {
       progress.pending = {
         key,
-        signature,
         offset: 0,
         stage: AUDIT_STAGES.native,
-        candidates: [],
-        candidateCursor: "",
-        groupOffset: 0,
-        nativeRevision: null,
         missingEntries: 0,
         nativeMissingEntries: 0,
         missingFacts: 0,
@@ -325,18 +207,8 @@ export function createIdentityBackfill(storage, options, now) {
       };
     }
     const pending = progress.pending;
-    if (pending.signature !== signature) {
-      pending.signature = signature;
-      if (pending.stage === AUDIT_STAGES.candidates || pending.stage === AUDIT_STAGES.vendor) {
-        pending.stage = AUDIT_STAGES.candidates;
-        delete pending.nativeRevision;
-      }
-    }
     while (work.remaining && pending.stage !== AUDIT_STAGES.done && isActive()) {
       if (source.kind === "mappings") await checkMappingBatch(key, value, pending, work);
-      else if (pending.stage === AUDIT_STAGES.candidates)
-        await collectCandidates(source, pending, progress, work);
-      else if (pending.stage === AUDIT_STAGES.vendor) await saveVendorBatch(source, pending, work);
       else if (progress.phase === AUDIT_PHASES.facts) await checkNativeBatch(source, pending, work);
       else await registerNativeBatch(source, pending, work);
     }
@@ -360,22 +232,15 @@ export function createIdentityBackfill(storage, options, now) {
       published &&
       (await storage.transaction(async (transaction) => {
         if (!isActive() || !isSameJson(await transaction.get(key), expected)) return false;
-        if (
-          source.kind === "document" &&
-          (await readIdentitySourceRejections(transaction, key)) !== source.retainedRejections
-        )
-          return false;
         if (source.kind !== "mappings") {
           if (await isInternalMode(transaction))
             await saveIdentitySourceProblems(
               transaction,
               key,
-              countSourceRejections(source, pending),
-              pending.nativeMissingEntries ?? 0,
+              countMissingNatives(pending),
+              countMissingNatives(pending),
             );
-          else await saveIdentityError(transaction, key, countSourceRejections(source, pending));
-          if (source.kind === "document")
-            await saveIdentitySourceRejections(transaction, key, source.rejected ?? 0);
+          else await saveIdentityError(transaction, key, countMissingNatives(pending));
         }
         return true;
       }));
@@ -384,14 +249,22 @@ export function createIdentityBackfill(storage, options, now) {
       progress.pending = null;
       return false;
     }
-    if (progress.phase !== AUDIT_PHASES.facts)
-      await saveErrors(key, 0, "failed", source.retryEvidence ?? null);
+    if (progress.phase !== AUDIT_PHASES.facts) await saveIdentityError(storage, key, 0, "failed");
     progress.missingEntries += pending.missingEntries;
     if (progress.phase === AUDIT_PHASES.facts)
-      progress.nativeMissingEntries += pending.nativeMissingEntries ?? 0;
+      progress.nativeMissingEntries += countMissingNatives(pending);
     progress.missingFacts += pending.missingFacts;
     progress.conflicts += pending.conflicts;
     return true;
+  }
+
+  async function dropStaleRecord(key) {
+    if (isRetiredIdentityRecord(key)) {
+      await storage.delete(key);
+      return;
+    }
+    const documentKey = readIdentityCountDocument(key);
+    if (documentKey !== null) await forgetSource(documentKey);
   }
 
   async function finishPhase(progress) {
@@ -454,6 +327,7 @@ export function createIdentityBackfill(storage, options, now) {
       if (!work.remaining) break;
       let done = true;
       try {
+        if (progress.phase === AUDIT_PHASES.vendors) await dropStaleRecord(key);
         const source =
           value === undefined ? null : await describeSource(key, value, progress.phase, docs);
         if (source?.kind === "changed") {
@@ -463,7 +337,7 @@ export function createIdentityBackfill(storage, options, now) {
           done = await advanceSource(docs, key, value, source, progress, work, isActive);
       } catch {
         if (!isActive()) return;
-        await saveErrors(key, 1, "failed").catch(() => {});
+        await saveIdentityError(storage, key, 1, "failed").catch(() => {});
       }
       if (!isActive()) return;
       if (!done) break;

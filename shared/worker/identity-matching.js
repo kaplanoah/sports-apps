@@ -1,4 +1,4 @@
-// Corroborated matching shared by live vendor links and persisted identity reconciliation.
+// Corroborated matching of a vendor's records to the records the ledger already holds.
 import { readPlayerName } from "./player-name.js";
 import { readEasternDay } from "../page/days.js";
 
@@ -32,19 +32,6 @@ function matchesPlayer(first, second) {
   );
 }
 
-function hasContradictoryEvidence(native, record, type) {
-  if (!native) return false;
-  if (type === "game")
-    return (
-      (!!native.away && !!record.away && native.away !== record.away) ||
-      (!!native.home && !!record.home && native.home !== record.home) ||
-      (Number.isInteger(native.gameNumber) &&
-        Number.isInteger(record.gameNumber) &&
-        native.gameNumber !== record.gameNumber)
-    );
-  return !!native.birthdate && !!record.birthdate && native.birthdate !== record.birthdate;
-}
-
 function findIdentityCandidate(type, record, uniqueNatives, uniqueRecords) {
   const matches = uniqueNatives.filter((native) =>
     type === "game" ? matchesGame(native, record) : matchesPlayer(native, record),
@@ -67,8 +54,7 @@ function findIdentityCandidate(type, record, uniqueNatives, uniqueRecords) {
     );
   const confident =
     candidate && competitors.length === 1 && (type !== "game" || numbered || matches.length === 1);
-  const decisive = !!confident && (numbered || !!(candidate.birthdate && record.birthdate));
-  return { candidate, confident: !!confident, decisive, numbered };
+  return { candidate, confident: !!confident, numbered };
 }
 
 /**
@@ -80,13 +66,8 @@ function findIdentityCandidate(type, record, uniqueNatives, uniqueRecords) {
  * @param {any[]} records every record the vendor's batch holds
  */
 export function findConfidentMatch(type, record, natives, records) {
-  const { candidate, confident, decisive, numbered } = findIdentityCandidate(
-    type,
-    record,
-    natives,
-    records,
-  );
-  return confident ? { candidate, decisive, numbered } : null;
+  const { candidate, confident, numbered } = findIdentityCandidate(type, record, natives, records);
+  return confident ? { candidate, numbered } : null;
 }
 
 /**
@@ -119,61 +100,3 @@ export const describeMatchEvidence = (type, record, method) => ({
  */
 export const nameMatchMethod = (type, numbered) =>
   type === "player" ? "player-facts" : numbered ? "game-number" : "teams-day";
-
-/**
- * Match normalized records, retaining established identities when schedules or rosters change.
- * @param {ReturnType<typeof import("./identity.js").createIdentityLookup>} lookup
- * @param {{ type: "game" | "player", vendor: string, natives: any[], records: any[], offset?: number, limit?: number, factsRevision?: string | null }} batch
- */
-export async function reconcileIdentities(
-  lookup,
-  { type, vendor, natives, records, offset = 0, limit = Infinity, factsRevision = undefined },
-) {
-  const revision = factsRevision === undefined ? await lookup.readFactsRevision() : factsRevision;
-  const uniqueNatives = [...new Map(natives.map((record) => [String(record.id), record])).values()];
-  const uniqueRecords = [...new Map(records.map((record) => [String(record.id), record])).values()];
-  const observations = [];
-  for (const record of uniqueRecords.slice(offset, offset + limit)) {
-    const established = await lookup.read(type, vendor, String(record.id));
-    const { candidate, confident, decisive, numbered } = findIdentityCandidate(
-      type,
-      record,
-      uniqueNatives,
-      uniqueRecords,
-    );
-    const internalId =
-      established && !decisive ? established : confident ? String(candidate.id) : undefined;
-    let establishedNative = uniqueNatives.find((native) => String(native.id) === established);
-    if (established && !establishedNative) {
-      const entry = await lookup.readEntry(type, established);
-      establishedNative = entry ? { id: entry.id, ...entry.facts } : null;
-    }
-    const disputed =
-      !!established &&
-      !decisive &&
-      (hasContradictoryEvidence(establishedNative, record, type) ||
-        (!!confident && String(candidate.id) !== established));
-    if (disputed) {
-      observations.push({
-        type,
-        vendor,
-        vendorId: String(record.id),
-        internalId: established,
-        disputed: true,
-        evidence: { method: type === "game" ? "teams-day" : "player-facts" },
-      });
-      continue;
-    }
-    const method = established && !decisive ? "existing-id" : nameMatchMethod(type, numbered);
-    observations.push({
-      type,
-      vendor,
-      vendorId: String(record.id),
-      ...(internalId && { internalId }),
-      decisive,
-      preserveProblem: !!established && !confident,
-      evidence: describeMatchEvidence(type, record, method),
-    });
-  }
-  return lookup.save(observations, revision);
-}

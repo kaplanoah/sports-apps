@@ -2,7 +2,6 @@
 import { readNameLetters } from "./player-name.js";
 import {
   ReportedPlayers,
-  VendorGameIdentities,
   GameLead,
   Highlights,
   BasketballBoxScore,
@@ -343,39 +342,6 @@ export const readBackupGames = (backup, findTeam) =>
 
 const readGameNumberFacts = (gameNumber) =>
   Number.isInteger(gameNumber) && gameNumber > 0 ? { gameNumber } : {};
-
-function* listIdentityEvents(answers) {
-  for (const answer of answers) {
-    const events = answer?.events ?? [];
-    if (Array.isArray(events)) yield* events;
-    else yield events;
-  }
-}
-
-/** @param {any[]} answers @param {(id: string) => string | null} findTeam */
-export function readIdentityGames(answers, findTeam) {
-  const records = [];
-  let rejected = 0;
-  for (const event of listIdentityEvents(answers)) {
-    try {
-      const { competition, start, home, away } = readEspnEvent(event, () => ({}), findTeam);
-      records.push(
-        ...validateSportsData(VendorGameIdentities, [
-          {
-            id: event.id == null ? "" : String(event.id),
-            start,
-            home: home?.team ?? null,
-            away: away?.team ?? null,
-            ...readGameNumberFacts(competition.gameNumber),
-          },
-        ]),
-      );
-    } catch {
-      rejected += 1;
-    }
-  }
-  return { records, rejected };
-}
 
 const isNational = (broadcast) => broadcast.market === "national";
 const isLocal = (broadcast) => !isNational(broadcast);

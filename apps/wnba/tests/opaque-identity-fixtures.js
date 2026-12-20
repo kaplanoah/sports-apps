@@ -58,6 +58,3 @@ export const describeLedgerObservations = () => [
   ...OPAQUE_GAMES.flatMap((game) => describeRecordObservations("game", game)),
   ...describeRecordObservations("player", OPAQUE_PLAYER),
 ];
-
-export const describeEspnIdentities = () =>
-  OPAQUE_GAMES.map((game) => ({ id: game.espnId, ...game.facts }));
