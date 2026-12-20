@@ -1,7 +1,6 @@
 import "../../../tests/eastern-time-zone.js";
 import test from "node:test";
 import assert from "node:assert/strict";
-import { readFileSync } from "node:fs";
 import {
   createSearchContext,
   createSearchDictionary,
@@ -20,10 +19,6 @@ import { listSearchPages } from "../page/js/search-pages.js";
 import { createSearchTerms, readSearchGame } from "../page/js/search-terms.js";
 import { AFTERNOON_NOW, readAfternoonSeason, readWholeSeason } from "./season-fixtures.js";
 import { readPlayerIndex } from "./player-fixtures.js";
-
-/** @param {string} name */
-const loadFixture = (name) =>
-  JSON.parse(readFileSync(`${import.meta.dirname}/fixtures/${name}.json`, "utf8"));
 
 // The season on the afternoon of September 30, with its whole schedule from the next day's
 // recording, and every team's roster on October 13.
