@@ -324,9 +324,19 @@ test.describe("with reduced motion", () => {
       return season;
     });
     await expect(page.locator("#seasonGames .day-cell")).toHaveCount(cellCount + 3);
+    const view = page.locator("#seasonGames");
+    // The page places the list as the view gets its size back, in its own observer, which runs
+    // before this one since it was made first.
+    await view.evaluate((element) =>
+      new ResizeObserver((_entries, observer) => {
+        if (!element.clientWidth) return;
+        element.setAttribute("data-shown-again", "");
+        observer.disconnect();
+      }).observe(element),
+    );
     await page.getByRole("tab", { name: "Games" }).click();
 
-    await expect(page.locator("#seasonGames .day-list")).toBeVisible();
+    await expect(view).toHaveAttribute("data-shown-again");
     expect(await readStripLeft()).toBe(swiped);
   });
 
