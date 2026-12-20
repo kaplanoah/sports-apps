@@ -72,6 +72,55 @@ function findIdentityCandidate(type, record, uniqueNatives, uniqueRecords) {
 }
 
 /**
+ * The one native record a vendor's record confidently matches, with how, or null when none or
+ * more than one does, or another of the vendor's records matches it as well.
+ * @param {"game" | "player"} type
+ * @param {any} record the vendor's record
+ * @param {any[]} natives
+ * @param {any[]} records every record the vendor's batch holds
+ */
+export function findConfidentMatch(type, record, natives, records) {
+  const { candidate, confident, decisive, numbered } = findIdentityCandidate(
+    type,
+    record,
+    natives,
+    records,
+  );
+  return confident ? { candidate, decisive, numbered } : null;
+}
+
+/**
+ * The evidence a match of a vendor's record keeps, by its method.
+ * @param {"game" | "player"} type
+ * @param {any} record
+ * @param {string} method
+ */
+export const describeMatchEvidence = (type, record, method) => ({
+  method,
+  ...(type === "game"
+    ? {
+        away: record.away,
+        home: record.home,
+        day: readIdentityDay(record),
+        gameNumber: record.gameNumber ?? null,
+      }
+    : {
+        name: readPlayerName(record),
+        team: record.team ?? null,
+        number: record.number ?? null,
+        birthdate: record.birthdate ?? null,
+      }),
+});
+
+/**
+ * How a confident match was made.
+ * @param {"game" | "player"} type
+ * @param {boolean} numbered
+ */
+export const nameMatchMethod = (type, numbered) =>
+  type === "player" ? "player-facts" : numbered ? "game-number" : "teams-day";
+
+/**
  * Match normalized records, retaining established identities when schedules or rosters change.
  * @param {ReturnType<typeof import("./identity.js").createIdentityLookup>} lookup
  * @param {{ type: "game" | "player", vendor: string, natives: any[], records: any[], offset?: number, limit?: number, factsRevision?: string | null }} batch
@@ -115,14 +164,7 @@ export async function reconcileIdentities(
       });
       continue;
     }
-    const method =
-      established && !decisive
-        ? "existing-id"
-        : type === "player"
-          ? "player-facts"
-          : numbered
-            ? "game-number"
-            : "teams-day";
+    const method = established && !decisive ? "existing-id" : nameMatchMethod(type, numbered);
     observations.push({
       type,
       vendor,
@@ -130,22 +172,7 @@ export async function reconcileIdentities(
       ...(internalId && { internalId }),
       decisive,
       preserveProblem: !!established && !confident,
-      evidence: {
-        method,
-        ...(type === "game"
-          ? {
-              away: record.away,
-              home: record.home,
-              day: readIdentityDay(record),
-              gameNumber: record.gameNumber ?? null,
-            }
-          : {
-              name: readPlayerName(record),
-              team: record.team ?? null,
-              number: record.number ?? null,
-              birthdate: record.birthdate ?? null,
-            }),
-      },
+      evidence: describeMatchEvidence(type, record, method),
     });
   }
   return lookup.save(observations, revision);

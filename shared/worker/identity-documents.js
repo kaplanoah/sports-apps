@@ -61,6 +61,8 @@ const hasIdentifier = (value) =>
  *   without it, each store follows the mode it keeps, "vendor" until it keeps another
  * @property {"vendor" | "internal"} [storeIdMode] the ID mode each store moves its records to,
  *   once the ledger covers them, for a league whose stores began on the league's IDs
+ * @property {string[]} [formerVendors] vendors the league once named its records by, whose
+ *   associations still register the records from then, and whose IDs still resolve
  * @property {string[]} gameFactFields
  * @property {(record: any, season: number | null) => object} readGameFacts
  * @property {(id: string) => object} readSeriesFacts
@@ -82,6 +84,7 @@ export function createIdentityDocuments(storage, policy, now = Date.now) {
     (policy.nativeIdMode ?? (await reader.get(nameIdentityModeKey(policy.league)))) === "internal";
   const lookup = createIdentityLookup(storage, policy.league, {
     readNativeVendor: async (reader) => ((await isInternalMode(reader)) ? policy.vendor : null),
+    formerVendors: policy.formerVendors,
   });
   const nameExistingIds = (observations) =>
     observations.map((observation) => ({
@@ -666,7 +669,7 @@ export function createIdentityDocuments(storage, policy, now = Date.now) {
     backfill: backfill.backfill,
     backfillWhenDue: backfill.backfillWhenDue,
     lookup,
-    recordIds: createRecordIds(lookup, policy.vendor),
+    recordIds: createRecordIds(lookup, policy.vendor, policy.formerVendors),
     readStatus,
     migrateStoreIds: moveStoreIds,
   };

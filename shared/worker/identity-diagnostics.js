@@ -54,12 +54,11 @@ function classifyProblemReason(problem, evidence) {
   return record ? "unclassified" : "evidence_unavailable";
 }
 
-function groupProblems(problems, evidence, vendor) {
+function groupProblems(problems, evidence, vendors) {
   const groups = new Map();
   for (const problem of problems) {
     const group = {
-      vendor:
-        problem.vendor === vendor || problem.vendor === ESPN_VENDOR ? problem.vendor : "other",
+      vendor: vendors.includes(problem.vendor) ? problem.vendor : "other",
       type: IDENTITY_TYPES.includes(problem.type) ? problem.type : "other",
       problem: problem.problem ?? "other",
       reason: classifyProblemReason(problem, evidence),
@@ -85,10 +84,11 @@ async function readProblemEvidence(storage, policy, problems) {
  * @param {import("./identity-documents.js").IdentityPolicy} policy
  */
 export async function readIdentityDiagnosis(storage, policy) {
+  const vendors = [policy.vendor, ...(policy.formerVendors ?? []), ESPN_VENDOR];
   try {
     const { problems, truncated } = await createIdentityLookup(storage, policy.league).readProblems(
       PROBLEM_LIMIT,
-      [policy.vendor, ESPN_VENDOR],
+      vendors,
     );
     const evidence = await readProblemEvidence(storage, policy, problems);
     return {
@@ -96,7 +96,7 @@ export async function readIdentityDiagnosis(storage, policy) {
       sampled: problems.length,
       truncated,
       evidenceTruncated: !!evidence?.limited,
-      groups: groupProblems(problems, evidence, policy.vendor),
+      groups: groupProblems(problems, evidence, vendors),
     };
   } catch {
     return { available: false };

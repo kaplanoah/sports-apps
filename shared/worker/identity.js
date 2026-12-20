@@ -10,7 +10,12 @@ import {
 } from "./sports-schema.js";
 import { isSameJson } from "../page/compare.js";
 import { isMintedId, isRecordType, nameMintedId } from "../page/store-path.js";
-import { nameIdentityGameGroup } from "./identity-matching.js";
+import {
+  describeMatchEvidence,
+  findConfidentMatch,
+  nameIdentityGameGroup,
+  nameMatchMethod,
+} from "./identity-matching.js";
 import { readPlayerName } from "./player-name.js";
 import { hashTextInFull } from "./hash-text.js";
 
@@ -313,20 +318,30 @@ function hasCoherentAssociation(
   );
 }
 
-async function readRegisteredEntry(transaction, league, type, vendor, internalId) {
+/**
+ * The ledger's entry for a record, while one of the vendors holds a coherent association with it,
+ * or null.
+ * @param {any} transaction @param {string} league @param {"game" | "player"} type
+ * @param {string[]} vendors @param {string} internalId
+ */
+async function readRegisteredEntry(transaction, league, type, vendors, internalId) {
   const entry = await transaction.get(nameEntityKey(league, type, internalId));
-  const vendorId = entry?.vendors?.[vendor];
-  const association = vendorId
-    ? await transaction.get(nameVendorKey(league, type, vendor, vendorId))
-    : null;
-  return hasCoherentAssociation(entry, association, { league, type, vendor, vendorId, internalId })
-    ? entry
-    : null;
+  for (const vendor of vendors) {
+    const vendorId = entry?.vendors?.[vendor];
+    const association = vendorId
+      ? await transaction.get(nameVendorKey(league, type, vendor, vendorId))
+      : null;
+    if (
+      hasCoherentAssociation(entry, association, { league, type, vendor, vendorId, internalId })
+    )
+      return entry;
+  }
+  return null;
 }
 
-async function updateRegisteredFacts(transaction, league, update) {
-  const { type, vendor, internalId } = update;
-  if (!(await readRegisteredEntry(transaction, league, type, vendor, internalId)))
+async function updateRegisteredFacts(transaction, league, update, vendors) {
+  const { type, internalId } = update;
+  if (!(await readRegisteredEntry(transaction, league, type, vendors, internalId)))
     return { internalId, missing: true, created: false, addedFacts: [] };
   const saved = await ensureEntity(transaction, league, update);
   return { internalId, missing: false, created: saved.created, addedFacts: saved.addedFacts };
@@ -383,31 +398,66 @@ async function readEligibleAssociation(transaction, league, type, vendor, vendor
  * The storage transaction owns lookup and creation, including collision checks and reconciliation.
  * @param {any} storage Durable Object storage
  * @param {string} league
- * @param {{ readNativeVendor?: (reader: any) => Promise<string | null> }} [options] the vendor
- *   whose IDs a record is minted beside, read in each transaction that registers one
+ * @param {object} [options]
+ * @param {(reader: any) => Promise<string | null>} [options.readNativeVendor] the vendor whose IDs
+ *   a record is minted beside, read in each transaction that registers one
+ * @param {string[]} [options.formerVendors] vendors the league once named its records by, whose
+ *   associations still register the records from then, and whose IDs still resolve
  */
 export function createIdentityLookup(
   storage,
   league,
-  { readNativeVendor = async () => null } = {},
+  { readNativeVendor = async () => null, formerVendors = [] } = {},
 ) {
   /**
-   * The internal ID the native vendor's ID names, minting one the ledger hasn't seen and saving
-   * its association, in the caller's transaction.
+   * The records in a native record's candidate group that a former vendor alone registers, which
+   * it may turn out to be, with their facts, leaving out those the batch already named.
+   * @param {any} transaction @param {"game" | "player"} type @param {string} nativeVendor
+   * @param {any} record the native record @param {Set<string>} named
+   */
+  async function listAdoptableIn(transaction, type, nativeVendor, record, named) {
+    const indexed = await transaction.list({
+      prefix: nameIdentityCandidatePrefix(league, type, record),
+    });
+    const adoptable = [];
+    for (const id of indexed.values()) {
+      const entry = named.has(id)
+        ? null
+        : await readRegisteredEntry(transaction, league, type, formerVendors, id);
+      if (entry && !entry.vendors[nativeVendor]) adoptable.push({ id, ...entry.facts });
+    }
+    return adoptable;
+  }
+
+  /**
+   * The internal ID the native vendor's ID names: the one its association names, else that of the
+   * one record a former vendor alone registers that it confidently matches, else one minted. Saves
+   * the association in the caller's transaction.
    * @param {any} transaction
    * @param {{ type: "game" | "player", vendor: string, vendorId: string, facts?: object }} asked
    *   the native vendor's record
+   * @param {any[]} batch every record of the batch, by its native ID and facts
+   * @param {Set<string>} named the internal IDs the batch already named
    */
-  async function discoverNativeIn(transaction, asked) {
+  async function discoverNativeIn(transaction, asked, batch, named) {
     const previous = await transaction.get(
       nameVendorKey(league, asked.type, asked.vendor, asked.vendorId),
     );
     if (previous) return previous.internalId;
-    let internalId;
-    do {
-      internalId = mintIdentityId(asked.type);
-    } while (await transaction.get(nameEntityKey(league, asked.type, internalId)));
-    const observation = { ...asked, internalId, evidence: { method: "discovery" } };
+    const record = { id: asked.vendorId, ...asked.facts };
+    const adoptable = formerVendors.length
+      ? await listAdoptableIn(transaction, asked.type, asked.vendor, record, named)
+      : [];
+    const match = findConfidentMatch(asked.type, record, adoptable, batch);
+    let internalId = match ? String(match.candidate.id) : null;
+    while (internalId === null) {
+      const minted = mintIdentityId(asked.type);
+      if (!(await transaction.get(nameEntityKey(league, asked.type, minted)))) internalId = minted;
+    }
+    const evidence = match
+      ? describeMatchEvidence(asked.type, record, nameMatchMethod(asked.type, match.numbered))
+      : { method: "discovery" };
+    const observation = { ...asked, internalId, evidence };
     validateSportsData(IdentityObservation, observation);
     await saveAssociation(transaction, league, observation, asked.vendor);
     return internalId;
@@ -483,7 +533,13 @@ export function createIdentityLookup(
     recordRegistrationCheck: (type, vendor, internalId, source) =>
       storage.transaction(async (transaction) => {
         const registered =
-          (await readRegisteredEntry(transaction, league, type, vendor, internalId)) !== null;
+          (await readRegisteredEntry(
+            transaction,
+            league,
+            type,
+            [vendor, ...formerVendors],
+            internalId,
+          )) !== null;
         const missing = registered ? 0 : 1;
         await saveIdentitySourceProblems(
           transaction,
@@ -502,7 +558,10 @@ export function createIdentityLookup(
         const results = [];
         const entries = [];
         for (const update of updates) {
-          const result = await updateRegisteredFacts(transaction, league, update);
+          const result = await updateRegisteredFacts(transaction, league, update, [
+            update.vendor,
+            ...formerVendors,
+          ]);
           results.push(result);
           if (!result.missing)
             entries.push(
@@ -536,8 +595,9 @@ export function createIdentityLookup(
     },
     /**
      * The ID the store keeps each of the league's records under, by the ID mode it holds: the
-     * league's own while it keeps the league's IDs, and otherwise its ID in the ledger, minted as
-     * the ledger first sees it. One transaction reads the mode and names the whole batch, so a
+     * league's own while it keeps the league's IDs, and otherwise its ID in the ledger, taken as
+     * the ledger first sees it from the record a former vendor named that it confidently matches,
+     * or else minted. One transaction reads the mode and names the whole batch, so a
      * switch never splits one, and an empty batch opens none.
      * @param {"game" | "player"} type
      * @param {{ vendorId: string, facts?: object }[]} records
@@ -548,10 +608,16 @@ export function createIdentityLookup(
       return storage.transaction(async (transaction) => {
         const nativeVendor = await readNativeVendor(transaction);
         const ids = new Map();
+        if (!nativeVendor) {
+          for (const { vendorId } of records) ids.set(vendorId, vendorId);
+          return ids;
+        }
+        const batch = records.map(({ vendorId, facts }) => ({ id: vendorId, ...facts }));
         for (const { vendorId, facts } of records) {
           if (ids.has(vendorId)) continue;
-          const asked = nativeVendor && { type, vendor: nativeVendor, vendorId, facts };
-          ids.set(vendorId, asked ? await discoverNativeIn(transaction, asked) : vendorId);
+          const asked = { type, vendor: nativeVendor, vendorId, facts };
+          const named = new Set(ids.values());
+          ids.set(vendorId, await discoverNativeIn(transaction, asked, batch, named));
         }
         return ids;
       });
@@ -691,10 +757,18 @@ const nameUnlistedLeagueId = (type, id) => (isMintedId(type, id) ? null : id);
  * with take the IDs the store keeps them under.
  * @param {ReturnType<typeof createIdentityLookup>} lookup
  * @param {string} leagueVendor the league's own vendor
+ * @param {string[]} [formerVendors] vendors the league once named its records by, whose IDs still
+ *   resolve
  */
-export const createRecordIds = (lookup, leagueVendor) => ({
+export const createRecordIds = (lookup, leagueVendor, formerVendors = []) => ({
   /** @param {"game" | "player"} type @param {string} id */
-  resolve: async (type, id) => (await lookup.resolve(type, leagueVendor, id)) ?? id,
+  async resolve(type, id) {
+    for (const vendor of [leagueVendor, ...formerVendors]) {
+      const internalId = await lookup.resolve(type, vendor, id);
+      if (internalId !== null) return internalId;
+    }
+    return id;
+  },
   /**
    * The league's ID for a record, or null when the league doesn't name it.
    * @param {"game" | "player"} type @param {string} id
