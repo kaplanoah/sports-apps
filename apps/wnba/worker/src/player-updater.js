@@ -166,6 +166,14 @@ const countFinals = (schedule) =>
     : null;
 
 /**
+ * Every player's totals in a season before its first regular-season game ends: none, which ESPN
+ * answers with no list at all.
+ * @param {number} season
+ * @returns {EspnPlayerStatsAnswer}
+ */
+const describeNoTotals = (season) => ({ season, pages: 0, players: [] });
+
+/**
  * Throws unless an answer of ESPN's lists the season it was asked for.
  * @param {{ season: number | null }} answer
  * @param {number} season
@@ -231,6 +239,17 @@ const listSettledRosters = (series, keptRosters) => {
   const isOver = series !== null && isPlayoffsOver(series);
   return keptRosters.map((roster) => isOver && !!roster);
 };
+
+/**
+ * Each team's ESPN roster to save. One that lists no one, as ESPN's does in the off-season, stands
+ * only for a team the store keeps no roster of, so it never empties one the store keeps.
+ * @param {(EspnRosterAnswer | null)[]} espnRosters by team, in `TEAM_KEYS` order
+ * @param {(any | null)[]} keptRosters by team, in `TEAM_KEYS` order
+ */
+const listRostersToSave = (espnRosters, keptRosters) =>
+  espnRosters.map((roster, index) =>
+    roster?.players.length || !keptRosters[index] ? roster : null,
+  );
 
 /**
  * Each first season the store keeps for a player, from the rosters it keeps, by the store's id.
@@ -307,14 +326,14 @@ function createStoreUpdate(historyOnly = false) {
     }).catch(() => null);
 
   /**
-   * A team's roster for the season as ESPN answers it, or null when it hasn't, or lists no one.
+   * A team's roster for the season as ESPN answers it, or null when it hasn't.
    * @param {RunContext} context
    * @param {number} season
    * @param {string} team
    * @returns {Promise<EspnRosterAnswer | null>}
    */
-  async function readRoster(context, season, team) {
-    const roster = await readJobFeed(context, readKeeper(), {
+  const readRoster = (context, season, team) =>
+    readJobFeed(context, readKeeper(), {
       name: "roster",
       key: nameEspnRosterRequest(team, season),
       label: `${season}'s ${team} roster`,
@@ -326,8 +345,6 @@ function createStoreUpdate(historyOnly = false) {
           season,
         ),
     }).catch(() => null);
-    return roster?.players.length ? roster : null;
-  }
 
   /**
    * Who ESPN lists as out on each team today, and why, or no one when ESPN hasn't answered.
@@ -516,16 +533,18 @@ function createStoreUpdate(historyOnly = false) {
     const isCurrent = series !== null;
     const keptRosters = await readKeptRosters(context, season);
     const settled = listSettledRosters(series, keptRosters);
-    const [stats, espnRosters, outPlayers, games] = await Promise.all([
-      readTotals(reads, season),
+    const games = await listStoredGames(context.docs.read, season);
+    const isBeforeFirstFinal = isCurrent && !countSeasonGames(games);
+    const [stats, answers, outPlayers] = await Promise.all([
+      isBeforeFirstFinal ? describeNoTotals(season) : readTotals(reads, season),
       Promise.all(
         TEAM_KEYS.map((team, index) =>
           isCurrent && !settled[index] ? readRoster(reads, season, team) : null,
         ),
       ),
       isCurrent ? readOutFeeds(reads, series) : TEAM_KEYS.map(() => NO_ONE_OUT),
-      listStoredGames(context.docs.read, season),
     ]);
+    const espnRosters = listRostersToSave(answers, keptRosters);
     const boxScores = await readBoxScores(context, games);
     const answeredRosters = TEAM_KEYS.flatMap((team, index) => {
       const roster = espnRosters[index];

@@ -936,6 +936,35 @@ test("totals ESPN hasn't answered leave the rosters saved, and the sheets saying
   assert.equal(player.body.error.code, "not_ready");
 });
 
+test("a season whose first game is yet to end has no one's totals, unasked of ESPN, so a player's sheet opens", async () => {
+  const answers = listFullAnswers();
+  delete answers[nameEspnStatsRequest(2026, 1)];
+  const scheduled = FINALS.map((final) => ({ ...final.game, state: "scheduled" }));
+  const { docs, espn, feedFailures, runJob } = createRun({
+    answers,
+    docs: { "schedules/2026": { year: 2026, games: scheduled } },
+  });
+  await runJob();
+
+  assert.ok(!espn.requests.includes(nameEspnStatsRequest(2026, 1)));
+  assert.ok(docs.stored.get(nameRanksKey(2026)));
+  assert.deepEqual(feedFailures.at(-1) ?? {}, {});
+  assert.equal((await askForPlayer(`id=${STEWART}&team=NYL&season=2026`, docs)).status, 200);
+});
+
+test("an ESPN roster that lists no one saves the team's roster as empty where the store keeps none, so the season's list of players saves", async () => {
+  const { docs, runJob } = createRun({
+    answers: listPlayerAnswers(),
+    docs: { [nameRosterKey(2026, "CON")]: null },
+  });
+  await runJob();
+
+  assert.deepEqual(docs.stored.get(nameRosterKey(2026, "CON")).players, []);
+  assert.equal((await askForRoster("team=CON&season=2026", docs)).status, 200);
+  assert.deepEqual(listIndexed(docs.stored.get(namePlayerIndexKey(2026)), "CON"), []);
+  assert.equal(listIndexed(docs.stored.get(namePlayerIndexKey(2026)), "NYL").length, 15);
+});
+
 test("totals ESPN answers for another season are turned away", async () => {
   const answers = listFullAnswers();
   answers[nameEspnStatsRequest(2026, 1)] = ESPN_TOTALS.totals[2025];

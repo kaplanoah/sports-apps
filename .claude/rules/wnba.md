@@ -27,6 +27,7 @@ paths:
   - The roster (`worker/src/roster.js`, `season-averages.js`, `page/js/roster-section.js`, and `roster-view.js`):
     - Each team's roster for the current season comes from ESPN's (`worker/src/adapters/espn-roster.js`), read every few hours until the finals are decided, since ESPN's then lists the next season's players.
     - ESPN keeps no roster of a past season, so a past season keeps the rosters the store saved for it.
+    - A roster ESPN answers with no one on it, as it does for a team in the off-season, leaves the roster the store saved, or saves an empty one where the store has none, so the season's list of players saves.
     - It shows each player's averages.
     - With ESPN's injury report, it marks each player who is out, only while the team still plays (see Injuries below).
     - The store keeps the averages apart from the season, worked out once for the Roster, the leaders, and her sheet.
@@ -38,7 +39,7 @@ paths:
     - It shows her last game and her points in each playoff game, from every player's game logs.
     - It shows her regular season's averages, ranked among the players who meet the WNBA's rule for its leaders, from every player's totals.
   - The store keeps the game logs and the totals (`worker/src/player-updater.js`):
-    - The totals come from ESPN's whole-league statistics, read as a game ends.
+    - The totals come from ESPN's whole-league statistics, read as a game ends. Before the current season's first regular-season final, the store saves no one's totals without asking ESPN, whose answer then lists no one.
     - The game logs, and the finals that went to overtime, come from the box scores the store keeps for each final, so her last game reads as its game sheet does.
     - It keeps both for the current season and each one it keeps from before. Past seasons fill a little at a time after live work and reminders, newest season first. An unfilled sheet says Not available yet.
     - Live runs report in `players/status`. Historical runs report only when active in `players-history/status`.
