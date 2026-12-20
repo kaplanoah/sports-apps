@@ -1,4 +1,3 @@
-import { PLAYER_JOB } from "./player-updater.js";
 import { createEspnGameReader, GAME_PARAMETERS } from "./adapters/lead.js";
 import { createDetailReads } from "../../../../shared/worker/detail-reads.js";
 import { createBoxScoreServer } from "./box-score.js";
@@ -34,8 +33,7 @@ export const DETAIL_READS = {
   },
   "/player": {
     parameters: ["id", "team", "season"],
-    read: (services, url) =>
-      services.player.servePlayer(url, services.docs.read, services.countRead),
+    read: (services, url) => services.player.servePlayer(url, services.docs.read),
     ids: { id: "player" },
   },
   "/preview": {
@@ -49,26 +47,16 @@ export const DETAIL_READS = {
 };
 
 /** @param {import("../../../../shared/worker/season-store.js").DetailContext} context */
-export function createReadDetail({
-  docs,
-  fetchImpl,
-  now,
-  storage,
-  countLeagueRead,
-  recordIds,
-  identityLookup,
-}) {
+export function createReadDetail({ docs, fetchImpl, now, storage, recordIds, identityLookup }) {
   const espnGames = createEspnGameReader({ fetchImpl, identityLookup });
-  const rosters = createRosterServer({ recordIds, fetchImpl, now });
   const services = {
     docs,
-    rosters,
+    rosters: createRosterServer({ now }),
     boxScore: createBoxScoreServer({ recordIds, fetchImpl, espnGames }),
     highlights: createHighlightsServer({ fetchImpl, espnGames }),
     lead: createLeadServer({ fetchImpl, espnGames }),
-    player: createPlayerServer({ recordIds, fetchImpl, now, loadRoster: rosters.loadRoster }),
+    player: createPlayerServer({ now }),
     preview: createPreviewServer({ fetchImpl, now }),
-    countRead: () => countLeagueRead(PLAYER_JOB),
   };
   return createDetailReads(DETAIL_READS, { storage, now, docs, services, recordIds });
 }

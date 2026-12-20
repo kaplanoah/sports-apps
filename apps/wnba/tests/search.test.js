@@ -1,7 +1,6 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
-import { LEAGUE_STORE_IDS } from "../../../shared/worker/basketball-season.js";
 import {
   createSearchContext,
   createSearchDictionary,
@@ -449,23 +448,37 @@ test("each place search opens is listed by its search, and each game by a search
 });
 
 // The afternoon's season with where ESPN listed each game, and which finals went to overtime, from
-// the season's recorded team logs.
+// the last period of every final of the season on ESPN's scoreboards.
 const ESPN_SCOREBOARD = JSON.parse(
   readFileSync(`${import.meta.dirname}/fixtures/2026-10-02-espn-scoreboard.json`, "utf8"),
 );
-const PLAYERS = JSON.parse(
-  readFileSync(`${import.meta.dirname}/fixtures/2026-10-06-players.json`, "utf8"),
+const ESPN_PERIODS = JSON.parse(
+  readFileSync(`${import.meta.dirname}/fixtures/2026-12-20-espn-periods.json`, "utf8"),
 );
 const LISTED = buildSnapshot(
   { ...AFTERNOON.responses, networks: Object.values(ESPN_SCOREBOARD.answers) },
   { season: 2026, now: NOW },
 );
 const LISTED_GAMES = listSeasonGames(LISTED, { games: SCHEDULE });
-const OVERTIMES = describeOvertimes(
-  2026,
-  [PLAYERS.teamGames["2026:Regular Season"], PLAYERS.teamGames["2026:Playoffs"]],
-  LEAGUE_STORE_IDS,
-).games;
+
+/** @param {{ start: string | null, away: string | null, home: string | null }} game */
+const nameMeeting = ({ start, away, home }) => `${Date.parse(start ?? "")} ${away} ${home}`;
+
+/** The box score the store keeps for each of the listed season's finals, as far as its last period. */
+function listFinalBoxScores() {
+  const periods = new Map(
+    ESPN_PERIODS.finals.map((/** @type {any} */ final) => [nameMeeting(final), final.period]),
+  );
+  return new Map(
+    LISTED_GAMES.flatMap((game) => {
+      const period = periods.get(
+        nameMeeting({ start: game.start, away: game.away.team, home: game.home.team }),
+      );
+      return period ? [[game.id, { state: "final", period }]] : [];
+    }),
+  );
+}
+const OVERTIMES = describeOvertimes(2026, LISTED_GAMES, listFinalBoxScores()).games;
 const LISTED_TERMS = createSearchTerms({ games: LISTED_GAMES, standings: LISTED.standings });
 const LISTED_CONTEXT = createSearchContext({
   terms: LISTED_TERMS,
@@ -497,8 +510,9 @@ test("a channel finds the games ESPN lists on it, by any name fans call it", () 
   assert.deepEqual(searchListed("Prime").games, ["2026-09-27 WAS at ATL", "2026-09-29 LVA at IND"]);
 });
 
-test("overtime finds the finals the season's team logs say went past 40 minutes", () => {
+test("overtime finds the finals whose box scores end past the fourth quarter", () => {
   const { games, line } = searchListed("overtime");
+  assert.equal(games.length, 12);
   assert.equal(games.length, Object.keys(OVERTIMES).length);
   assert.equal(line, `Overtime | ${games.length} games`);
   assert.ok(searchListed("Liberty OT").games.length < games.length);

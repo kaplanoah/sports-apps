@@ -9,6 +9,7 @@ import {
   EspnGameState,
   EspnSeasonGame,
   EspnRoster,
+  EspnPlayerStats,
   GameListing,
   validateSportsData,
 } from "./sports-schema.js";
@@ -511,18 +512,110 @@ const describeEspnRosterPlayer = (athlete) => ({
   position: athlete.position?.abbreviation || null,
   inches: athlete.height || null,
   birthday: athlete.dateOfBirth?.slice(0, 10) ?? null,
+  college: athlete.college?.name || null,
+  country: athlete.birthPlace?.country || athlete.citizenship || null,
+  seasonsPlayed: athlete.experience?.years ?? null,
 });
 
 /**
- * A team's roster as ESPN answers it, trimmed to its head coach and each player's ESPN id, names,
- * number, position, height in inches, and birthday. An answer that lists no one holds no roster.
+ * A team's roster as ESPN answers it, trimmed to the season it lists, its head coach, and each
+ * player's ESPN id, names, number, position, height in inches, birthday, college, country, and
+ * how many seasons she has played. An answer that lists no one holds no roster.
  * @param {any} answer
  */
 export const readEspnRoster = (answer) =>
   validateSportsData(EspnRoster, {
+    season: answer?.season?.year ?? null,
     coach: nameEspnCoach(answer?.coach?.[0]),
     players: Array.isArray(answer?.athletes) ? answer.athletes.map(describeEspnRosterPlayer) : null,
   });
+
+const ESPN_STATISTICS = "https://site.web.api.espn.com/apis/common/v3/sports";
+const STATISTICS_PAGE_SIZE = 500;
+
+/**
+ * The address of a page of every player's regular-season averages in a season.
+ * @param {string} sport
+ * @param {number} season
+ * @param {number} page counted from 1
+ */
+export const nameEspnPlayerStatsRequest = (sport, season, page) =>
+  `${ESPN_STATISTICS}/${sport}/statistics/byathlete?isqualified=false&limit=${STATISTICS_PAGE_SIZE}&page=${page}&season=${season}&seasontype=2`;
+
+/**
+ * Reads one of a player's values by its category and name, as the answer's own list of each
+ * category's names orders them. A value the answer doesn't name reads as NaN, which no count takes.
+ * @param {any} entry one of the answer's athletes
+ * @param {Map<string, string[]>} names
+ */
+const createStatReader = (entry, names) => (category, name) => {
+  const values = entry.categories?.find(
+    (/** @type {any} */ each) => each.name === category,
+  )?.values;
+  const place = names.get(category)?.indexOf(name) ?? -1;
+  return place < 0 ? NaN : Number(values?.[place] ?? 0);
+};
+
+/**
+ * A player's season from ESPN's averages: her games, minutes, and points as ESPN counts them, and
+ * every other count as her average over her games.
+ * @param {any} entry
+ * @param {Map<string, string[]>} names
+ */
+function describeEspnPlayerStats(entry, names) {
+  const read = createStatReader(entry, names);
+  const games = read("general", "gamesPlayed");
+  /** @param {string} category @param {string} name */
+  const count = (category, name) => Math.round(read(category, name) * games);
+  return {
+    id: String(entry.athlete?.id),
+    firstName: entry.athlete?.firstName ?? "",
+    lastName: entry.athlete?.lastName ?? "",
+    displayName: entry.athlete?.displayName,
+    team: entry.athlete?.teamId == null ? null : String(entry.athlete.teamId),
+    games,
+    minutes: Math.round(read("general", "avgMinutes") * games * 10) / 10,
+    points: read("offensive", "points"),
+    rebounds: count("general", "avgRebounds"),
+    assists: count("offensive", "avgAssists"),
+    steals: count("defensive", "avgSteals"),
+    blocks: count("defensive", "avgBlocks"),
+    turnovers: count("offensive", "avgTurnovers"),
+    fieldGoals: [
+      count("offensive", "avgFieldGoalsMade"),
+      count("offensive", "avgFieldGoalsAttempted"),
+    ],
+    threePointers: [
+      count("offensive", "avgThreePointFieldGoalsMade"),
+      count("offensive", "avgThreePointFieldGoalsAttempted"),
+    ],
+    freeThrows: [
+      count("offensive", "avgFreeThrowsMade"),
+      count("offensive", "avgFreeThrowsAttempted"),
+    ],
+  };
+}
+
+/**
+ * A page of ESPN's statistics: the season it lists, how many pages list it, and each player's
+ * season on this one.
+ * @param {any} answer
+ */
+export function readEspnPlayerStats(answer) {
+  const names = new Map(
+    (answer?.categories ?? []).map((/** @type {any} */ category) => [
+      category.name,
+      category.names,
+    ]),
+  );
+  return validateSportsData(EspnPlayerStats, {
+    season: answer?.requestedSeason?.year ?? null,
+    pages: answer?.pagination?.pages,
+    players: (answer?.athletes ?? []).map((/** @type {any} */ entry) =>
+      describeEspnPlayerStats(entry, names),
+    ),
+  });
+}
 
 /** @param {number} period */
 const measurePeriod = (period, rules) =>

@@ -266,31 +266,46 @@ function renderLastGame({ lastGame: game, regularSeason }, now) {
       }
     </tbody>
   </table>`;
-  const shooting = joinWithSeparator([
-    renderCount(`${game.fieldGoalsMade}-${game.fieldGoalsAttempted}`, "FG"),
-    renderCount(`${game.threesMade}-${game.threesAttempted}`, "3PT"),
-    renderCount(`${game.freeThrowsMade}-${game.freeThrowsAttempted}`, "FT"),
-  ]);
-  const defense = joinWithSeparator([
-    renderCount(game.steals, "STL"),
-    renderCount(game.blocks, "BLK"),
-  ]);
+  const lines = renderGameLines(game);
+  return renderSheetPart(
+    "Last game",
+    html`<div class="player-last-game">
+      ${table}${lines && html`<div class="player-lines">${lines}</div>`}
+    </div>`,
+    describeLastGame(game, now),
+  );
+}
+
+/**
+ * How she shot, what she took away, and what she gave away in a game, each only where her line
+ * in its box score counts it, or false where it counts none of them.
+ * @param {NonNullable<Player["lastGame"]>} game
+ */
+function renderGameLines(game) {
+  const shooting =
+    game.fieldGoalsMade != null &&
+    renderTeamDetail(
+      "Shooting",
+      joinWithSeparator([
+        renderCount(`${game.fieldGoalsMade}-${game.fieldGoalsAttempted}`, "FG"),
+        renderCount(`${game.threesMade}-${game.threesAttempted}`, "3PT"),
+        renderCount(`${game.freeThrowsMade}-${game.freeThrowsAttempted}`, "FT"),
+      ]),
+    );
+  const defense =
+    game.steals != null &&
+    renderTeamDetail(
+      "Defense",
+      joinWithSeparator([renderCount(game.steals, "STL"), renderCount(game.blocks, "BLK")]),
+    );
   const turnovers =
     game.turnovers != null &&
     renderTeamDetail(
       "Turnovers",
       html`<span class="player-count tabular">${game.turnovers}</span>`,
     );
-  return renderSheetPart(
-    "Last game",
-    html`<div class="player-last-game">
-      ${table}
-      <div class="player-lines">
-        ${renderTeamDetail("Shooting", shooting)}${renderTeamDetail("Defense", defense)}${turnovers}
-      </div>
-    </div>`,
-    describeLastGame(game, now),
-  );
+  const lines = [shooting, defense, turnovers].filter(Boolean);
+  return lines.length > 0 && html`${lines}`;
 }
 
 /**
