@@ -32,6 +32,7 @@
     "apps/mlb/tests/readings.test.js",
     "apps/mlb/tests/roster-updater.test.js",
     "apps/mlb/tests/roster-view.test.js",
+    "apps/mlb/tests/rotation-identity.test.js",
     "apps/mlb/tests/rotations.test.js",
     "apps/mlb/tests/runs-view.test.js",
     "apps/mlb/tests/search.test.js",
