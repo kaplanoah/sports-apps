@@ -4,6 +4,7 @@ import { readFileSync } from "node:fs";
 import { describeClubStarts, listClubStarterIds } from "../worker/src/adapters/rotations.js";
 import { SeasonStore } from "../worker/src/store.js";
 import { SeasonStore as WnbaStore } from "../../wnba/worker/src/store.js";
+import { IDENTITY_AUDIT_VERSION } from "../../../shared/worker/identity-backfill.js";
 import { createIdentityDocuments } from "../../../shared/worker/identity-documents.js";
 import { identityPolicy } from "../worker/src/identity-policy.js";
 import { nameIdentityModeKey } from "../../../shared/worker/identity.js";
@@ -176,7 +177,7 @@ for (const variant of ["shared", "WNBA"]) {
             ...identityPolicy,
             league: "example",
             vendor: "example",
-            auditVersion: undefined,
+            auditVersionOffset: undefined,
           });
     let identities = createIdentities();
     assert.equal((await identities.readStatus()).backfill.checkpoint.current, true);
@@ -203,7 +204,7 @@ test("MLB compatibility epoch restarts an old pass once and survives subsequent 
   assert.equal((await store.identities.readStatus()).backfill.checkpoint.current, false);
   await store.identities.backfill(store.docs);
   const pending = structuredClone(context.stored.get("identity:backfill"));
-  assert.equal(pending.version, 4);
+  assert.equal(pending.version, IDENTITY_AUDIT_VERSION + identityPolicy.auditVersionOffset);
   assert.ok(pending.pending.offset > 0);
   store = new SeasonStore(context.ctx, {}, OPTIONS);
   assert.equal((await store.identities.readStatus()).backfill.checkpoint.current, true);
@@ -221,7 +222,7 @@ test("MLB failed-source recovery retains its compatibility epoch", async () => {
   const context = createDurableObjectContext();
   context.stored.set(KEY, createRotation(30));
   context.stored.set("identity:backfill", {
-    version: 4,
+    version: IDENTITY_AUDIT_VERSION + identityPolicy.auditVersionOffset,
     complete: true,
     phase: "vendors",
     checkedDocuments: 999,
@@ -229,21 +230,24 @@ test("MLB failed-source recovery retains its compatibility epoch", async () => {
   context.stored.set(`identity:error:failed:${encodeURIComponent(KEY)}`, 1);
   const store = new SeasonStore(context.ctx, {}, OPTIONS);
   await store.identities.backfill(store.docs);
-  assert.equal(context.stored.get("identity:backfill").version, 4);
+  assert.equal(
+    context.stored.get("identity:backfill").version,
+    IDENTITY_AUDIT_VERSION + identityPolicy.auditVersionOffset,
+  );
   assert.equal(context.stored.get("identity:backfill").recoveryAttempt, 1);
   assert.equal((await store.identities.readStatus()).backfill.checkpoint.current, true);
   const recovered = await finishAudit(context);
   assert.equal((await recovered.identities.readStatus()).checks.verified, true);
 });
 
-test("an older league epoch cannot accept coverage older than the shared audit", async () => {
+test("a negative league epoch offset cannot accept coverage older than the shared audit", async () => {
   const context = createDurableObjectContext();
   context.stored.set("identity:backfill", { version: 2, complete: true, checkedDocuments: 42 });
   const identities = createIdentityDocuments(context.ctx.storage, {
     ...identityPolicy,
     league: "example",
     vendor: "example",
-    auditVersion: 2,
+    auditVersionOffset: -1,
   });
   assert.equal((await identities.readStatus()).backfill.checkpoint.current, false);
   await identities.backfillWhenDue({});

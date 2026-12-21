@@ -117,10 +117,7 @@ export function createIdentityBackfill(storage, options, now) {
     registerObservations,
   } = options;
 
-  const auditVersion = Math.max(
-    IDENTITY_AUDIT_VERSION,
-    policy?.auditVersion ?? IDENTITY_AUDIT_VERSION,
-  );
+  const auditVersion = IDENTITY_AUDIT_VERSION + Math.max(0, policy?.auditVersionOffset ?? 0);
 
   async function readCurrentProgress() {
     const previous = await storage.get(IDENTITY_BACKFILL_KEY);
