@@ -119,7 +119,7 @@ export function createIdentityBackfill(storage, options, now) {
 
   const auditVersion = Math.max(
     IDENTITY_AUDIT_VERSION,
-    policy.auditVersion ?? IDENTITY_AUDIT_VERSION,
+    policy?.auditVersion ?? IDENTITY_AUDIT_VERSION,
   );
 
   async function readCurrentProgress() {
