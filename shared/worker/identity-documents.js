@@ -62,6 +62,7 @@ const hasIdentifier = (value) =>
  * @property {"vendor" | "internal"} [storeIdMode] the ID mode each store moves its records to,
  *   once the ledger covers them, for a league whose stores began on the league's IDs
  * @property {(key: string, field: string) => "player" | "game" | null} [readChildType]
+ * @property {number} [auditVersion] the league's coverage epoch, never below the shared audit version
  * @property {string[]} gameFactFields
  * @property {(record: any, season: number | null) => object} readGameFacts
  * @property {(id: string) => object} readSeriesFacts

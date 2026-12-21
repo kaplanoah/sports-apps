@@ -4,6 +4,7 @@ import { readSeriesFacts } from "../../page/js/bracket-rules.js";
 export const identityPolicy = {
   league: "mlb",
   vendor: "mlb",
+  auditVersion: 4,
   readChildType: (key, field) =>
     key.startsWith("rotations/") && field === "games" ? "player" : null,
   gameFactFields: ["season", "round", "league"],

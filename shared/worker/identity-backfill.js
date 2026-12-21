@@ -22,7 +22,7 @@ import {
   readIdentitySourceRejections,
 } from "./identity.js";
 
-export const IDENTITY_AUDIT_VERSION = 4;
+export const IDENTITY_AUDIT_VERSION = 3;
 export const IDENTITY_WORK_PER_RUN = 20;
 export const IDENTITY_WORK_PER_DAY = 10_000;
 export const IDENTITY_WORK_INTERVAL_MS = 60_000;
@@ -33,8 +33,8 @@ const MAX_RETRY_MS = 60 * 60 * 1000;
 export const AUDIT_PHASES = { documents: "documents", facts: "facts", vendors: "vendors" };
 const AUDIT_STAGES = { native: "native", candidates: "candidates", vendor: "vendor", done: "done" };
 
-const createProgress = (coverageRevision = null) => ({
-  version: IDENTITY_AUDIT_VERSION,
+const createProgress = (coverageRevision = null, version = IDENTITY_AUDIT_VERSION) => ({
+  version,
   cursor: "",
   checkedDocuments: 0,
   complete: false,
@@ -117,14 +117,18 @@ export function createIdentityBackfill(storage, options, now) {
     registerObservations,
   } = options;
 
+  const auditVersion = Math.max(
+    IDENTITY_AUDIT_VERSION,
+    policy.auditVersion ?? IDENTITY_AUDIT_VERSION,
+  );
+
   async function readCurrentProgress() {
     const previous = await storage.get(IDENTITY_BACKFILL_KEY);
     const coverageRevision = (await storage.get(IDENTITY_COVERAGE_KEY)) ?? null;
     const progress =
-      previous?.version === IDENTITY_AUDIT_VERSION &&
-      (previous.coverageRevision ?? null) === coverageRevision
-        ? { ...createProgress(coverageRevision), ...structuredClone(previous) }
-        : createProgress(coverageRevision);
+      previous?.version === auditVersion && (previous.coverageRevision ?? null) === coverageRevision
+        ? { ...createProgress(coverageRevision, auditVersion), ...structuredClone(previous) }
+        : createProgress(coverageRevision, auditVersion);
     return { previous, progress };
   }
 
@@ -422,7 +426,7 @@ export function createIdentityBackfill(storage, options, now) {
     return {
       ...current,
       progress: {
-        ...createProgress(progress.coverageRevision),
+        ...createProgress(progress.coverageRevision, auditVersion),
         recoveryAttempt: (progress.recoveryAttempt ?? 0) + 1,
       },
     };
@@ -483,7 +487,7 @@ export function createIdentityBackfill(storage, options, now) {
     const progress = await storage.get(IDENTITY_BACKFILL_KEY);
     const coverageRevision = (await storage.get(IDENTITY_COVERAGE_KEY)) ?? null;
     const current =
-      progress?.version === IDENTITY_AUDIT_VERSION &&
+      progress?.version === auditVersion &&
       (progress?.coverageRevision ?? null) === coverageRevision;
     const complete = !!progress?.complete && current;
     const allowance = await storage.get(IDENTITY_WORK_KEY);
