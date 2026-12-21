@@ -61,6 +61,7 @@ const hasIdentifier = (value) =>
  *   without it, each store follows the mode it keeps, "vendor" until it keeps another
  * @property {"vendor" | "internal"} [storeIdMode] the ID mode each store moves its records to,
  *   once the ledger covers them, for a league whose stores began on the league's IDs
+ * @property {(key: string, field: string) => "player" | "game" | null} [readChildType]
  * @property {string[]} gameFactFields
  * @property {(record: any, season: number | null) => object} readGameFacts
  * @property {(id: string) => object} readSeriesFacts
@@ -303,11 +304,9 @@ export function createIdentityDocuments(storage, policy, now = Date.now) {
             ]),
           );
         } else {
-          const childKind = PLAYER_FIELDS.has(field)
-            ? "player"
-            : GAME_FIELDS.has(field)
-              ? "game"
-              : null;
+          const childKind =
+            policy.readChildType?.(key, field) ??
+            (PLAYER_FIELDS.has(field) ? "player" : GAME_FIELDS.has(field) ? "game" : null);
           expanded[field] = expandRecord(
             part,
             childKind,

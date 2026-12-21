@@ -22,7 +22,7 @@ import {
   readIdentitySourceRejections,
 } from "./identity.js";
 
-export const IDENTITY_AUDIT_VERSION = 3;
+export const IDENTITY_AUDIT_VERSION = 4;
 export const IDENTITY_WORK_PER_RUN = 20;
 export const IDENTITY_WORK_PER_DAY = 10_000;
 export const IDENTITY_WORK_INTERVAL_MS = 60_000;

@@ -1,0 +1,34 @@
+{
+  "dates": [
+    {
+      "games": [
+        {
+          "officialDate": "2026-09-29",
+          "status": {
+            "abstractGameState": "Final",
+            "codedGameState": "F",
+            "detailedState": "Final"
+          },
+          "teams": {
+            "away": {
+              "team": {
+                "id": 143
+              },
+              "probablePitcher": {
+                "id": 666200
+              }
+            },
+            "home": {
+              "team": {
+                "id": 144
+              },
+              "probablePitcher": {
+                "id": 519242
+              }
+            }
+          }
+        }
+      ]
+    }
+  ]
+}
