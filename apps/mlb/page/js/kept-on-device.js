@@ -8,8 +8,7 @@ import { watchNoteDismissals } from "#shared/updates.js";
  * @param {unknown} stored
  * @returns {Record<string, unknown>}
  */
-const readSeasons = (stored) =>
-  isPlainObject(stored) ? /** @type {Record<string, unknown>} */ (stored) : {};
+const readSeasons = (stored) => (isPlainObject(stored) ? stored : {});
 
 const rankings = createViewerChoice("rankings", readSeasons);
 const seenAtBySeason = createViewerChoice("updatesSeenAt", readSeasons);
