@@ -308,7 +308,7 @@ function listPlayerLines(game, boxScore) {
   ];
   return sides.flatMap(([side, other]) =>
     side.players
-      .filter((player) => player.id && player.minutes > 0)
+      .filter((player) => player.id)
       .map((player) => ({
         id: /** @type {string} */ (player.id),
         name: { firstName: player.firstName, lastName: player.lastName },

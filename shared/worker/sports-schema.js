@@ -310,30 +310,34 @@ export const EspnRoster = z.object({
     }),
   ),
 });
+const PlayerNameFields = { firstName: z.string(), lastName: z.string() };
+/** @param {{ firstName: string, lastName: string }} name */
+const hasPlayerName = ({ firstName, lastName }) => !!(firstName.trim() || lastName.trim());
 const Nonnegative = z.number().nonnegative();
 const MadeAttempted = z.tuple([Count, Count]).refine(([made, attempted]) => made <= attempted);
 export const EspnPlayerStats = z.object({
   season: Count.positive().nullable(),
   pages: Count,
   players: z.array(
-    z.object({
-      id: PlayerId,
-      firstName: z.string(),
-      lastName: z.string(),
-      displayName: z.string().min(1),
-      team: z.string().regex(VENDOR_ID).nullable(),
-      games: Count,
-      minutes: Nonnegative,
-      points: Count,
-      rebounds: Count,
-      assists: Count,
-      steals: Count,
-      blocks: Count,
-      turnovers: Count,
-      fieldGoals: MadeAttempted,
-      threePointers: MadeAttempted,
-      freeThrows: MadeAttempted,
-    }),
+    z
+      .object({
+        id: PlayerId,
+        ...PlayerNameFields,
+        displayName: z.string().min(1),
+        team: z.string().regex(VENDOR_ID).nullable(),
+        games: Count,
+        minutes: Nonnegative,
+        points: Count,
+        rebounds: Count,
+        assists: Count,
+        steals: Count,
+        blocks: Count,
+        turnovers: Count,
+        fieldGoals: MadeAttempted,
+        threePointers: MadeAttempted,
+        freeThrows: MadeAttempted,
+      })
+      .refine(hasPlayerName),
   ),
 });
 const Innings = z.string().regex(/^\d+(?:\.[012])?$/);
@@ -408,9 +412,6 @@ export const BaseballClubStarts = z.object({
   pitchers: z.array(BaseballRotationPitcher),
 });
 
-const PlayerNameFields = { firstName: z.string(), lastName: z.string() };
-/** @param {{ firstName: string, lastName: string }} name */
-const hasPlayerName = ({ firstName, lastName }) => !!(firstName.trim() || lastName.trim());
 const BasketballPlayerName = z.object(PlayerNameFields).refine(hasPlayerName);
 export const BasketballRosterFacts = z.object({
   id: PlayerRecordId,

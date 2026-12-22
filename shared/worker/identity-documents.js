@@ -25,6 +25,9 @@ const isCachedAnswerKey = (key) => key.startsWith(CACHED_ANSWER_PREFIX);
 // other key, like a kept feed's, counts nothing coverage stands on.
 /** @param {string} key */
 const isSourceKey = (key) => isCachedAnswerKey(key) || isStoreDocumentPath(key);
+/** @param {string} key */
+const isAuditedKey = (key) =>
+  isSourceKey(key) || isIdentityEntityKey(key) || isIdentityVendorKey(key);
 const FAILED_PREFIX = `${IDENTITY_ERROR_PREFIX}failed:`;
 const ERROR_SCAN_LIMIT = 20;
 const PLAYER_FIELDS = new Set(["players", "batters", "pitchers", "starters", "leaders"]);
@@ -331,13 +334,13 @@ export function createIdentityDocuments(storage, policy, now = Date.now) {
   }
 
   /**
-   * Clears a key's counts once it holds no identity source, and says whether it did.
+   * Clears a key's counts once it holds nothing the audit checks, and says whether it did.
    * @param {string} key
    * @returns {Promise<boolean>}
    */
   async function forgetSource(key) {
     return await storage.transaction(async (transaction) => {
-      if (isSourceKey(key) && (await transaction.get(key)) !== undefined) return false;
+      if (isAuditedKey(key) && (await transaction.get(key)) !== undefined) return false;
       await clearSourceEvidence(transaction, key);
       return true;
     });
@@ -435,6 +438,7 @@ export function createIdentityDocuments(storage, policy, now = Date.now) {
     migrateStoreIds(storage, {
       league: policy.league,
       vendor: policy.vendor,
+      formerVendors: policy.formerVendors ?? [],
       target,
       rules,
       release,

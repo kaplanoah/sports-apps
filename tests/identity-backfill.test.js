@@ -13,6 +13,8 @@ import {
 } from "../shared/worker/identity-backfill.js";
 import {
   createIdentityLookup,
+  isIdentityEntityKey,
+  isIdentityVendorKey,
   nameIdentityCandidatePrefix,
   nameIdentityModeKey,
   IDENTITY_CANDIDATE_PREFIX,
@@ -607,6 +609,46 @@ test("one paced recovery slice scans failed sources only once", async () => {
   await store.identities.backfillWhenDue(store.docs);
   assert.equal(failedScans, 1);
   assert.equal(harness.stored.get("identity:work").used, IDENTITY_WORK_PER_RUN);
+});
+
+test("a mapping whose check failed stays counted until a later pass checks it", async () => {
+  const harness = createMeasuredContext();
+  const store = new LeagueStore(harness.ctx, {}, harness.options);
+  const { lookup } = store.identities;
+  await lookup.save([
+    {
+      type: "game",
+      vendor: "league",
+      vendorId: "native",
+      internalId: "native",
+      evidence: { method: "existing-id" },
+      facts: { season: 2026, away: "NYL", home: "LVA", start: "2026-06-01T18:00:00Z" },
+    },
+  ]);
+  const failed = [...harness.stored.keys()]
+    .filter((key) => isIdentityEntityKey(key) || isIdentityVendorKey(key))
+    .map((key) => `identity:error:failed:${encodeURIComponent(key)}`);
+  const countMappingConflicts = lookup.countMappingConflicts;
+  lookup.countMappingConflicts = async () => {
+    throw new Error("Ledger unavailable");
+  };
+  await finishBackfill(store);
+  assert.deepEqual(
+    failed.map((key) => harness.stored.get(key)),
+    failed.map(() => 1),
+  );
+  let rechecked = 0;
+  lookup.countMappingConflicts = async (key, vendors) => {
+    rechecked += 1;
+    return countMappingConflicts(key, vendors);
+  };
+  for (let step = 0; step < 1000 && failed.some((key) => harness.stored.has(key)); step += 1)
+    await store.identities.backfill(store.docs);
+  assert.ok(rechecked >= failed.length);
+  assert.deepEqual(
+    failed.filter((key) => harness.stored.has(key)),
+    [],
+  );
 });
 
 /**

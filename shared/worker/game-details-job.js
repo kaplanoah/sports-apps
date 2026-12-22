@@ -8,7 +8,8 @@ import { readCurrentSeason } from "./store-reads.js";
 // Keeps each finished game's details, like its box score, so a sheet opened on a final reads only
 // the store. A game is read as the store finds it final, and again until a read comes long enough
 // after its end for the league to have caught up on its last plays, and then never again, since a
-// finished game doesn't change, or once it has gone a couple of hours without settling. Each run
+// finished game doesn't change, or once it has gone a couple of hours without settling. A game
+// whose kept details don't yet show it over is read every hour after that, until they do. Each run
 // reads a few games: the current season's first, in the order the league lists them, then each
 // season's the store keeps from before, newest first. A season before the current one whose
 // every final is read is never looked through again, and only a season's finals' reads are kept, so
@@ -21,6 +22,7 @@ const RUN_DELAY_MS = 2 * MINUTE_MS;
 const GAMES_PER_RUN = 4;
 const RETRY_MS = 10 * MINUTE_MS;
 const GIVE_UP_MS = 2 * 60 * MINUTE_MS;
+const LATE_RETRY_MS = 60 * MINUTE_MS;
 const STATUS_KEY = "games/status";
 
 /** @typedef {import("./season-store.js").JobContext} JobContext */
@@ -36,6 +38,8 @@ const STATUS_KEY = "games/status";
  *   a game's details, with what's stored standing in for any part that didn't answer, and whether
  *   every part answered as it will stay; throws when none answered
  * @property {(id: string) => string} nameKey where the store keeps a game's details
+ * @property {(details: any | null) => boolean} [isUnfinished] whether the details kept, or none,
+ *   don't yet show the game over, so the game is read again past giving up, less often, until they do
  * @property {string[]} [detailFields] the fields of a game's details a read settles on its own;
  *   without them the details are one whole
  * @property {number} [version] how much of a game the league keeps, raised when that grows
@@ -67,7 +71,8 @@ const findCurrentRead = (read, version) => ((read?.version ?? 0) === version ? r
 function isDue(read, { now, version }) {
   const current = findCurrentRead(read, version);
   if (!current) return true;
-  return !current.isDone && now - current.readAt >= RETRY_MS;
+  const retryMs = current.readAt - current.firstReadAt >= GIVE_UP_MS ? LATE_RETRY_MS : RETRY_MS;
+  return !current.isDone && now - current.readAt >= retryMs;
 }
 
 /**
@@ -98,10 +103,11 @@ async function keepGame(context, league, game, read) {
   const version = league.version ?? 0;
   const key = league.nameKey(game.id);
   const stored = await context.docs.read(key);
+  let kept = stored;
   let isWhole = false;
   try {
     const answer = await league.readDetails(context, game, stored);
-    const kept = await saveDetails(context.docs, {
+    kept = await saveDetails(context.docs, {
       key,
       stored,
       details: answer.details,
@@ -115,10 +121,11 @@ async function keepGame(context, league, game, read) {
   const now = context.now();
   const firstReadAt = findCurrentRead(read, version)?.firstReadAt ?? now;
   const isSettled = isWhole && now >= findSettledTime(game);
+  const isUnfinished = league.isUnfinished?.(kept) ?? false;
   return {
     firstReadAt,
     readAt: now,
-    isDone: isSettled || now - firstReadAt >= GIVE_UP_MS,
+    isDone: isSettled || (!isUnfinished && now - firstReadAt >= GIVE_UP_MS),
     version,
   };
 }

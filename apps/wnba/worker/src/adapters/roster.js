@@ -29,18 +29,16 @@ function measureAge(birthday, on) {
 }
 
 /**
- * Her first season in the league, as ESPN's count of the seasons she has played gives it. ESPN
- * counts a rookie's season only once it is over, so a player it counts none for debuted this
- * season when she has played in it, and hasn't yet otherwise.
+ * A rookie's first season, from ESPN's count of the seasons she has played, which counts a season
+ * only once it is over: none for a player who has played this season makes this her first. A
+ * count of more says only how many seasons she played, not since when, as a season she sat out
+ * counts for none, so it gives no first season.
  * @param {number} season
  * @param {number | null} seasonsPlayed
  * @param {boolean} hasPlayed whether she has played a game this season
  */
-function estimateDebut(season, seasonsPlayed, hasPlayed) {
-  if (seasonsPlayed === null) return null;
-  if (seasonsPlayed > 0) return season - seasonsPlayed + 1;
-  return hasPlayed ? season : null;
-}
+const readRookieDebut = (season, seasonsPlayed, hasPlayed) =>
+  seasonsPlayed === 0 && hasPlayed ? season : null;
 
 /** @param {{ firstName: string, lastName: string }} names @param {Map<string, any>} outByName */
 const readOut = (names, outByName) =>
@@ -78,7 +76,7 @@ function describePlayer(player, { season, ids, debuts, played, outByName, keptPl
     out: readOut(names, outByName),
     debut:
       (id && debuts.get(id)) ??
-      estimateDebut(season, player.seasonsPlayed, id !== null && played.has(id)),
+      readRookieDebut(season, player.seasonsPlayed, id !== null && played.has(id)),
   };
 }
 

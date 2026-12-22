@@ -15,6 +15,10 @@ import {
 } from "./search-page.mjs";
 import { drag } from "../../../../tests/browser/touch.mjs";
 import { expectShown } from "../../../../tests/browser/sheet-row.mjs";
+import {
+  readSectionScrolls,
+  scrollSectionsDown,
+} from "../../../../tests/browser/section-scroll.mjs";
 import { listTapsOffButtons } from "../../../../tests/browser/tap-states.mjs";
 import { listTextOffRoles } from "../../../../tests/browser/type-roles.mjs";
 import { listChipsOffCenter } from "../../../../tests/browser/chip-centering.mjs";
@@ -481,6 +485,28 @@ test("highlights with a team finds its latest final, marked with a film strip, a
 
   await expect(page.locator("#gameSheet")).toBeVisible();
   await expect(page.locator("#gameTabHighlights")).toHaveAttribute("aria-selected", "true");
+});
+
+test("a game's sheet a search opens on its Highlights starts each section at its top, though they were scrolled as it closed", async ({
+  page,
+}) => {
+  await openSeasonGames(page);
+  await tapSearch(page);
+  await sendSearch(page, "Fever highlights");
+  await findRows(page).tap();
+  const sheet = page.locator("#gameSheet");
+  await page.locator("#gameTabGame").click();
+  await expect(sheet.locator("#gameSection .line-score")).toBeVisible();
+  expect((await scrollSectionsDown(sheet))[0]).toBeGreaterThan(0);
+  await page.keyboard.press("Escape");
+  await expect(sheet).toBeHidden();
+
+  await tapSearch(page);
+  await sendSearch(page, "Fever highlights");
+  await findRows(page).tap();
+
+  await expect(page.locator("#gameTabHighlights")).toHaveAttribute("aria-selected", "true");
+  expect(await readSectionScrolls(sheet)).toEqual([0, 0]);
 });
 
 test("the Bracket tab's words find it, and its row opens it", async ({ page }) => {

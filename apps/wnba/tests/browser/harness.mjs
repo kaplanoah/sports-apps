@@ -18,7 +18,6 @@ import {
 } from "../../worker/src/adapters/lead.js";
 import { createPlayerServer } from "../../worker/src/player.js";
 import { createPreviewServer } from "../../worker/src/preview.js";
-import { listUpcomingMeetings } from "../../worker/src/adapters/preview.js";
 import { createRosterServer } from "../../worker/src/roster.js";
 import { SeasonStore } from "../../worker/src/store.js";
 import worker from "../../worker/src/index.js";
@@ -137,20 +136,18 @@ export function readWholeSeasonSchedule() {
 }
 
 /**
- * The afternoon's record, with where ESPN said each game was on and each upcoming game's meetings
- * from the whole season's games, for its season, and for any other a season ESPN doesn't list.
+ * The afternoon's record, with where ESPN said each game was on, for its season, and for any other
+ * a season ESPN doesn't list.
  * @param {number} season
  */
 function readAfternoonSnapshot(season) {
   const record = addNetworks(readAfternoonSeason());
-  if (season !== record.season) return { season, listsSeason: false };
-  return { ...record, meetings: listUpcomingMeetings(readWholeSeason().schedule, record) };
+  return season === record.season ? record : { season, listsSeason: false };
 }
 
 /**
  * The Worker's store, keeping the rosters it kept from the league, already updated once from the
- * afternoon's feeds, with each upcoming game's meetings from the season's games, and what its jobs
- * keep: the rosters, players' numbers, every
+ * afternoon's feeds, and what its jobs keep: the rosters, players' numbers, every
  * player's averages with each team's leading scorers, and finals' box scores and leads.
  * @param {Parameters<typeof listLeagueAnswers>[0]} [league]
  */

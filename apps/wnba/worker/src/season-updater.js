@@ -1,4 +1,3 @@
-import { isSameJson } from "#shared/compare.js";
 import { isToBePlayed, mapById } from "#shared/nearest-games.js";
 import { listTimedReminderGames } from "#shared/reminder-games.js";
 import { nameTeam } from "../../page/js/series.js";
@@ -10,7 +9,6 @@ import {
 } from "../../../../shared/worker/notifications.js";
 import { isTimedToCome } from "../../../../shared/worker/basketball-season.js";
 import { readFeedFreshness } from "../../../../shared/worker/basketball-documents.js";
-import { nameMeetingsKey } from "./adapters/preview.js";
 import { wnba } from "./espn-season.js";
 
 // Keeps the current season's saved data up to date from ESPN, whether or not a page is open, and
@@ -20,21 +18,20 @@ import { wnba } from "./espn-season.js";
 // A game found finished long after it ended, as after a gap in updates, isn't news.
 const RECENT_MS = 12 * 60 * 60 * 1000;
 
-// A month that didn't answer leaves the season's games, and so its meetings, as saved.
+// A game's preview reads its meetings from the season's games, so the copies of them an earlier
+// release kept for each pair of teams go.
+export const RETIRED_MEETINGS = "meetings";
+
 /** @param {any} docs @param {any} snapshot */
 export async function saveSnapshot(docs, snapshot) {
   await wnba.saveSnapshot(docs, snapshot);
-  if (!snapshot.missing.includes("months")) await saveMeetings(docs, snapshot);
+  await removeRetiredMeetings(docs);
 }
 
-// Each upcoming game's meetings, which its sheet reads through the Worker, kept for each pair of
-// teams.
-/** @param {any} docs @param {{ meetings?: any[] }} snapshot */
-async function saveMeetings(docs, snapshot) {
-  for (const pair of snapshot.meetings ?? []) {
-    const key = nameMeetingsKey(pair.season, pair.teams);
-    if (!isSameJson(await docs.read(key), pair)) await docs.write(key, pair);
-  }
+/** @param {any} docs */
+async function removeRetiredMeetings(docs) {
+  for (const { season, teams } of await docs.list(RETIRED_MEETINGS))
+    await docs.remove(`${RETIRED_MEETINGS}/${season}-${teams.join("-")}`);
 }
 
 // A reminder's game and its start come from this read alone, so every month and today's

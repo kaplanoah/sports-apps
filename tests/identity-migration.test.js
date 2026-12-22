@@ -88,6 +88,7 @@ function moveStore(context, target, options = {}) {
   return migrateStoreIds(context.ctx.storage, {
     league: LEAGUE,
     vendor: LEAGUE,
+    formerVendors: [],
     target,
     rules: [GAME_DOCUMENTS, ...STORE_RECORD_RENAMES],
     release: RELEASE,
@@ -172,6 +173,32 @@ test("a move back to the league's IDs gives every record the ID it had", async (
   expected.delete("job:details:detail-answer:preview:1");
   expected.set("push:subscription:a1", { reminderReceipts: { [GAME]: READ_AT } });
   assert.deepEqual(after, expected);
+});
+
+test("a league that changed its source moves from its old source's IDs and back by the first source naming each record", async () => {
+  const espnGame = "401700001";
+  const context = seedStore({ [`games/${GAME}`]: { id: GAME, state: "final" } });
+  const { stored } = context;
+  stored.get(nameEntityKey("game", GAME)).vendors.espn = espnGame;
+  stored.set(`identity:vendor:espn:${LEAGUE}:game:${espnGame}`, {
+    internalId: GAME,
+    type: "game",
+    league: LEAGUE,
+    vendor: "espn",
+    vendorId: espnGame,
+  });
+  const sources = { vendor: "espn", formerVendors: [LEAGUE] };
+
+  assert.ok((await moveStore(context, "internal", sources)).migratedAt);
+  const game = readMintedId(stored, "game", GAME);
+  assert.ok(isMintedId("game", game));
+  assert.ok(stored.has(`games/${game}`));
+
+  assert.ok((await moveStore(context, "vendor", sources)).migratedAt);
+  assert.equal(stored.get(MODE_KEY), "vendor");
+  assert.deepEqual(stored.get(`games/${espnGame}`), { id: espnGame, state: "final" });
+  assert.equal(stored.get(nameEntityKey("game", espnGame)).id, espnGame);
+  assert.equal(stored.get(nameEntityKey("player", PLAYER)).id, PLAYER);
 });
 
 // A count or retry evidence the ledger keeps for a stored document, by the document's key.
@@ -626,6 +653,7 @@ test("a failed write is saved and thrown", async () => {
     migrateStoreIds(broken, {
       league: LEAGUE,
       vendor: LEAGUE,
+      formerVendors: [],
       target: "internal",
       rules: STORE_RECORD_RENAMES,
       release: RELEASE,

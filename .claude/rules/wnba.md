@@ -58,8 +58,8 @@ paths:
     - The store serves each game's box score and preview for the game sheet (`worker/src/box-score.js`, `worker/src/preview.js` and their adapters).
     - The store reads a game's box score from ESPN's game summary, giving each player the store's id for her from the season's list of players (`worker/src/adapters/espn-box-score.js`).
     - The store reads a live game's box score and lead with each update while a page has its sheet open, and pushes them to that page (`worker/src/watched-games.js`).
-    - The store keeps each finished game's box score and lead for good, read as it ends and again until ESPN has caught up, and a few at a time back through each season it keeps (`worker/src/game-details-updater.js`).
-    - The store keeps each upcoming game's meetings from the schedule each update reads, so the store-owned detail service can serve them without another read of ESPN.
+    - The store keeps each finished game's box score and lead for good, read as it ends and again until ESPN has caught up, then every hour while ESPN doesn't yet give its box score as final, and a few at a time back through each season it keeps (`worker/src/game-details-updater.js`).
+    - A game's preview lists its two teams' meetings from the schedule the store keeps, so it never trails the Games list.
     - From ESPN's game summary, the store reads the score through each game for the sheet's lead chart (`worker/src/adapters/lead.js` with the shared `espn-adapter.js`, and `page/js/lead-chart.js`), and when each game it saw live ended (`worker/src/game-ends.js`).
   - Highlights (`worker/src/highlights.js` and `highlights-updater.js`):
     - Once a game is over, its game sheet has pills that slide between its box score and its Highlights.

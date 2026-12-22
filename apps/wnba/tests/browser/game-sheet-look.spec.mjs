@@ -490,7 +490,10 @@ for (const { screen, viewport } of [
     test("every piece of text in a live game's row, its sheet, a final's sheet and its Highlights, and a preview keeps to its type role", async ({
       page,
     }) => {
-      const app = await openApp(page, { league: { summaries: { 1042600112: liveSummary } } });
+      const app = await openApp(page, {
+        league: { summaries: { 1042600112: liveSummary } },
+        isWholeSeason: true,
+      });
       await app.changeSeason(startValkyriesAtWings);
       await keepHighlights(page, app, ACES_AT_FEVER);
       const sheet = await openGameSheet(page, VALKYRIES_AT_WINGS);

@@ -104,10 +104,11 @@ test("a player's age is hers on the day the roster is read, in any time zone", (
   assert.equal(findPlayer(roster, "Scott").age, 24);
 });
 
-test("a player's first season is the one the store keeps, or else ESPN's count of the seasons she has played, which leaves out this one's rookies until they play", () => {
+test("a player's first season is the one the store keeps, or this one for a rookie once she plays, and none for a veteran the store keeps none for, since ESPN's count of her seasons skips one she sat out", () => {
   const roster = readRoster("NYL");
 
-  assert.equal(findPlayer(roster, "Ionescu").debut, 2020);
+  assert.equal(findPlayer(roster, "Stewart").debut, null);
+  assert.equal(findPlayer(roster, "Ionescu").debut, null);
   assert.equal(findPlayer(roster, "Astier").debut, 2026);
   assert.equal(findPlayer(roster, "Balogun").debut, null);
   assert.deepEqual(

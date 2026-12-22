@@ -395,6 +395,24 @@ test("a team's roster is ESPN's, with its players' facts and who ESPN says is ou
   assert.equal(body.players.length, 15);
 });
 
+test("a player's first season comes from any season the store keeps her on, not ESPN's count of her seasons, which skips one she sat out", async () => {
+  const { docs, runJob } = createRun({
+    docs: {
+      "seasons/2024": { year: 2024, games: [], series: [] },
+      [nameRosterKey(2024, "NYL")]: {
+        ...KEPT_ROSTERS.rosters[2025].NYL,
+        season: 2024,
+        players: [{ ...KEPT_ROSTERS.rosters[2025].NYL.players[0], id: STEWART, debut: 2016 }],
+      },
+    },
+  });
+  await runJob();
+
+  const { body } = await askForRoster("team=NYL&season=2026", docs);
+  const stewart = body.players.find((/** @type {any} */ player) => player.id === STEWART);
+  assert.equal(stewart.debut, 2016);
+});
+
 test("a run that finds nothing new reads nothing from ESPN and saves nothing but its status", async () => {
   const { docs, espn, runJob, wait } = createRun();
   await runJob();
@@ -936,6 +954,46 @@ test("totals ESPN hasn't answered leave the rosters saved, and the sheets saying
   assert.equal(player.body.error.code, "not_ready");
 });
 
+test("a player ESPN's totals give no first or last name keeps her numbers, named by her one name, beside everyone else's", async () => {
+  const answers = listFullAnswers();
+  const totals = structuredClone(ESPN_TOTALS.totals[2026]);
+  const boxScored = new Set(
+    FINALS.flatMap((final) =>
+      [final.boxScore.away, final.boxScore.home].flatMap((side) =>
+        side.players.map((/** @type {any} */ player) => player.id),
+      ),
+    ),
+  );
+  const { athlete } = totals.athletes.find(
+    (/** @type {any} */ entry) => !boxScored.has(String(entry.athlete.id)),
+  );
+  const [firstName, ...lastNames] = athlete.displayName.split(" ");
+  Object.assign(athlete, { firstName: "", lastName: "" });
+  answers[nameEspnStatsRequest(2026, 1)] = totals;
+  const { docs, feedFailures, runJob } = createRun({ answers });
+  await runJob();
+
+  assert.deepEqual(feedFailures.at(-1) ?? {}, {});
+  assert.deepEqual(docs.stored.get(nameNumbersKey(2026, String(athlete.id))).name, {
+    firstName,
+    lastName: lastNames.join(" "),
+  });
+  assert.ok(docs.stored.get(nameRanksKey(2026)));
+});
+
+test("numbers that fail to save leave the season's rosters and its list of players saved", async () => {
+  const { docs, runJob } = createRun();
+  const write = docs.write;
+  docs.write = async (key, doc) => {
+    if (key === nameNumbersKey(2026, STEWART)) throw new Error("The store refused a write");
+    return write(key, doc);
+  };
+  await runJob();
+
+  assert.ok(docs.stored.get(nameRosterKey(2026, "NYL")));
+  assert.ok(docs.stored.get(namePlayerIndexKey(2026)));
+});
+
 test("a season whose first game is yet to end has no one's totals, unasked of ESPN, so a player's sheet opens", async () => {
   const answers = listFullAnswers();
   delete answers[nameEspnStatsRequest(2026, 1)];
@@ -1062,33 +1120,36 @@ test("the status keeps a run's failure, with when it ran, until another run fail
   assert.deepEqual(docs.stored.get(STATUS_KEY).lastFailure, failed);
 });
 
-test("once every past season is filled, a run lists the seasons again only when the current one changes", async () => {
-  const { docs, storage, runJob, wait } = createRun();
+test("once every past season is filled, a history run lists the seasons again only when the current one changes", async () => {
+  const job = createPlayerJob();
+  const { docs, storage, runJob, createContext, wait } = createRun({ job });
+  const runHistory = () => job.updateHistory(createContext());
   await runJob();
   wait(5);
   await runJob();
   const listings = docs.lists.length;
 
   wait(5);
-  await runJob();
+  await runHistory();
   wait(24 * 60);
-  await runJob();
+  await runHistory();
   assert.equal(docs.lists.length, listings);
 
   docs.stored.set("live/current", { season: 2027 });
   docs.stored.set("seasons/2027", { year: 2027, games: [], series: [] });
   wait(5);
-  await runJob();
+  await runHistory();
 
   assert.deepEqual(docs.lists.slice(listings), ["seasons"]);
   assert.ok(await storage.get("filled:2026"));
 });
 
 test("past seasons filled with other documents are listed again", async () => {
-  const { docs, storage, runJob } = createRun();
+  const job = createPlayerJob();
+  const { docs, storage, createContext } = createRun({ job });
   await storage.put("allFilled", "2026 PLAYER_ID PTS");
 
-  await runJob();
+  await job.updateHistory(createContext());
 
   assert.deepEqual(docs.lists, ["seasons"]);
 });

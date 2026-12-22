@@ -134,17 +134,16 @@ test("the next season is current once ESPN lists its games, before any is played
   assert.ok(espn.requests.every((request) => !request.includes("standings")));
 });
 
-test("a game keeps the store's id for it in each document from one update to the next, the meetings' too", async () => {
+test("a game keeps the store's id for it in each document from one update to the next", async () => {
   const { store, clock, stored } = createWnbaStore(AFTER_FINALS_GAME_5, {
     months: rewindSeason(AFTER_FINALS_GAME_5),
   });
   await store.updateSeason();
   const listSaved = () =>
     [...stored]
-      .filter(([key]) => /^(seasons|schedules|meetings)\//.test(key))
+      .filter(([key]) => /^(seasons|schedules)\//.test(key))
       .map(([key, value]) => [key, JSON.stringify(value).match(/"id":"g_[0-9a-f]{12}"/g)]);
   const before = listSaved();
-  assert.ok(before.some(([key]) => String(key).startsWith("meetings/")));
   clock.now += ESPN_MONTH_READ_MS;
 
   await store.updateSeason();
@@ -202,7 +201,7 @@ test("a reminder verification that can't read ESPN keeps what the last update sa
   });
   await store.updateSeason();
   const listDocuments = () =>
-    [...stored].filter(([key]) => /^(seasons|schedules|meetings|live)\//.test(key));
+    [...stored].filter(([key]) => /^(seasons|schedules|live)\//.test(key));
   const saved = structuredClone(listDocuments());
   clock.now += 60_000;
   espn.failing.add("month");

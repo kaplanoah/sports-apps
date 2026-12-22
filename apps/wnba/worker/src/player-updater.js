@@ -252,15 +252,17 @@ const listRostersToSave = (espnRosters, keptRosters) =>
   );
 
 /**
- * Each first season the store keeps for a player, from the rosters it keeps, by the store's id.
+ * Each player's earliest first season on any roster the store keeps, by the store's id.
  * @param {(any | null)[]} keptRosters
  */
 function indexDebuts(keptRosters) {
   /** @type {Map<string, number>} */
   const debuts = new Map();
   for (const roster of keptRosters)
-    for (const player of roster?.players ?? [])
-      if (player.debut != null && !debuts.has(player.id)) debuts.set(player.id, player.debut);
+    for (const { id, debut } of roster?.players ?? []) {
+      const known = debuts.get(id);
+      if (debut != null && (known === undefined || debut < known)) debuts.set(id, debut);
+    }
   return debuts;
 }
 
@@ -383,6 +385,16 @@ function createStoreUpdate(historyOnly = false) {
     Promise.all(
       TEAM_KEYS.map((team) => savedDocs.readDoc(context.docs, nameRosterKey(season, team))),
     );
+
+  /**
+   * Every team's roster the store keeps from each season before this one.
+   * @param {RunContext} context
+   * @param {number} season
+   */
+  async function readPastRosters(context, season) {
+    const seasons = await listPastSeasons(context.docs, season);
+    return (await Promise.all(seasons.map((past) => readKeptRosters(context, past)))).flat();
+  }
 
   /**
    * Saves each team's roster ESPN answered for the current season, and says whether every team's
@@ -509,8 +521,8 @@ function createStoreUpdate(historyOnly = false) {
   }
 
   /**
-   * Saves a season's rosters, while it's current, its numbers once ESPN's totals have answered,
-   * and its overtimes, and says whether it saved everything whole. A feed that doesn't answer
+   * Saves a season's rosters, while it's current, its overtimes, and its numbers once ESPN's totals
+   * have answered, and says whether it saved everything whole. A feed that doesn't answer
    * leaves what it feeds as it was saved.
    * @param {RunContext} context
    * @param {number} season
@@ -553,10 +565,6 @@ function createStoreUpdate(historyOnly = false) {
     const seasonPlayers = listSeasonPlayers(stats, answeredRosters, keptRosters);
     const readPlayerId = await namePlayerIds(context.recordIds, season, seasonPlayers);
     const ids = new Map(seasonPlayers.map(({ id }) => [String(id), readPlayerId(id)]));
-    const isWhole = stats
-      ? await savePlayers(reads, season, { stats, games, boxScores, ids })
-      : false;
-    await saveDoc(context, nameOvertimesKey(season), describeOvertimes(season, games, boxScores));
     const rostersWhole = isCurrent
       ? await saveCurrentRosters(reads, season, {
           espnRosters,
@@ -567,6 +575,10 @@ function createStoreUpdate(historyOnly = false) {
           played: listPlayed(stats, ids),
         })
       : true;
+    await saveDoc(context, nameOvertimesKey(season), describeOvertimes(season, games, boxScores));
+    const isWhole = stats
+      ? await savePlayers(reads, season, { stats, games, boxScores, ids })
+      : false;
     const isComplete = isWhole && rostersWhole;
     if (!isComplete && budgetStop && context.failures.length === failureCount) throw budgetStop;
     return isComplete;
@@ -586,8 +598,9 @@ function createStoreUpdate(historyOnly = false) {
    * @param {Set<string>} reads.played
    */
   async function saveCurrentRosters(context, season, reads) {
-    const lastSeasonRosters = await readKeptRosters(context, season - 1);
-    const debuts = indexDebuts([...reads.keptRosters, ...lastSeasonRosters]);
+    const debuts = reads.espnRosters.some(Boolean)
+      ? indexDebuts([...reads.keptRosters, ...(await readPastRosters(context, season))])
+      : new Map();
     const { rosters, isWhole } = await saveRosters(context, season, { ...reads, debuts });
     const savedRosters = new Map(rosters.map((roster) => [roster.team, roster]));
     const keptRosters = TEAM_KEYS.map(

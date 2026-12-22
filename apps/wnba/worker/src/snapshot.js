@@ -1,11 +1,10 @@
-// Reads the WNBA's season from ESPN for the store, adding when each game seen live ended and each
-// upcoming game's meetings, and reads moments apart share one trip to it.
+// Reads the WNBA's season from ESPN for the store, adding when each game seen live ended, and reads
+// moments apart share one trip to it.
 import { createMemoryStorage } from "../../../../shared/worker/feed-keeper.js";
 import { SNAPSHOT_REUSE_MS } from "../../../../shared/worker/basketball-season.js";
 import { createReusedLoader } from "../../../../shared/worker/upstream.js";
 import { createGameEnds } from "./game-ends.js";
 import { createEspnGameReader, readEndTime } from "./adapters/lead.js";
-import { listUpcomingMeetings } from "./adapters/preview.js";
 import { wnba } from "./espn-season.js";
 
 /** @param {Map<string, string>} ends */
@@ -58,12 +57,11 @@ export function createSnapshotLoader({
   async function fetchSnapshot(year, requestedAt, verify = false) {
     const read = await season.fetchSnapshot(year, requestedAt, verify);
     const ends = await gameEnds.readEnds(listWatchedGames(read));
-    const snapshot = {
+    return {
       ...read,
       games: read.games.map(addEnd(ends)),
       nearestGames: read.nearestGames.map(addEnd(ends)),
     };
-    return { ...snapshot, meetings: listUpcomingMeetings(snapshot.schedule, snapshot) };
   }
 
   const loadReusedSnapshot = createReusedLoader(fetchSnapshot, SNAPSHOT_REUSE_MS, now);

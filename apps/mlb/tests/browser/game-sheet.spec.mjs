@@ -28,6 +28,10 @@ import { listStrayPeriods } from "../../../../tests/browser/stray-periods.mjs";
 import { listTapsOffButtons } from "../../../../tests/browser/tap-states.mjs";
 import { pressOn, readBackground, readPressTint } from "../../../../tests/browser/press-looks.mjs";
 import { THEMES } from "../../../../tests/browser/theme-layout.mjs";
+import {
+  readSectionScrolls,
+  scrollSectionsDown,
+} from "../../../../tests/browser/section-scroll.mjs";
 
 test.use({ contextOptions: { reducedMotion: "reduce" } });
 
@@ -588,4 +592,29 @@ test("a press tints the starters line with the pressed row's ink", async ({ page
   await expect(starters).toHaveClass(/is-pressed/);
   expect(await readPressTint(starters)).toBe(pressed);
   await page.mouse.up();
+});
+
+test("a game's sheet a search opens on its Matchup starts each section at its top, though they were scrolled as it closed", async ({
+  page,
+}) => {
+  await page.setViewportSize({ width: 390, height: 500 });
+  const sheet = await openMatchup(page);
+  await expect(sheet.locator(".pitch-mix")).toHaveCount(2);
+  expect(Math.max(...(await scrollSectionsDown(sheet)))).toBeGreaterThan(0);
+  await page.keyboard.press("Escape");
+  await expect(sheet).toBeHidden();
+
+  await page.locator("#tab-search").click();
+  await page.locator("#gameSearch .search-input").fill("Athletics matchup");
+  await page.locator("#gameSearch .search-input").press("Enter");
+  await expect(page.locator("#gameSearch .search-suggestion")).toHaveText([
+    "MatchupAstros at Athletics\u2022Today",
+  ]);
+  await page.locator("#gameSearch .search-suggestion").click();
+
+  await expect(sheet.getByRole("tab", { name: "Matchup" })).toHaveAttribute(
+    "aria-selected",
+    "true",
+  );
+  expect(await readSectionScrolls(sheet)).toEqual([0, 0, 0]);
 });

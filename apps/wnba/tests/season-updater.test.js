@@ -1,7 +1,6 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 import { nameSchedulePath, nameSeasonPath } from "../../../shared/page/store-path.js";
-import { listUpcomingMeetings } from "../worker/src/adapters/preview.js";
 import { wnba } from "../worker/src/espn-season.js";
 import {
   listNotifications,
@@ -306,32 +305,20 @@ test("an update and the player job that change the season at once each keep the 
   assert.deepEqual(saved.leaders, LEADERS);
 });
 
-// Game 7 before it was played, with each upcoming game's meetings, as the Worker reads them.
-const BEFORE_GAME_SEVEN = (() => {
-  const snapshot = scheduleGameSeven();
-  return { ...snapshot, meetings: listUpcomingMeetings(snapshot.schedule, snapshot) };
-})();
+// Game 7 before it was played, as the Worker reads it.
+const BEFORE_GAME_SEVEN = scheduleGameSeven();
 
-test("each upcoming game's meetings are saved for its two teams, only when they change, and stay as they were while a month doesn't answer", async () => {
-  const docs = createDocs();
+test("saving the season removes the meetings an earlier release kept for each pair of teams, and nothing else", async () => {
+  const docs = createDocs({
+    "meetings/2026-ATL-GSV": { season: 2026, teams: ["ATL", "GSV"], meetings: [] },
+    "meetings/2025-IND-LVA": { season: 2025, teams: ["IND", "LVA"], meetings: [] },
+  });
+
   await saveSnapshot(docs, BEFORE_GAME_SEVEN);
-  await saveSnapshot(docs, BEFORE_GAME_SEVEN);
 
-  const listMeetingWrites = () => docs.writes.filter((key) => key.startsWith("meetings/"));
-  assert.deepEqual(listMeetingWrites(), ["meetings/2026-ATL-GSV"]);
-  const saved = await docs.read("meetings/2026-ATL-GSV");
-  assert.deepEqual(saved.teams, ["ATL", "GSV"]);
-  assert.deepEqual(
-    saved.meetings.map((/** @type {any} */ meeting) => meeting.start),
-    ["2026-06-25T02:00Z", "2026-06-27T02:00Z", "2026-07-04T17:00Z"],
-  );
-
-  const changed = structuredClone(BEFORE_GAME_SEVEN);
-  changed.meetings[0].meetings.pop();
-  await saveSnapshot(docs, { ...changed, missing: ["months"] });
-  assert.equal(listMeetingWrites().length, 1);
-  await saveSnapshot(docs, changed);
-  assert.equal(listMeetingWrites().length, 2);
+  assert.deepEqual(docs.removals.sort(), ["meetings/2025-IND-LVA", "meetings/2026-ATL-GSV"]);
+  assert.ok(docs.writes.every((key) => !key.startsWith("meetings/")));
+  assert.ok(await docs.read(nameSchedulePath(2026)));
 });
 
 /** @param {object} reads which of the snapshot's reads failed, and why */

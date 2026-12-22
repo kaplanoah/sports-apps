@@ -353,6 +353,26 @@ test("the season's games so far are the most regular-season finals any team has 
   assert.equal(countSeasonGames([]), 0);
 });
 
+test("a game she played less than a minute of, which a box score writes as 0 minutes, is her last game and counts her playoff points", () => {
+  const { game, boxScore } = describeStoredFinal({
+    id: "1022600201",
+    start: "2026-09-14T23:30:00Z",
+    round: 1,
+    away: {
+      team: "NYL",
+      score: 80,
+      players: [{ id: STEWART, firstName: "Breanna", lastName: "Stewart", minutes: 0, points: 2 }],
+    },
+    home: { team: "IND", score: 77 },
+  });
+  const log = describeGameLogs([game], new Map([[game.id, boxScore]])).logs.get(STEWART) ?? null;
+
+  const numbers = describePlayerNumbers({ name: null, totals: null, log });
+
+  assert.deepEqual([numbers.lastGame?.gameId, numbers.lastGame?.minutes], [game.id, 0]);
+  assert.deepEqual(numbers.playoffPoints, { [game.id]: 2 });
+});
+
 test("a player who hasn't played has her facts and no games", async () => {
   const { status, body } = await askForPlayer(`id=${BALOGUN}&team=NYL&season=2026`);
 

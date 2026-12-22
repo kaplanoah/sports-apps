@@ -163,31 +163,6 @@ test("a loader without the store's identities can't name the season's games", as
   await assert.rejects(loader.loadSnapshot(2026), /identities/);
 });
 
-test("the Worker's read lists each upcoming game's two teams' finished meetings", async () => {
-  const espn = createFakeEspn({
-    months: {
-      202706: createMonth("401900001", "2027-06-01T23:30Z", { score: ["80", "70"] }),
-      202707: createMonth("401900002", "2027-07-01T23:30Z"),
-    },
-  });
-  const { storage } = createDurableObjectContext().ctx;
-  const loader = createSnapshotLoader({
-    fetchImpl: espn.fetchImpl,
-    now: () => Date.parse("2027-06-15T16:00Z"),
-    storage,
-    identityLookup: createLookup(storage),
-  });
-  const snapshot = await loader.loadSnapshot(2027);
-  const [upcoming] = snapshot.nearestGames.filter(
-    (/** @type {any} */ game) => game.state === "pre",
-  );
-  assert.deepEqual(
-    snapshot.meetings.map((/** @type {any} */ pair) => pair.teams),
-    [[upcoming.away.team, upcoming.home.team].sort()],
-  );
-  assert.equal(snapshot.meetings[0].meetings.length, 1);
-});
-
 /**
  * The Worker's read, as of each time `clock.now` is set to.
  * @param {ReturnType<typeof createFakeEspn>} espn

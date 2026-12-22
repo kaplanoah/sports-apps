@@ -338,8 +338,8 @@ function openGameSheet(game, section) {
     show: () => {
       highlights?.forget();
       showGame(game, listSides(game));
+      sections?.showFirstSection();
       if (section) sections?.showSection(section, true);
-      else sections?.showFirstSection();
     },
   });
 }

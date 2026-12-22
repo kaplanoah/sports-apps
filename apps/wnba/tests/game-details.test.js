@@ -10,11 +10,7 @@ import {
   nameSummaryRequest,
 } from "../worker/src/adapters/lead.js";
 import { createPreviewServer } from "../worker/src/preview.js";
-import {
-  describePreview,
-  listUpcomingMeetings,
-  nameMeetingsKey,
-} from "../worker/src/adapters/preview.js";
+import { describePreview } from "../worker/src/adapters/preview.js";
 import { assertErrorAnswer } from "../../../tests/error-answer.js";
 import { nameSchedulePath, nameSeasonPath } from "../../../shared/page/store-path.js";
 import { identityPolicy } from "../worker/src/identity-policy.js";
@@ -560,8 +556,10 @@ function keepSeasonGames(kept = {}) {
 const askPreview = (server, query, readDoc) =>
   server.servePreview(new URL(`https://app.example/k3y/preview?${query}`), readDoc);
 
-test("the preview route serves the meetings from the season's games the store keeps", async () => {
-  const { keys, readDoc } = keepSeasonGames();
+test("the preview route serves the meetings from the season's games the store keeps, never from a copy an earlier release kept", async () => {
+  const { keys, readDoc } = keepSeasonGames({
+    "meetings/2026-IND-LVA": { season: 2026, teams: ["IND", "LVA"], meetings: [] },
+  });
   const server = createPreviewServer({ now: () => NOW });
 
   const response = await askPreview(server, "season=2026&away=IND&home=LVA", readDoc);
@@ -571,11 +569,7 @@ test("the preview route serves the meetings from the season's games the store ke
     await response.json(),
     describePreview(SEASON_GAMES, { season: 2026, away: "IND", home: "LVA" }),
   );
-  assert.deepEqual(keys.sort(), [
-    nameMeetingsKey(2026, ["IND", "LVA"]),
-    nameSchedulePath(2026),
-    nameSeasonPath(2026),
-  ]);
+  assert.deepEqual(keys.sort(), [nameSchedulePath(2026), nameSeasonPath(2026)]);
 });
 
 test("a preview of a season the store keeps no games for is a 404", async () => {
@@ -600,69 +594,6 @@ test("a preview needs two different teams and a season, and is refused before re
     await assertErrorAnswer(await askPreview(server, query, readDoc), 400, "invalid_argument");
   }
   assert.deepEqual(keys, []);
-});
-
-test("each upcoming game's meetings are kept once for its two teams, whichever is home, from the season's games, and none while the store keeps none of them", () => {
-  const games = [
-    createGame("1042600123", "pre", ["IND", null], ["LVA", null]),
-    createGame("1042600124", "pre", ["LVA", null], ["IND", null]),
-    createGame("1042600201", "pre", ["NYL", null], [null, null]),
-    createGame("1042600131", "final", ["WAS", 70], ["ATL", 80]),
-  ];
-  const nearestGames = [createGame("1022600009", "pre", ["NYL", null], ["IND", null])];
-
-  const pairs = listUpcomingMeetings(SEASON_GAMES, { season: 2026, games, nearestGames });
-
-  assert.deepEqual(pairs, [
-    {
-      season: 2026,
-      teams: ["IND", "LVA"],
-      meetings: describePreview(SEASON_GAMES, { season: 2026, away: "IND", home: "LVA" }).meetings,
-    },
-    {
-      season: 2026,
-      teams: ["IND", "NYL"],
-      meetings: describePreview(SEASON_GAMES, { season: 2026, away: "NYL", home: "IND" }).meetings,
-    },
-  ]);
-  assert.equal(pairs[1].meetings.length, 1);
-  assert.equal(nameMeetingsKey(2026, ["LVA", "IND"]), "meetings/2026-IND-LVA");
-  assert.deepEqual(listUpcomingMeetings([], { season: 2026, games }), []);
-  const unmet = listUpcomingMeetings(SEASON_GAMES.slice(2, 3), { season: 2026, games });
-  assert.deepEqual(unmet[0], { season: 2026, teams: ["IND", "LVA"], meetings: [] });
-});
-
-test("a preview from the meetings the store keeps is the one its games make, either team at home, read without the season's games", async () => {
-  const [pair] = listUpcomingMeetings(SEASON_GAMES, {
-    season: 2026,
-    games: [createGame("1042600123", "pre", ["IND", null], ["LVA", null])],
-  });
-  for (const query of ["season=2026&away=IND&home=LVA", "season=2026&away=LVA&home=IND"]) {
-    const server = createPreviewServer({ now: () => NOW });
-    const kept = keepSeasonGames({ [nameMeetingsKey(2026, pair.teams)]: pair });
-    const fromKept = await askPreview(server, query, kept.readDoc);
-    assert.deepEqual(kept.keys, [nameMeetingsKey(2026, pair.teams)]);
-    const fromGames = await askPreview(server, query, keepSeasonGames().readDoc);
-    assert.deepEqual(await fromKept.json(), await fromGames.json());
-  }
-});
-
-test("a preview from meetings kept with more than a meeting serves them without it", async () => {
-  const [pair] = listUpcomingMeetings(SEASON_GAMES, {
-    season: 2026,
-    games: [createGame("1042600123", "pre", ["IND", null], ["LVA", null])],
-  });
-  const kept = {
-    ...pair,
-    meetings: pair.meetings.map((meeting, index) => ({
-      ...meeting,
-      id: `10226001${index}`,
-      away: { ...meeting.away, record: "1-0" },
-    })),
-  };
-  const server = createPreviewServer({ now: () => NOW });
-  const response = await askPreview(server, "season=2026&away=IND&home=LVA", async () => kept);
-  assert.deepEqual((await response.json()).meetings, pair.meetings);
 });
 
 test("a preview whose store fails to read fails", async () => {

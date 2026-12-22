@@ -233,10 +233,11 @@ test("a game that just ended is read at once, again once ESPN has caught up, and
   }
 });
 
-test("a final ESPN still holds as under way is read every ten minutes for two hours, and then left", async () => {
+test("a final ESPN still holds as under way is read every ten minutes for two hours, then every hour until ESPN gives it final", async () => {
+  let isUnderWay = true;
   const { docs, runJob, wait, takeRequests } = createRun({
     seasons: { 2026: [ACES_AT_FEVER] },
-    answer: (url) => listAnswers(holdUnderWay)[url],
+    answer: (url) => listAnswers(isUnderWay ? holdUnderWay : undefined)[url],
   });
   await runJob();
   takeRequests();
@@ -245,15 +246,34 @@ test("a final ESPN still holds as under way is read every ten minutes for two ho
   /** @type {number[]} */
   const readAt = [];
   for (let minutes = 5; minutes <= 6 * 60; minutes += 5) {
+    if (minutes === 5 * 60) isUnderWay = false;
     wait(5);
     await runJob();
     if (takeRequests().length) readAt.push(minutes);
   }
 
-  assert.deepEqual(
-    readAt,
-    Array.from({ length: 12 }, (_, index) => (index + 1) * 10),
-  );
+  assert.deepEqual(readAt, [10, 20, 30, 40, 50, 60, 70, 80, 90, 100, 110, 120, 180, 240, 300]);
+  assert.equal((await docs.read(`games/${ACES_AT_FEVER.id}`)).boxScore.state, "final");
+});
+
+test("a final ESPN never answers for is read every hour after two hours, since the store keeps no box score of it", async () => {
+  const { docs, runJob, wait, takeRequests } = createRun({
+    seasons: { 2026: [ACES_AT_FEVER] },
+    answer: () => undefined,
+  });
+  await runJob();
+  takeRequests();
+
+  /** @type {number[]} */
+  const readAt = [];
+  for (let minutes = 5; minutes <= 5 * 60; minutes += 5) {
+    wait(5);
+    await runJob();
+    if (takeRequests().length) readAt.push(minutes);
+  }
+
+  assert.deepEqual(readAt, [10, 20, 30, 40, 50, 60, 70, 80, 90, 100, 110, 120, 180, 240, 300]);
+  assert.equal(await docs.read(`games/${ACES_AT_FEVER.id}`), null);
 });
 
 test("a final's details read the summary of the ESPN event the ledger names, with no scoreboard", async () => {

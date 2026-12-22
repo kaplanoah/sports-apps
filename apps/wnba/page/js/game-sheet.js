@@ -387,8 +387,8 @@ function openGameSheet(id, section) {
     show: () => {
       highlights?.forget();
       showGame(id);
+      sections?.showFirstSection();
       if (section) sections?.showSection(section, true);
-      else sections?.showFirstSection();
     },
   });
   return true;

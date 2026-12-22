@@ -7,7 +7,9 @@ import { createGameDetailsJob, nameReadsKey } from "../../../../shared/worker/ga
 
 // Keeps each finished game's box score and lead from ESPN's summary of it, as the shared job reads
 // each final (game-details-job.js), until ESPN has caught up: a season's playoff games and each
-// team's last, newest first.
+// team's last, newest first. A final whose box score ESPN doesn't yet give as final is read every
+// hour until it does, since the players' game logs and the season's overtimes count only a final
+// box score.
 
 const NO_DETAILS = Object.fromEntries(GAME_DETAIL_FIELDS.map((field) => [field, null]));
 // Where the WNBA's own job kept each season's reads, before the shared job kept them.
@@ -32,6 +34,9 @@ async function listFinals(context, year) {
         Date.parse(second.start) - Date.parse(first.start),
     );
 }
+
+/** @param {any | null} details */
+const isUnfinished = (details) => details?.boxScore?.state !== "final";
 
 /** @param {PromiseSettledResult<any>} result */
 const readAnswer = (result) => (result.status === "fulfilled" ? result.value : null);
@@ -98,6 +103,7 @@ export function createWnbaGameDetailsJob() {
   const job = createGameDetailsJob({
     listFinals,
     readDetails,
+    isUnfinished,
     nameKey: nameGameDetailsKey,
     detailFields: GAME_DETAIL_FIELDS,
   });

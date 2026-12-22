@@ -520,8 +520,7 @@ function describeEspnPlayerStats(entry, names) {
   const count = (category, name) => Math.round(read(category, name) * games);
   return {
     id: String(entry.athlete?.id),
-    firstName: entry.athlete?.firstName ?? "",
-    lastName: entry.athlete?.lastName ?? "",
+    ...readStatsName(entry.athlete),
     displayName: entry.athlete?.displayName,
     team: entry.athlete?.teamId == null ? null : String(entry.athlete.teamId),
     games,
@@ -763,10 +762,32 @@ function readTeamAthletes(summary, espnId) {
  * @param {any} athlete one of ESPN's players
  */
 function readAthleteName(athlete) {
-  const name = typeof athlete.displayName === "string" ? athlete.displayName.trim() : "";
+  const name = splitDisplayName(athlete.displayName);
   if (!name) throw new Error("ESPN's box score names a player with no name");
-  const [firstName, ...lastNames] = name.split(" ");
+  return name;
+}
+
+/**
+ * First and last names from one name, or null for none.
+ * @param {unknown} displayName
+ */
+function splitDisplayName(displayName) {
+  const name = typeof displayName === "string" ? displayName.trim() : "";
+  if (!name) return null;
+  const [firstName, ...lastNames] = name.split(/\s+/);
   return { firstName, lastName: lastNames.join(" ") };
+}
+
+/**
+ * A player's first and last names as ESPN's statistics give them, or from its one name for her
+ * when it gives neither.
+ * @param {any} athlete
+ */
+function readStatsName(athlete) {
+  const firstName = athlete?.firstName ?? "";
+  const lastName = athlete?.lastName ?? "";
+  if (firstName.trim() || lastName.trim()) return { firstName, lastName };
+  return splitDisplayName(athlete?.displayName) ?? { firstName, lastName };
 }
 
 /**

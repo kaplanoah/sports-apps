@@ -130,6 +130,24 @@ test("a malformed player fails the statistics before the rule for ranks can leav
   assert.ok(Object.values(none.values).every((values) => values.length === 0));
 });
 
+test("a player ESPN's statistics give no first or last name takes them from her one name, so her numbers save", () => {
+  const answer = copyTotals();
+  Object.assign(answer.athletes[0].athlete, { firstName: "", displayName: "  Breanna  Stewart " });
+  delete answer.athletes[0].athlete.lastName;
+  const [player] = readEspnPlayerStats(answer).players;
+  assert.deepEqual([player.firstName, player.lastName], ["Breanna", "Stewart"]);
+  const numbers = describePlayerNumbers({
+    name: { firstName: player.firstName, lastName: player.lastName },
+    totals: describeTotals(player),
+    log: null,
+  });
+  assert.deepEqual(numbers.name, { firstName: "Breanna", lastName: "Stewart" });
+
+  const nameless = copyTotals();
+  Object.assign(nameless.athletes[0].athlete, { firstName: " ", lastName: "", displayName: " " });
+  assert.throws(() => readEspnPlayerStats(nameless), /Invalid sports data/);
+});
+
 test("WNBA records allow mononyms and totals kept without optional columns", () => {
   const answer = copyTotals();
   Object.assign(answer.athletes[0].athlete, { firstName: "Mononym", displayName: "Mononym" });

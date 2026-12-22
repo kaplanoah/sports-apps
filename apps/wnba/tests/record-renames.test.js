@@ -2,6 +2,7 @@ import test from "node:test";
 import assert from "node:assert/strict";
 import { nameHighlightsKey } from "../worker/src/adapters/highlights.js";
 import { RETIRED_MATCHES } from "../worker/src/game-details-updater.js";
+import { RETIRED_MEETINGS } from "../worker/src/season-updater.js";
 import { GAME_ENDS_KEY } from "../worker/src/game-ends.js";
 import { ALL_FILLED_KEY, FILLED_PREFIX } from "../worker/src/player-updater.js";
 import { identityPolicy } from "../worker/src/identity-policy.js";
@@ -90,6 +91,7 @@ async function moveToMintedIds(storage) {
   return migrateStoreIds(storage, {
     league: "wnba",
     vendor: identityPolicy.vendor,
+    formerVendors: identityPolicy.formerVendors,
     target: "internal",
     rules: RULES,
     release: null,
@@ -258,7 +260,7 @@ test("an old link's ESPN ID opens the record under the minted ID it moved to", a
   assert.equal(await recordIds.nameLeagueId("game", gameId), espnGameId);
 });
 
-test("the documents a game's later reads keep move with its ID, and ESPN's kept match and what names a record the ledger lacks go", async () => {
+test("the documents a game's later reads keep move with its ID, and ESPN's kept match, the kept meetings, and what names a record the ledger lacks go", async () => {
   const { ctx, stored } = await buildStore("vendor");
   const [gameId, otherGameId] = listGameIdsByDetails(stored);
   const unknownGameId = "401999999";
@@ -284,6 +286,8 @@ test("the documents a game's later reads keep move with its ID, and ESPN's kept 
     home: scheduled.home.team,
     start: scheduled.start,
   });
+  const meetingsKey = `${RETIRED_MEETINGS}/2026-${[scheduled.away.team, scheduled.home.team].sort().join("-")}`;
+  stored.set(meetingsKey, { season: 2026, teams: [], meetings: [{ id: gameId }] });
   const ending = { finishedAt: NOW, triedAt: NOW, end: null };
   stored.set(nameStoredFeedKey(GAME_ENDS_KEY), {
     liveIds: [otherGameId, unknownGameId],
@@ -311,7 +315,8 @@ test("the documents a game's later reads keep move with its ID, and ESPN's kept 
     liveIds: [mintedOtherGameId],
     endings: { [mintedGameId]: ending },
   });
-  for (const key of [nameHighlightsKey(gameId), matchKey]) assert.equal(stored.get(key), undefined);
+  for (const key of [nameHighlightsKey(gameId), matchKey, meetingsKey])
+    assert.equal(stored.get(key), undefined);
 });
 
 test("what the player job kept of the seasons it filled stays as it was", async () => {
