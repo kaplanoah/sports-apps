@@ -10,6 +10,7 @@ import {
   sweepPhrasings,
   sweepPlayerNames,
   sweepPlayerNumbers,
+  sweepTeamsWithoutGames,
 } from "../../../tests/search-sweep.js";
 import { listSeasonGames } from "../page/js/season-games.js";
 import { listSearchPages } from "../page/js/search-pages.js";
@@ -26,13 +27,19 @@ const FIXTURE = loadFixture("2026-10-09-season");
 const NOW = Date.parse(FIXTURE.now);
 const SNAPSHOT = buildSnapshot(FIXTURE.responses, { season: FIXTURE.season, now: NOW });
 const GAMES = listSeasonGames(SNAPSHOT.slate, Object.values(SNAPSHOT.schedule).flat());
-const TERMS = createSearchTerms({ games: GAMES, divisions: SNAPSHOT.standings.divisions });
-const CONTEXT = createSearchContext({
-  terms: TERMS,
-  dictionary: createSearchDictionary(TERMS),
-  games: readSearchGames(GAMES),
-  now: NOW,
-});
+
+/** @param {typeof GAMES} games */
+function createContext(games) {
+  const terms = createSearchTerms({ games, divisions: SNAPSHOT.standings.divisions });
+  return createSearchContext({
+    terms,
+    dictionary: createSearchDictionary(terms),
+    games: readSearchGames(games),
+    now: NOW,
+  });
+}
+
+const CONTEXT = createContext(GAMES);
 const PAGES = listSearchPages({
   index: loadFixture("2026-10-13-player-index").index,
   isSettingShown: () => true,
@@ -49,6 +56,28 @@ test("typing each club's and place's name of five letters or more with a letter 
 
 test("typing each player's first, last, or whole name a key at a time lists him from its third letter, even where a search of games knows the letters as a word, as Will or Mar", () => {
   assert.deepEqual(sweepPlayerNames({ context: CONTEXT, pages: PAGES }), []);
+});
+
+test("typing each club's name a key at a time lists its page even with none of its games in the season, or no games at all", () => {
+  assert.deepEqual(sweepTeamsWithoutGames({ context: CONTEXT, createContext, pages: PAGES }), []);
+});
+
+test("a half-typed name whose games the words before it rule out leaves the games found so far", () => {
+  for (const [typed, whole] of [
+    ["mets at ori", "mets"],
+    ["mets in fenw", "mets"],
+    ["all star bre", "all star"],
+  ]) {
+    const [found, expected] = [typed, whole].map((text) =>
+      readTypedSearch(text, { context: CONTEXT, pages: PAGES, isTyping: true, isGamesOnly: false }),
+    );
+    assert.ok(found.games.length > 0, typed);
+    assert.deepEqual(
+      found.games.map((game) => game.id),
+      expected.games.map((game) => game.id),
+      typed,
+    );
+  }
 });
 
 /**

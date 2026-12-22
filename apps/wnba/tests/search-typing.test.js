@@ -6,13 +6,15 @@ import {
   createSearchDictionary,
   listSearchGames,
 } from "#shared/game-search.js";
-import { readTypedSearch } from "#shared/search-reading.js";
+import { readSentWords, readTypedSearch } from "#shared/search-reading.js";
 import {
+  listGamesWithout,
   listPhrasings,
   sweepMisspellings,
   sweepPhrasings,
   sweepPlayerNames,
   sweepPlayerNumbers,
+  sweepTeamsWithoutGames,
 } from "../../../tests/search-sweep.js";
 import { listSeasonGames } from "../page/js/snapshot.js";
 import { listSearchPages } from "../page/js/search-pages.js";
@@ -26,13 +28,19 @@ const NOW = Date.parse(AFTERNOON_NOW);
 const SEASON = readAfternoonSeason();
 const SCHEDULE = readWholeSeason().schedule;
 const GAMES = listSeasonGames(SEASON, { games: SCHEDULE });
-const TERMS = createSearchTerms({ games: GAMES, standings: SEASON.standings });
-const CONTEXT = createSearchContext({
-  terms: TERMS,
-  dictionary: createSearchDictionary(TERMS),
-  games: listSearchGames(GAMES, (game) => readSearchGame(game, null)),
-  now: NOW,
-});
+
+/** @param {typeof GAMES} games */
+function createContext(games) {
+  const terms = createSearchTerms({ games, standings: SEASON.standings });
+  return createSearchContext({
+    terms,
+    dictionary: createSearchDictionary(terms),
+    games: listSearchGames(games, (game) => readSearchGame(game, null)),
+    now: NOW,
+  });
+}
+
+const CONTEXT = createContext(GAMES);
 const PAGES = listSearchPages({ index: readPlayerIndex(), isSettingShown: () => true });
 
 test("typing each team's and place's name a key at a time, alone or in a search, finds no games from under three letters, names each team alone, finds what the whole search does once it reads it whole, and starts no player past its first word", () => {
@@ -46,6 +54,10 @@ test("typing each team's and place's name of five letters or more with a letter 
 
 test("typing each player's first, last, or whole name a key at a time lists her from its third letter, even where a search of games knows the letters as a word, as Will or Mar", () => {
   assert.deepEqual(sweepPlayerNames({ context: CONTEXT, pages: PAGES }), []);
+});
+
+test("typing each team's name a key at a time lists its page even with none of its games in the season, or no games at all", () => {
+  assert.deepEqual(sweepTeamsWithoutGames({ context: CONTEXT, createContext, pages: PAGES }), []);
 });
 
 /**
@@ -103,4 +115,44 @@ test("a number a team's player wears, after words that ask for a time, a day, or
     assert.deepEqual(showTyped(text).rows, [], text);
   assert.deepEqual(showTyped("valkyries game 2").rows, []);
   assert.equal(showTyped("valkyries game 2").read, "Valkyries | Game 2 | 1 game");
+});
+
+test("a half-typed team with no games in the season lists its page, is suggested nowhere, and is finished by the Search key", () => {
+  const context = createContext(listGamesWithout(CONTEXT, "CON"));
+  const { rows, suggestions, games } = readTypedSearch("conn", {
+    context,
+    pages: PAGES,
+    isTyping: true,
+    isGamesOnly: false,
+  });
+  assert.deepEqual(
+    rows.map((row) => row.kind),
+    ["team", "section"],
+  );
+  assert.deepEqual([suggestions, games], [[], []]);
+  assert.equal(readSentWords("conn", context, PAGES), "Connecticut");
+});
+
+test("a half-typed team whose games the words before it rule out leaves the games found so far", () => {
+  const [found, expected] = ["yesterday conn", "yesterday"].map((text) =>
+    readTypedSearch(text, { context: CONTEXT, pages: PAGES, isTyping: true, isGamesOnly: false }),
+  );
+  assert.ok(found.games.length > 0);
+  assert.deepEqual(
+    found.games.map((game) => game.id),
+    expected.games.map((game) => game.id),
+  );
+});
+
+test("with no games in the season, a team's full name keeps its page as its last word is typed", () => {
+  const { rows } = readTypedSearch("las vegas ace", {
+    context: createContext([]),
+    pages: PAGES,
+    isTyping: true,
+    isGamesOnly: false,
+  });
+  assert.deepEqual(
+    rows.map((row) => row.kind),
+    ["team", "section"],
+  );
 });
