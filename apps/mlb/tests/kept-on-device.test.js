@@ -40,3 +40,11 @@ test("a device that has dismissed no season's updates is new to the app", () => 
 
   assert.equal(readSeenAt(2026), null);
 });
+
+test("a saved list or null in place of the seasons holds no ranking", () => {
+  for (const stored of ["[1,2]", "null"]) {
+    useSavedStorage(new Map([["rankings", stored]]));
+
+    assert.deepEqual(readRanking(2026), []);
+  }
+});

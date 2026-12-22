@@ -3,6 +3,7 @@
 // is on until switched off, and shows on its button, `#<name>Switch`.
 
 import { createViewerChoice } from "./device-storage.js";
+import { isPlainObject } from "./json-shape.js";
 import { isChoiceOn, TEAM_OUTLETS } from "./news-picks.js";
 
 /** @typedef {import("./news-picks.js").NewsChoices} NewsChoices */
@@ -12,7 +13,7 @@ import { isChoiceOn, TEAM_OUTLETS } from "./news-picks.js";
  * @returns {NewsChoices}
  */
 const readChoices = (stored) =>
-  stored && typeof stored === "object"
+  isPlainObject(stored)
     ? Object.fromEntries(Object.entries(stored).filter(([, isOn]) => typeof isOn === "boolean"))
     : {};
 

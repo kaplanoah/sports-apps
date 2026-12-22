@@ -13,6 +13,7 @@ import { createViewerChoice } from "./device-storage.js";
 import { renderDismissButton } from "./dismiss-button.js";
 import { easeBackOpen, easeClosed, isEasingClosed } from "./eased-redraw.js";
 import { html, noteHeight, setHtml } from "./html.js";
+import { isPlainObject } from "./json-shape.js";
 import { answerMoveCard, chooseShownMoveCard, renderMoveCard } from "./move-cards.js";
 
 /** @typedef {import("./html.js").Markup} Markup */
@@ -142,7 +143,7 @@ export const listFreshNotes = (notes, clocks, now) =>
  * @returns {NoteClocks | null}
  */
 function readNoteClocks(stored) {
-  if (!stored || typeof stored !== "object" || Array.isArray(stored)) return null;
+  if (!isPlainObject(stored)) return null;
   return Object.fromEntries(
     Object.entries(stored).filter(([, until]) => typeof until === "number"),
   );
