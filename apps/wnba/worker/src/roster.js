@@ -14,12 +14,12 @@ export function createRosterServer() {
   async function serveRoster(url, readDoc) {
     const team = readTeam(url.searchParams);
     if (!team) return respondError(400, "invalid_argument", "team must name a WNBA team");
-    const season = await readAskedSeason(SEASON_PARAM, url.searchParams, readDoc);
-    if (season instanceof Response) return season;
+    const asked = await readAskedSeason(SEASON_PARAM, url.searchParams, readDoc);
+    if (asked instanceof Response) return asked;
     const {
       docs: [saved],
       unavailable,
-    } = await readSeasonDocs(readDoc, season, [nameRosterKey(season, team)]);
+    } = await readSeasonDocs(readDoc, asked, [nameRosterKey(asked.season, team)]);
     if (unavailable) return unavailable;
     if (!saved)
       return respondError(503, "not_ready", "The store hasn't saved this roster yet. Try again.");

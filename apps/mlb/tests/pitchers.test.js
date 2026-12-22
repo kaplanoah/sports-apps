@@ -223,8 +223,12 @@ function createTestServer(options) {
   const server = createPitcherServer({ fetchImpl: mlb.fetchImpl, now: () => now });
   return {
     mlb,
-    requestPitcher: (query) =>
-      server.servePitcher(new URL(`https://mlb-app.example/k3y/pitcher${query}`), async () => null),
+    /**
+     * @param {string} query
+     * @param {(key: string) => Promise<any>} [readDoc]
+     */
+    requestPitcher: (query, readDoc = async () => null) =>
+      server.servePitcher(new URL(`https://mlb-app.example/k3y/pitcher${query}`), readDoc),
     advanceClock: (milliseconds) => {
       now += milliseconds;
     },
@@ -266,6 +270,18 @@ test("an id or season that isn't one is refused before anything is fetched", asy
     await assertErrorAnswer(await requestPitcher(query), 400, "invalid_argument");
   }
   assert.equal(mlb.calls.length, 0);
+});
+
+test("a pitcher asked for with no season is read for the store's current season, whatever the calendar's year, and not before the store saves one", async () => {
+  const { mlb, requestPitcher } = createTestServer();
+  const keepCurrent = async (/** @type {string} */ key) =>
+    key === "live/current" ? { season: 2025 } : null;
+  assert.equal((await requestPitcher("?id=5", keepCurrent)).status, 200);
+  assert.ok(mlb.calls.some((call) => readPath(call) === listPeopleRequest(2025, [5])));
+
+  const calls = mlb.calls.length;
+  await assertErrorAnswer(await requestPitcher("?id=5"), 503, "not_ready");
+  assert.equal(mlb.calls.length, calls);
 });
 
 test("a pitcher MLB doesn't know is not found", async () => {

@@ -6,6 +6,7 @@ import {
 } from "../../../../../shared/worker/sports-schema.js";
 import { isRecordId } from "../../../../../shared/page/store-path.js";
 import { isFinalBoxScore } from "./box-score.js";
+import { isRegularSeasonFinal } from "./preview.js";
 import { readLeagueDate } from "../../../page/js/days.js";
 import { findTeamCodeByEspnId } from "../../../page/js/teams.js";
 
@@ -107,6 +108,14 @@ export const describeTotals = (player) =>
   });
 
 /**
+ * The code of the team ESPN's statistics list a player on, or null where ESPN names no team of the
+ * league.
+ * @param {StatsPlayer} player
+ */
+export const readStatsTeam = (player) =>
+  (player.team === null ? null : findTeamCodeByEspnId(player.team)) ?? null;
+
+/**
  * Each player ESPN's whole-league statistics list, under the store's id for her, with her team's
  * code, or null where ESPN names no team of the league, and her season's totals.
  * @param {StatsPlayer[]} players
@@ -115,7 +124,7 @@ export const describeTotals = (player) =>
 export const listSeasonTotals = (players, readId) =>
   players.map((player) => ({
     id: readId(player.id),
-    team: (player.team === null ? null : findTeamCodeByEspnId(player.team)) ?? null,
+    team: readStatsTeam(player),
     firstName: player.firstName,
     lastName: player.lastName,
     totals: describeTotals(player),
@@ -140,7 +149,7 @@ const isPlayoffGame = (game) => game.round != null;
 export function countSeasonGames(games) {
   /** @type {Map<string, number>} */
   const counts = new Map();
-  for (const game of games.filter((each) => isLoggedFinal(each) && !isPlayoffGame(each)))
+  for (const game of games.filter(isRegularSeasonFinal))
     for (const team of [game.away.team, game.home.team])
       if (team) counts.set(team, (counts.get(team) ?? 0) + 1);
   return Math.max(0, ...counts.values());

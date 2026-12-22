@@ -21,7 +21,7 @@ import {
   validateSportsData,
 } from "../../../../shared/worker/sports-schema.js";
 import { isPlayoffsOver, isStillPlaying } from "../../page/js/series.js";
-import { TEAMS, findTeamCodeByEspnId } from "../../page/js/teams.js";
+import { TEAMS } from "../../page/js/teams.js";
 import {
   countSeasonGames,
   describeGameLogs,
@@ -30,7 +30,9 @@ import {
   listSeasonTotals,
   nameNumbersKey,
   nameRanksKey,
+  readStatsTeam,
 } from "./adapters/player.js";
+import { isFinalBoxScore } from "./adapters/box-score.js";
 import { fetchInjuries, listOutPlayers } from "./injuries.js";
 import { namePlayerIndexKey } from "#shared/page-search.js";
 import { nameOvertimesKey } from "../../page/js/search-pages.js";
@@ -209,7 +211,7 @@ function indexKeptNumbers(keptRosters) {
 function listSeasonPlayers(stats, espnRosters, keptRosters) {
   const keptNumbers = indexKeptNumbers(keptRosters);
   const statsPlayers = (stats?.players ?? []).map((player) => {
-    const team = player.team === null ? null : findTeamCodeByEspnId(player.team);
+    const team = readStatsTeam(player);
     const number = team ? keptNumbers.get(`${team} ${readPlayerName(player)}`) : undefined;
     return {
       id: player.id,
@@ -281,14 +283,24 @@ const listPlayed = (stats, ids) =>
       .map((player) => /** @type {string} */ (ids.get(player.id))),
   );
 
+/**
+ * Whether the box scores a run kept are of this season, each final, and read under the same finals
+ * and reads of them.
+ * @param {{ season: number, finalsRead: any, isWhole: boolean }} kept
+ * @param {number} season
+ * @param {any} finalsRead
+ */
+const isKeptWhole = (kept, season, finalsRead) =>
+  kept.isWhole && kept.season === season && isSameJson(kept.finalsRead, finalsRead);
+
 /** One store's update, with what it keeps between runs while it stays in memory. */
 function createStoreUpdate(historyOnly = false) {
   /** @type {ReturnType<typeof createFeedKeeper> | null} */
   let keeper = null;
   const savedDocs = createSavedDocs();
 
-  /** @type {Map<number, { finalsRead: any, boxScores: Map<string, any> }>} */
-  const keptBoxScores = new Map();
+  /** @type {{ season: number, finalsRead: any, boxScores: Map<string, any>, isWhole: boolean } | null} */
+  let keptBoxScores = null;
 
   /** @type {{ season: number, debuts: Map<string, number> } | null} */
   let pastDebuts = null;
@@ -305,10 +317,10 @@ function createStoreUpdate(historyOnly = false) {
   }
 
   /**
-   * Each counted final's box score the store keeps, by the store's id for the game, read again only
-   * once the season's finals, or the game-details job's reads of them, have changed since the last
-   * run. A final's box score changes by a read that job records, or by a sheet's read of one that
-   * job still reads again, so a change shows here by that job's next read at the latest.
+   * Each counted final's box score the store keeps, by the store's id for the game. The last run's
+   * are reused only while each was final and neither the season's finals nor the game-details
+   * job's reads of them have changed, since a final box score changes only by a read that job
+   * records. A sheet's read can save one the job gave up on, so a season missing any is read again.
    * @param {RunContext} context
    * @param {number} season
    * @param {Game[]} games
@@ -319,15 +331,16 @@ function createStoreUpdate(historyOnly = false) {
       finals: finals.map((game) => game.id),
       reads: (await context.storage.get(nameReadsKey(season))) ?? null,
     };
-    const kept = keptBoxScores.get(season);
-    if (kept && isSameJson(kept.finalsRead, finalsRead)) return kept.boxScores;
+    const kept = keptBoxScores;
+    if (kept && isKeptWhole(kept, season, finalsRead)) return kept.boxScores;
     const details = await Promise.all(
       finals.map((game) => context.docs.read(nameGameDetailsKey(game.id))),
     );
     const boxScores = new Map(
       finals.map((game, index) => [game.id, details[index]?.boxScore ?? null]),
     );
-    keptBoxScores.set(season, { finalsRead, boxScores });
+    const isWhole = [...boxScores.values()].every(isFinalBoxScore);
+    keptBoxScores = { season, finalsRead, boxScores, isWhole };
     return boxScores;
   }
 

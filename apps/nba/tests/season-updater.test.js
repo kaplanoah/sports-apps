@@ -4,19 +4,11 @@ import { nba } from "../worker/src/espn-season.js";
 import { createDocs } from "../../../tests/job-context.js";
 import { testSeasonUpdater } from "../../../tests/season-updater-contract.js";
 import { nameSchedulePath, nameSeasonPath } from "../../../shared/page/store-path.js";
-import { SEASON } from "./espn-fake.js";
+import { buildSeason } from "./espn-fake.js";
 
-const { buildSnapshot, describeSnapshotStatus, loadCurrentSnapshot, readEspnSeason, saveSnapshot } =
-  nba;
+const { describeSnapshotStatus, loadCurrentSnapshot, saveSnapshot } = nba;
 
-const MONTHS = Object.values(SEASON.months);
-const GAME_IDS = new Map(
-  MONTHS.flatMap((month) => month.events).map((event) => [event.id, `game-${event.id}`]),
-);
-const SNAPSHOT = buildSnapshot(
-  { espn: readEspnSeason(MONTHS, []), standings: SEASON.standings },
-  { season: 2025, gameIds: GAME_IDS, now: Date.parse("2026-12-16T12:00Z") },
-);
+const SNAPSHOT = buildSeason();
 
 testSeasonUpdater({
   snapshot: SNAPSHOT,

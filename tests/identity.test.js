@@ -511,15 +511,9 @@ test("an alarm restarts incomplete coverage from an older audit version", async 
   });
   stored.set("games/7", { id: "7", state: "final", innings: [] });
   const Store = createSeasonStore({
+    ...LEAGUE,
     release: "current-writer",
     identity: identityPolicy,
-    createLoadSnapshot: () => async () => ({ season: 2026 }),
-    loadCurrentSnapshot: async () => ({ season: 2026 }),
-    readUpdates: async () => null,
-    saveSnapshot: async () => {},
-    describeSnapshotStatus: () => ({}),
-    choosePollDelay: () => 60_000,
-    listNotifications: () => [],
   });
   const store = new Store(ctx, {}, { now: () => 0 });
   await store.alarm();
@@ -1077,14 +1071,8 @@ test("a failed key that can't be cleared stays counted, and recovery backs off r
 test("policy-defined saved game facts survive writes during ledger outages", async () => {
   const { ctx } = createDurableObjectContext();
   const Store = createSeasonStore({
+    ...LEAGUE,
     identity: { ...identityPolicy, gameFactFields: [...identityPolicy.gameFactFields, "format"] },
-    createLoadSnapshot: () => async () => ({ season: 2026 }),
-    loadCurrentSnapshot: async () => ({ season: 2026 }),
-    readUpdates: async () => null,
-    saveSnapshot: async () => {},
-    describeSnapshotStatus: () => ({}),
-    choosePollDelay: () => 60000,
-    listNotifications: () => [],
   });
   const store = new Store(ctx, {});
   await store.docs.write("games/7", { id: "7", season: 2026, format: "extra", state: "final" });
@@ -1294,14 +1282,8 @@ test("a record's ID is a vendor's number or a minted ID of its type, never a sto
 async function createMintedStore(leagueId, mintedId) {
   const { ctx } = createDurableObjectContext();
   const Store = createSeasonStore({
+    ...LEAGUE,
     identity: wnbaIdentityPolicy,
-    createLoadSnapshot: () => async () => ({ season: 2026 }),
-    loadCurrentSnapshot: async () => ({ season: 2026 }),
-    readUpdates: async () => null,
-    saveSnapshot: async () => {},
-    describeSnapshotStatus: () => ({}),
-    choosePollDelay: () => 60000,
-    listNotifications: () => [],
   });
   const store = new Store(ctx, {});
   await store.identities.lookup.save([

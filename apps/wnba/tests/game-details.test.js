@@ -212,7 +212,8 @@ test("a finished game's box score comes from the store, and from ESPN while the 
 
   assert.deepEqual(await askWithKept({ ...fromEspn, state: "live" }), fromEspn);
   assert.deepEqual(await askWithKept(null), fromEspn);
-  assert.equal(countSummaryReads(), 3);
+  assert.deepEqual(await askWithKept({ state: "final" }), fromEspn);
+  assert.equal(countSummaryReads(), 4);
 });
 
 test("a live game's box score is read from ESPN every time", async () => {
@@ -261,10 +262,11 @@ test("a box score read that names no season finds the game in the store's curren
   const found = await (await askBoxScore(server, query, keepCurrent(2025))).json();
   assert.equal(found.season, 2025);
   assert.ok(batches[0].every(({ facts }) => /** @type {any} */ (facts).season === 2025));
-  for (const current of [2026, 2027, null]) {
+  for (const current of [2026, 2027]) {
     const response = await askBoxScore(server, query, keepCurrent(current));
     await assertErrorAnswer(response, 404, "not_found");
   }
+  await assertErrorAnswer(await askBoxScore(server, query, keepCurrent(null)), 503, "not_ready");
 });
 
 test("a box score takes the game's season, Cup Final and round from the store, not from its id", async () => {
@@ -439,8 +441,14 @@ function createMintedReadDetail(ledger, saved, fetchImpl) {
 
 test("an old link's league ID opens the game the store keeps under its minted ID, without reading ESPN", async () => {
   const ledger = await mintAcesAtFever();
+  const fromEspn = await (
+    await askBoxScore(
+      createBoxScoreServer({ recordIds: LEAGUE_RECORD_IDS, espnGames: createEspn().espnGames }),
+      nameGameQuery(ACES_AT_FEVER),
+    )
+  ).json();
   const espn = createEspn();
-  const kept = { id: MINTED_ACES_AT_FEVER, state: "final" };
+  const kept = { ...fromEspn, id: MINTED_ACES_AT_FEVER };
   const saved = new Map([[`games/${MINTED_ACES_AT_FEVER}`, { boxScore: kept, lead: null }]]);
   const readDetail = createMintedReadDetail(ledger, saved, espn.fetchImpl);
 
@@ -569,7 +577,20 @@ test("the preview route serves the meetings from the season's games the store ke
     await response.json(),
     describePreview(SEASON_GAMES, { season: 2026, away: "IND", home: "LVA" }),
   );
-  assert.deepEqual(keys.sort(), [nameSchedulePath(2026), nameSeasonPath(2026)]);
+  assert.deepEqual(keys.sort(), ["live/current", nameSchedulePath(2026), nameSeasonPath(2026)]);
+});
+
+test("a preview that names no season lists the meetings of the store's current season, and says to try again before the store saves one", async () => {
+  const server = createPreviewServer();
+  const current = keepSeasonGames({ "live/current": { season: 2026 } });
+  const response = await askPreview(server, "away=IND&home=LVA", current.readDoc);
+  assert.deepEqual(
+    await response.json(),
+    describePreview(SEASON_GAMES, { season: 2026, away: "IND", home: "LVA" }),
+  );
+
+  const empty = await askPreview(server, "away=IND&home=LVA", keepSeasonGames().readDoc);
+  await assertErrorAnswer(empty, 503, "not_ready");
 });
 
 test("a preview of a season the store keeps no games for is a 404", async () => {

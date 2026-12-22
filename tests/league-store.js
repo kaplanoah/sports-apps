@@ -1,7 +1,10 @@
 import { GAME_FACT_FIELDS, readGameFacts } from "../shared/worker/basketball-season.js";
 import { createSeasonStore } from "../shared/worker/season-store.js";
 
-/** What a store asks of a league that reads nothing and keeps only what a test writes. */
+/**
+ * What a store asks of a league that reads nothing and keeps only what a test writes.
+ * @type {import("../shared/worker/season-store.js").League<any, any>}
+ */
 export const LEAGUE = {
   createLoadSnapshot: () => async () => ({ season: 2026 }),
   loadCurrentSnapshot: async () => ({ season: 2026 }),

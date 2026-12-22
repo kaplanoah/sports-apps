@@ -21,7 +21,7 @@ const describeMeeting = ({ start, away, home }) => ({
  * meetings that count.
  * @param {any} game
  */
-const isRegularSeasonFinal = (game) =>
+export const isRegularSeasonFinal = (game) =>
   game.state === "final" && game.round == null && !game.isCupFinal && !game.allStar;
 
 /** @param {any} game @param {string[]} teams two teams, sorted */

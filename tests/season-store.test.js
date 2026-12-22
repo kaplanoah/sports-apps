@@ -13,19 +13,12 @@ import { createClaudeService } from "../services/claude/worker/src/service.js";
 import { identityPolicy as wnbaIdentityPolicy } from "../apps/wnba/worker/src/identity-policy.js";
 import { IDENTITY_MIGRATION_KEY, nameIdentityModeKey } from "../shared/worker/identity.js";
 import { keep } from "../shared/worker/identity-migration.js";
+import { LEAGUE } from "./league-store.js";
 
 const ORIGIN = "https://app.example";
 
 // A league with nothing to update.
-const QUIET_LEAGUE = {
-  createLoadSnapshot: () => async () => ({ season: 2026 }),
-  loadCurrentSnapshot: async () => ({ season: 2026 }),
-  readUpdates: async () => null,
-  saveSnapshot: /** @type {(docs: any, snapshot: any) => Promise<void>} */ (async () => {}),
-  describeSnapshotStatus: () => ({ error: "" }),
-  choosePollDelay: () => 60_000,
-  listNotifications: () => [],
-};
+const QUIET_LEAGUE = { ...LEAGUE, describeSnapshotStatus: () => ({ error: "" }) };
 
 const NOW = Date.parse("2026-09-30T20:00:00Z");
 

@@ -10,29 +10,14 @@ import {
 import { createDocs } from "../../../tests/job-context.js";
 import { testSeasonUpdater } from "../../../tests/season-updater-contract.js";
 import { settle } from "../../../tests/settle.js";
-import { SEASON } from "./espn-fake.js";
+import { SEASON, buildSeason } from "./espn-fake.js";
 
-const { buildSnapshot, describeSnapshotStatus, loadCurrentSnapshot, readEspnSeason, readUpdates } =
-  wnba;
+const { describeSnapshotStatus, loadCurrentSnapshot, readUpdates } = wnba;
 
 const MONTHS = Object.values(SEASON.months);
-const GAME_IDS = new Map(
-  MONTHS.flatMap((month) => month.events).map((event) => [event.id, `game-${event.id}`]),
-);
-
-/**
- * @param {any[]} months ESPN's scoreboards of the season's months, null for one that didn't answer
- * @param {string} [asOf] when the Worker read them
- * @param {any[]} [days] ESPN's scoreboards of the days it read then
- */
-const buildSeason = (months, asOf = "2026-12-20T12:00:00.000Z", days = []) =>
-  buildSnapshot(
-    { espn: readEspnSeason(months, days), standings: SEASON.standings },
-    { season: 2026, gameIds: GAME_IDS, now: Date.parse(asOf) },
-  );
 
 // The 2026 season, once the Finals were over.
-const SNAPSHOT = buildSeason(MONTHS);
+const SNAPSHOT = buildSeason();
 
 testSeasonUpdater({
   snapshot: SNAPSHOT,
@@ -100,21 +85,30 @@ function playGameSeven(score = [41, 38]) {
     },
     score,
   );
-  return buildSeason(months, "2026-11-01T01:00:00.000Z", [{ events: [event] }]);
+  return buildSeason(
+    { months, days: [{ events: [event] }] },
+    { now: Date.parse("2026-11-01T01:00:00.000Z") },
+  );
 }
 
 /** The season the day before Game 7. */
 const scheduleGameSeven = () =>
   buildSeason(
-    listMonthsBeforeGameSeven(
-      { period: 0, displayClock: "0.0", type: { state: "pre", completed: false, shortDetail: "" } },
-      [0, 0],
-    ).months,
-    "2026-10-31T12:00:00.000Z",
+    {
+      months: listMonthsBeforeGameSeven(
+        {
+          period: 0,
+          displayClock: "0.0",
+          type: { state: "pre", completed: false, shortDetail: "" },
+        },
+        [0, 0],
+      ).months,
+    },
+    { now: Date.parse("2026-10-31T12:00:00.000Z") },
   );
 
 /** The season as Game 7 ends, read at `asOf`. @param {string} asOf */
-const endGameSeven = (asOf) => buildSeason(MONTHS, asOf);
+const endGameSeven = (asOf) => buildSeason({}, { now: Date.parse(asOf) });
 
 /** @param {any} docs */
 const readSavedSchedule = (docs) => docs.read(nameSchedulePath(2026));
@@ -144,7 +138,7 @@ test("a season saved before its playoffs lists no playoff games, which the game 
     ),
   }));
   const docs = createDocs();
-  await saveSnapshot(docs, buildSeason(beforePlayoffs));
+  await saveSnapshot(docs, buildSeason({ months: beforePlayoffs }));
 
   const saved = await readUpdates(docs, 2026);
   assert.deepEqual(saved.games, []);
@@ -198,7 +192,7 @@ test("while a month doesn't answer, no game is taken away, and the series and ea
   const withoutOctober = MONTHS.map((month) =>
     month.events.some((/** @type {any} */ event) => event.id === "401918311") ? null : month,
   );
-  const snapshot = buildSeason(withoutOctober);
+  const snapshot = buildSeason({ months: withoutOctober });
   assert.deepEqual(snapshot.missing, ["months"]);
   await saveSnapshot(docs, snapshot);
 

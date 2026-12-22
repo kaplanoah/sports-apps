@@ -214,8 +214,11 @@ function createRun({
     const schedule = docs.stored.get("schedules/2026");
     const ended = Array.from({ length: count }, (_, index) => ({
       id: `10226009${String(schedule.games.length + index).padStart(2, "0")}`,
+      start: "2026-08-01T23:00:00Z",
       round: null,
       state: "final",
+      away: { team: "SEA", score: 80 },
+      home: { team: "MIN", score: 82 },
     }));
     docs.stored.set("schedules/2026", { ...schedule, games: [...schedule.games, ...ended] });
   };
@@ -485,12 +488,11 @@ test("a final's box score saved after its end gives its players their game, read
   ]);
 });
 
-test("a run reads the finals' box scores again only once a game ends or the game-details job reads one", async () => {
-  const playoff = FINALS[2];
-  const { docs, storage, runJob, wait } = createRun({
-    docs: { [nameGameDetailsKey(playoff.game.id)]: null },
-  });
-  await runJob();
+/**
+ * Counts each read of a game's details from here on.
+ * @param {ReturnType<typeof createRun>["docs"]} docs
+ */
+function countBoxScoreReads(docs) {
   /** @type {string[]} */
   const boxScoreReads = [];
   const readDoc = docs.read;
@@ -498,17 +500,39 @@ test("a run reads the finals' box scores again only once a game ends or the game
     if (key.startsWith(nameGameDetailsKey(""))) boxScoreReads.push(key);
     return readDoc(key);
   };
+  return boxScoreReads;
+}
+
+test("a run reads the finals' box scores again only once a game ends or the game-details job reads one", async () => {
+  const playoff = FINALS[2];
+  const { docs, storage, runJob, wait } = createRun();
+  await runJob();
+  const boxScoreReads = countBoxScoreReads(docs);
 
   wait(5);
   await runJob();
   const readsBeforeDetails = boxScoreReads.length;
-  docs.stored.set(nameGameDetailsKey(playoff.game.id), { boxScore: playoff.boxScore });
   await storage.put(nameReadsKey(2026), { [playoff.game.id]: { readAt: NOW } });
   wait(5);
   await runJob();
 
   assert.equal(readsBeforeDetails, 0);
   assert.equal(boxScoreReads.length, FINALS.length);
+});
+
+test("a final's box score a sheet saves after the game-details job gave up on it gives its players their game", async () => {
+  const playoff = FINALS[2];
+  const { docs, storage, runJob, wait } = createRun({
+    docs: { [nameGameDetailsKey(playoff.game.id)]: null },
+  });
+  await storage.put(nameReadsKey(2026), { [playoff.game.id]: { readAt: NOW } });
+  await runJob();
+  assert.equal(docs.stored.get(nameNumbersKey(2026, STEWART)).lastGame.gameId, "1022600102");
+
+  docs.stored.set(nameGameDetailsKey(playoff.game.id), { boxScore: playoff.boxScore });
+  wait(5);
+  await runJob();
+
   assert.equal(docs.stored.get(nameNumbersKey(2026, STEWART)).lastGame.gameId, "1022600201");
 });
 

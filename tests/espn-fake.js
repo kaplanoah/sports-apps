@@ -128,9 +128,43 @@ export function rewindEspnMonths(months, now) {
   return rewound;
 }
 
+/** @typedef {ReturnType<typeof import("../shared/worker/espn-basketball.js").createEspnBasketball>} EspnLeague */
+
+/** @param {string} espnId */
+export const nameGameId = (espnId) => `game-${espnId}`;
+
+/**
+ * A builder of a league's recorded season's snapshot from ESPN's answers, each game named by
+ * `nameGameId`, as of `now` unless the build's options say when.
+ * @param {EspnLeague} league
+ * @param {{ months: Record<string, any>, standings: any }} recorded ESPN's scoreboard of each month of
+ *   the season, and its standings
+ * @param {{ season: number, now: string }} asOf
+ */
+export function createSeasonBuilder(league, recorded, { season, now }) {
+  const recordedMonths = Object.values(recorded.months);
+  const gameIds = new Map(
+    recordedMonths
+      .flatMap((month) => month.events)
+      .map((event) => [event.id, nameGameId(event.id)]),
+  );
+  /**
+   * @param {{ months?: any[], days?: any[], standings?: any }} [reads]
+   * @param {Partial<Parameters<EspnLeague["buildSnapshot"]>[1]>} [options]
+   */
+  return (
+    { months = recordedMonths, days = [], standings = recorded.standings } = {},
+    options = {},
+  ) =>
+    league.buildSnapshot(
+      { espn: league.readEspnSeason(months, days), standings },
+      { season, gameIds, now: Date.parse(now), ...options },
+    );
+}
+
 /**
  * A league's standings read from ESPN's tables, as of the games its months list.
- * @param {ReturnType<typeof import("../shared/worker/espn-basketball.js").createEspnBasketball>} league
+ * @param {EspnLeague} league
  * @param {Record<string, any>} months ESPN's scoreboard of each month of the season
  */
 export function createStandingsReader(league, months) {

@@ -109,10 +109,18 @@ test("a team's nearest game is watched like a playoff game", async () => {
 test("a game that hasn't started, or whose final box score is saved, needs no reads", async () => {
   const { reads, loadWatchedGame } = createLoader();
   assert.equal(await loadWatchedGame(ID, createSnapshot("pre"), null), null);
-  const saved = { boxScore: { state: "final" }, lead: null };
+  const saved = { boxScore: { ...describeLiveBoxScore(), state: "final" }, lead: null };
   assert.equal(await loadWatchedGame(ID, createSnapshot("final"), saved), null);
   assert.equal(await loadWatchedGame("1042600999", createSnapshot("live"), null), null);
   assert.deepEqual(reads, []);
+});
+
+test("a saved box score marked final that isn't a whole box score is read again", async () => {
+  const { reads, loadWatchedGame } = createLoader();
+  const saved = { boxScore: { state: "final" }, lead: null };
+  const details = await loadWatchedGame(ID, createSnapshot("final"), saved);
+  assert.deepEqual(details.boxScore, describeLiveBoxScore());
+  assert.equal(reads.filter((url) => url === nameSummaryRequest(EVENT_ID)).length, 1);
 });
 
 test("a live game's box score takes its season, Cup Final and round from the game as stored", async () => {

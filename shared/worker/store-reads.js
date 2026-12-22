@@ -25,39 +25,44 @@ export const readCurrentSeason = async (readDoc) =>
   (await readKeptDoc(readDoc, CURRENT_SEASON_PATH))?.season ?? null;
 
 /**
+ * A season a detail read asks for, with the one the store keeps as current, or null before it keeps
+ * one.
+ * @typedef {{ season: number, current: number | null }} AskedSeason
+ */
+
+/**
  * The season a detail read asks for: the one its request names, or else the store's current one,
  * as a page that names none means. Answers why for a season that isn't one, or before the store
  * keeps one.
  * @param {import("./seasons.js").SeasonParam} seasonParam
  * @param {URLSearchParams} searchParams
  * @param {ReadDoc} readDoc
- * @returns {Promise<number | Response>}
+ * @returns {Promise<AskedSeason | Response>}
  */
 export async function readAskedSeason(seasonParam, searchParams, readDoc) {
   const named = seasonParam.readNamedSeason(searchParams);
   if (named === null) return respondError(400, "invalid_argument", seasonParam.rule);
-  const season = named ?? (await readCurrentSeason(readDoc));
-  return (
-    season ?? respondError(503, "not_ready", "The store hasn't saved a season yet. Try again.")
-  );
+  const current = await readCurrentSeason(readDoc);
+  const season = named ?? current;
+  if (season === null)
+    return respondError(503, "not_ready", "The store hasn't saved a season yet. Try again.");
+  return { season, current };
 }
 
 /**
- * Reads the season's documents and availability from one current-season read. The first document
- * establishes whether that season's requested data has been filled.
+ * Reads a season's documents with its availability. The first document establishes whether that
+ * season's requested data has been filled.
  * @param {ReadDoc} readDoc
- * @param {number | null | undefined} season an omitted season uses the store's current season
+ * @param {AskedSeason} asked
  * @param {string[]} keys
  */
-export async function readSeasonDocs(readDoc, season, keys) {
-  const kept = await Promise.all([...keys, CURRENT_SEASON_PATH].map((key) => readDoc(key)));
-  const current = kept.at(-1)?.season;
-  const requested = season ?? current;
+export async function readSeasonDocs(readDoc, { season, current }, keys) {
+  const docs = await Promise.all(keys.map((key) => readDoc(key)));
   return {
-    docs: kept.slice(0, -1),
-    isCurrentSeason: requested === current,
+    docs,
+    isCurrentSeason: season === current,
     unavailable:
-      current && requested < current && !kept[0]
+      current !== null && season < current && !docs[0]
         ? respondError(409, NOT_AVAILABLE_YET, NOT_AVAILABLE_TITLE)
         : null,
   };

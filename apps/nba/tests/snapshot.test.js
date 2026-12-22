@@ -1,34 +1,19 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 import { nba } from "../worker/src/espn-season.js";
-import { SEASON, readStandings, rewindSeason } from "./espn-fake.js";
+import { SEASON, buildSeason, nameGameId, readStandings, rewindSeason } from "./espn-fake.js";
 
-const { buildSnapshot, choosePollDelay, readEspnSeason } = nba;
+const { choosePollDelay } = nba;
 
 const MONTHS = Object.values(SEASON.months);
 const EVENTS = MONTHS.flatMap((month) => month.events);
 const FINALS = ["401859963", "401859964", "401859965", "401859966", "401859967"];
 const AFTER_FINALS_OPENER = Date.parse("2026-06-05T12:00Z");
 
-/** @param {string} espnId */
-const nameGameId = (espnId) => `game-${espnId}`;
 const GAME_IDS = new Map(EVENTS.map((event) => [event.id, nameGameId(event.id)]));
 
 /** @param {number} now */
 const rewindMonths = (now) => Object.values(rewindSeason(now));
-
-/**
- * @param {{ months?: any[], days?: any[], standings?: { conferences: any } | null }} [reads]
- * @param {Partial<Parameters<typeof buildSnapshot>[1]>} [options]
- */
-const buildSeason = (
-  { months = MONTHS, days = [], standings = SEASON.standings } = {},
-  options = {},
-) =>
-  buildSnapshot(
-    { espn: readEspnSeason(months, days), standings },
-    { season: 2025, gameIds: GAME_IDS, now: Date.parse("2026-12-16T12:00Z"), ...options },
-  );
 
 /** @param {any[]} series */
 const describeSeries = (series) =>

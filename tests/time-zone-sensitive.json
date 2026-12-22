@@ -195,7 +195,6 @@
     "tests/season-reader.test.js",
     "tests/season-series.test.js",
     "tests/season-store.test.js",
-    "tests/seasons.test.js",
     "tests/service-worker.test.js",
     "tests/set-access-code.test.js",
     "tests/set-app-key.test.js",

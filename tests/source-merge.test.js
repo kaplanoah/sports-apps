@@ -10,6 +10,7 @@ import { ESPN_VENDOR } from "../shared/worker/espn-adapter.js";
 import { listSourceOrder, mergeDocument, mergeSourceParts } from "../shared/worker/source-merge.js";
 import { createDurableObjectContext } from "./durable-object-context.js";
 import { createDocs } from "./job-context.js";
+import { LEAGUE } from "./league-store.js";
 import { createSeasonStore } from "../shared/worker/season-store.js";
 import { SeasonStore as MlbSeasonStore } from "../apps/mlb/worker/src/store.js";
 import { SeasonStore as WnbaSeasonStore } from "../apps/wnba/worker/src/store.js";
@@ -709,15 +710,7 @@ for (const [league, Store, native] of STORES) {
 }
 
 test("a store without identities merges as one with them, refusing every guarded part", async () => {
-  const Store = createSeasonStore({
-    createLoadSnapshot: () => async () => ({ season: 2026 }),
-    loadCurrentSnapshot: async () => ({ season: 2026 }),
-    readUpdates: async () => null,
-    saveSnapshot: async () => {},
-    describeSnapshotStatus: () => ({}),
-    choosePollDelay: () => 60_000,
-    listNotifications: () => [],
-  });
+  const Store = createSeasonStore(LEAGUE);
   const { store, stored } = createStore(Store);
   stored.set(KEY, { standings: STANDINGS });
   const answers = [

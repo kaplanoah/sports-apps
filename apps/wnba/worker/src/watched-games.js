@@ -1,4 +1,8 @@
-import { createBoxScoreReader, describeBoxScoreGame } from "./adapters/box-score.js";
+import {
+  createBoxScoreReader,
+  describeBoxScoreGame,
+  isFinalBoxScore,
+} from "./adapters/box-score.js";
 import { createEspnGameReader, describeGameLead } from "./adapters/lead.js";
 
 // The details of each game a page has open, which the store reads with each update and pushes to
@@ -23,7 +27,7 @@ export function createWatchedGameLoader({
    */
   return async function loadWatchedGame(id, snapshot, stored) {
     const found = [...snapshot.games, ...snapshot.nearestGames].find((each) => each.id === id);
-    if (!found || found.state === "pre" || stored?.boxScore?.state === "final") return null;
+    if (!found || found.state === "pre" || isFinalBoxScore(stored?.boxScore)) return null;
     const game = describeBoxScoreGame(found, snapshot.season);
     const summary = espnGames.fetchSummary(game);
     const [boxScore, lead] = await Promise.all([

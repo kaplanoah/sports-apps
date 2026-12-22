@@ -415,6 +415,20 @@ test("a past season's sheet has that season's roster and ranks", async () => {
   assert.deepEqual(listRanks(body.regularSeason)[0], ["points", 10, 104]);
 });
 
+test("a sheet asked for with no season shows the store's current season, whatever the calendar's year, and says to try again before the store saves one", async () => {
+  const docs = { ...describeCurrentDocs(), ...describePastDocs() };
+  docs[CURRENT_SEASON_PATH] = { season: 2025 };
+  const { status, body } = await askForPlayer(`id=${KEPT_IONESCU}&team=NYL`, docs);
+  assert.deepEqual([status, body.season], [200, 2025]);
+
+  delete docs[CURRENT_SEASON_PATH];
+  await assertErrorAnswer(
+    await askForPlayer(`id=${KEPT_IONESCU}&team=NYL`, docs),
+    503,
+    "not_ready",
+  );
+});
+
 test("a player asked for with no id, team, or real season, or one the store has no numbers or roster place for, says why", async () => {
   await assertErrorAnswer(await askForPlayer("id=..%2Fx&team=NYL"), 400, "invalid_argument");
   for (const query of [

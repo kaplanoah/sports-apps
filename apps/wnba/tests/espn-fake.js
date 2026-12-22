@@ -2,6 +2,7 @@ import { readFileSync } from "node:fs";
 import {
   createEspnMonth,
   createFakeEspn as createLeagueEspn,
+  createSeasonBuilder,
   createStandingsReader,
   rewindEspnMonths,
 } from "../../../tests/espn-fake.js";
@@ -41,28 +42,13 @@ export const rewindSeason = (now) => rewindEspnMonths(SEASON.months, now);
 
 export const readStandings = createStandingsReader(wnba, SEASON.months);
 
-/** @param {string} espnId */
-export const nameGameId = (espnId) => `game-${espnId}`;
+export { nameGameId } from "../../../tests/espn-fake.js";
 
-const MONTHS = Object.values(SEASON.months);
-const GAME_IDS = new Map(
-  MONTHS.flatMap((month) => month.events).map((event) => [event.id, nameGameId(event.id)]),
-);
-
-/**
- * The recorded season's snapshot from ESPN's answers, each game named by `nameGameId`, as of after
- * the Finals unless `options` says when.
- * @param {{ months?: any[], days?: any[], standings?: { conferences: any, league: any } | null }} [reads]
- * @param {Partial<Parameters<typeof wnba.buildSnapshot>[1]>} [options]
- */
-export const buildSeason = (
-  { months = MONTHS, days = [], standings = SEASON.standings } = {},
-  options = {},
-) =>
-  wnba.buildSnapshot(
-    { espn: wnba.readEspnSeason(months, days), standings },
-    { season: 2026, gameIds: GAME_IDS, now: Date.parse("2026-12-20T12:00Z"), ...options },
-  );
+// The recorded season's snapshot, as of after the Finals.
+export const buildSeason = createSeasonBuilder(wnba, SEASON, {
+  season: 2026,
+  now: "2026-12-20T12:00Z",
+});
 
 /**
  * ESPN's scoreboard of a month with one game between two teams of the season.

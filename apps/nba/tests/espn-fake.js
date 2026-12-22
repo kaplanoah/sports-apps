@@ -2,6 +2,7 @@ import { readFileSync } from "node:fs";
 import {
   createEspnMonth,
   createFakeEspn as createLeagueEspn,
+  createSeasonBuilder,
   createStandingsReader,
   rewindEspnMonths,
 } from "../../../tests/espn-fake.js";
@@ -37,6 +38,14 @@ export const createFakeEspn = ({
 export const rewindSeason = (now) => rewindEspnMonths(SEASON.months, now);
 
 export const readStandings = createStandingsReader(nba, SEASON.months);
+
+export { nameGameId } from "../../../tests/espn-fake.js";
+
+// The recorded season's snapshot, as of after the Finals.
+export const buildSeason = createSeasonBuilder(nba, SEASON, {
+  season: 2025,
+  now: "2026-12-16T12:00Z",
+});
 
 /**
  * ESPN's scoreboard of a month with one game between two teams of the season.

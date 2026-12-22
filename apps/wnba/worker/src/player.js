@@ -10,14 +10,16 @@ export function createPlayerServer() {
    * Her sheet from the store, which keeps every player's numbers as it goes: Not available yet for
    * a past season it hasn't filled, Try again for the current season before its first fill, and
    * null for a player it has no numbers or roster place for.
-   * @param {{ id: string, team: string, season: number }} asked
+   * @param {{ id: string, team: string }} player
+   * @param {import("../../../../shared/worker/store-reads.js").AskedSeason} asked
    * @param {ReadDoc} readDoc
    */
-  async function readPlayer({ id, team, season }, readDoc) {
+  async function readPlayer({ id, team }, asked, readDoc) {
+    const { season } = asked;
     const {
       docs: [ranks, numbers, roster],
       unavailable,
-    } = await readSeasonDocs(readDoc, season, [
+    } = await readSeasonDocs(readDoc, asked, [
       nameRanksKey(season),
       nameNumbersKey(season, id),
       nameRosterKey(season, team),
@@ -37,11 +39,12 @@ export function createPlayerServer() {
     if (!id) return respondError(400, "invalid_argument", "id must name a player");
     const team = readTeam(url.searchParams);
     if (!team) return respondError(400, "invalid_argument", "team must name a WNBA team");
-    const season = await readAskedSeason(SEASON_PARAM, url.searchParams, readDoc);
-    if (season instanceof Response) return season;
-    const player = await readPlayer({ id, team, season }, readDoc);
+    const asked = await readAskedSeason(SEASON_PARAM, url.searchParams, readDoc);
+    if (asked instanceof Response) return asked;
+    const player = await readPlayer({ id, team }, asked, readDoc);
     if (player instanceof Response) return player;
-    if (!player) return respondError(404, "not_found", `The WNBA has no player ${id} in ${season}`);
+    if (!player)
+      return respondError(404, "not_found", `The WNBA has no player ${id} in ${asked.season}`);
     return respondJson(player);
   }
 
