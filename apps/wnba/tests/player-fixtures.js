@@ -50,7 +50,7 @@ export function readSeasonAverages() {
     id: keptIds.get(`${player.team} ${readPlayerName(player)}`) ?? player.id,
   }));
   const averages = describeAverages(players);
-  return { averages, leaders: listLeaders(averages) };
+  return { averages, leaders: listLeaders(averages, listTeamCodes(2026)) };
 }
 
 /**

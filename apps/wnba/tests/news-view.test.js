@@ -4,6 +4,7 @@ import { noteFailedImage } from "../../../shared/page/failed-images.js";
 import { pickReadCards } from "../../../shared/page/news-picks.js";
 import { renderNews as renderLeagueNews } from "../../../shared/page/news-view.js";
 import { NEWS_LEAGUE } from "../page/js/news-league.js";
+import { session } from "../page/js/session.js";
 import { checkInTimeZone, EASTERN } from "../../../tests/time-zone.js";
 import { dropSpokenOnly } from "../../../tests/text.js";
 
@@ -97,6 +98,28 @@ test("a story whose link isn't a web address is never shown, nor a photo whose a
   assert.doesNotMatch(markup, /javascript:/);
   assert.match(markup, /href="https:\/\/example\.com\/plain"/);
   assert.doesNotMatch(markup, /<img/);
+});
+
+test("a story about a team that has moved names it in every season, and opens its sheet only in one it played", (t) => {
+  const { year } = session;
+  t.after(() => {
+    session.year = year;
+  });
+  const cards = createCards([createStory({ teams: ["CON", "NYL"] })]);
+  /** @param {number | null} shownYear */
+  const renderIn = (shownYear) => {
+    session.year = shownYear;
+    return renderNews(cards, ALL_ON, NOW).text;
+  };
+
+  for (const shownYear of [2025, 2026]) {
+    assert.match(renderIn(shownYear), /<button[^>]*data-team="CON"/);
+    assert.match(renderIn(shownYear), /<button[^>]*data-team="NYL"/);
+  }
+  assert.doesNotMatch(renderIn(2027), /data-team="CON"/);
+  assert.match(renderIn(2027), /<button[^>]*data-team="NYL"/);
+  assert.match(readText({ text: renderIn(2027) }), /Sun/);
+  assert.doesNotMatch(renderIn(null), /data-team=/);
 });
 
 test("a photo that didn't load is left out with its credit", () => {

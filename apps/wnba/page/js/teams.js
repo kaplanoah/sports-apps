@@ -16,8 +16,7 @@ import { createTeamFinder } from "#shared/team-finder.js";
 // page counts from its bracket, and `titlesAs` names the team the franchise was when it won them,
 // if it has since moved. `firstSeason` and `lastSeason` bound the seasons a team plays under its
 // name, for one that hasn't played in every season the store keeps: a team that moved stays here,
-// so its past seasons keep it. `listTeamCodes` gives a season's teams, and a lookup by code or id
-// takes any.
+// so its past seasons keep it.
 export const TEAMS = {
   ATL: {
     espnId: 20,

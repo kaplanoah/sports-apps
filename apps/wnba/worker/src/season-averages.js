@@ -1,5 +1,3 @@
-import { TEAMS } from "../../page/js/teams.js";
-
 // Every player's averages a game, for her team's Roster, and each team's leading scorers, worked
 // out from the season's totals, the one read each player's sheet is worked out from too, with the
 // same math, so a Roster, the leading scorers, and a sheet show the same numbers. The player job
@@ -119,6 +117,7 @@ function listTeamLeaders(averages, team) {
 /**
  * Each team's leading scorers, from every player's averages.
  * @param {PlayerAverages[]} averages
+ * @param {string[]} teams the season's teams
  */
-export const listLeaders = (averages) =>
-  Object.keys(TEAMS).flatMap((team) => listTeamLeaders(averages, team));
+export const listLeaders = (averages, teams) =>
+  teams.flatMap((team) => listTeamLeaders(averages, team));

@@ -2,7 +2,7 @@ import test from "node:test";
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import { renderBracket } from "../page/js/bracket-view.js";
-import { renderDot } from "../page/js/clubs.js";
+import { renderDot, renderTeamName } from "../page/js/clubs.js";
 import { readGameDay } from "../page/js/days.js";
 import {
   describeFinalInSeries,
@@ -14,6 +14,7 @@ import { renderScoreboard } from "../page/js/scoreboard.js";
 import { listSeasonGames } from "../page/js/snapshot.js";
 import { readSearchGame } from "../page/js/search-terms.js";
 import { describeSeriesStanding, isFieldSet, isPlayoffsOver } from "../page/js/series.js";
+import { session } from "../page/js/session.js";
 import { addSeasonLeaders } from "./player-fixtures.js";
 import { AFTERNOON_NOW, readAfternoonSeason, readWholeSeason } from "./season-fixtures.js";
 import { describeStampProblem, renderStampLines } from "../page/js/stamp.js";
@@ -23,6 +24,9 @@ import { placeOnRange } from "../../../shared/page/rank-curve.js";
 import { TEAMS } from "../page/js/teams.js";
 import { dropSpokenOnly, normalizeSpaces } from "../../../tests/text.js";
 import { checkInTimeZone, EASTERN } from "../../../tests/time-zone.js";
+
+// The season the fixtures hold, whose teams' names open their sheets.
+session.year = 2026;
 
 const NOW = Date.parse(AFTERNOON_NOW);
 // The afternoon, with the leading scorers the store works out from the season's totals.
@@ -1187,6 +1191,18 @@ test("a team's leading scorers set their shooting and minutes apart, and a leade
   );
   const leaders = SEASON.leaders.map(({ minutes, fieldGoalShare, ...leader }) => leader);
   assert.match(readTeam({ ...SEASON, leaders }, "ATL").body, / Allisha Gray 19\.0 3\.5 2\.6 - - /);
+});
+
+test("a team's name in a line opens its sheet only in a season it plays", (t) => {
+  const { year } = session;
+  t.after(() => {
+    session.year = year;
+  });
+  assert.match(String(renderTeamName("CON").text), /<button[^>]*data-team="CON"/);
+
+  session.year = 2027;
+  assert.equal(renderTeamName("CON"), "Sun");
+  assert.match(String(renderTeamName("HOU").text), /<button[^>]*data-team="HOU"/);
 });
 
 test("a team's sheet names each opponent with a button to its own sheet", () => {

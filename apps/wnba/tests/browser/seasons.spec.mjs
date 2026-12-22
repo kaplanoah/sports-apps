@@ -1,6 +1,7 @@
 import { test, expect, expectDayAtTop, openApp, matchPath } from "./harness.mjs";
 import { SNAPSHOT_VERSION } from "../../page/js/snapshot.js";
 import { listStrayPeriods } from "../../../../tests/browser/stray-periods.mjs";
+import { openSeasonPart } from "../../../../tests/browser/season-tab.mjs";
 import { readYearTracking } from "../../../../tests/browser/title-row.mjs";
 import { SETTINGS, openSettings } from "../../../../tests/browser/settings.mjs";
 import { ONE_PAST_SEASON } from "./past-season.mjs";
@@ -76,6 +77,43 @@ test("search lists the teams of the season shown: the Comets in 2027, and the Su
   await expect(findRows(page).first()).toContainText("Sun");
   await findInput(page).fill("comets");
   await expect(findRows(page).filter({ hasText: "Comets" })).toHaveCount(0);
+});
+
+/** @param {import("@playwright/test").Page} page */
+async function openSunSheet(page) {
+  await openSeasonPart(page, "Standings");
+  await page.locator('#standings-league tr[data-team="CON"] .team-open').click();
+  await expect(page.locator("#teamSheet")).toBeVisible();
+}
+
+test("the open sheet of a team that doesn't play in the new season closes as the page moves on to it, and stays closed on a reload", async ({
+  page,
+}) => {
+  const app = await openApp(page, ONE_PAST_SEASON);
+  await openSunSheet(page);
+
+  await startNextSeason(page, app);
+  await expect(page.locator("#teamSheet")).toBeHidden();
+
+  await page.reload();
+  await expect(findTitle(page)).toHaveText("WNBA 2027");
+  await expect(page.locator("#teamSheet")).toBeHidden();
+});
+
+test("a reload reopens a team's sheet in a season it played, and closes it when the season moved on while the page was away", async ({
+  page,
+}) => {
+  const app = await openApp(page, ONE_PAST_SEASON);
+  await openSunSheet(page);
+  await page.reload();
+  await expect(page.locator("#teamSheet")).toBeVisible();
+
+  const address = page.url();
+  await page.goto(new URL("shared/html.js", address).href);
+  await startNextSeason(page, app);
+  await page.goto(address);
+  await expect(findTitle(page)).toHaveText("WNBA 2027");
+  await expect(page.locator("#teamSheet")).toBeHidden();
 });
 
 test("a past season's Games tab opens on its last day, and the current season's on today", async ({

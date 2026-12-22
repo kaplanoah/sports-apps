@@ -64,7 +64,7 @@ import {
   startSeasonData,
   watchSeasonSelection,
 } from "./season-data.js";
-import { isPastSeason, session } from "./session.js";
+import { isPastSeason, isTeamShown, session } from "./session.js";
 import { SNAPSHOT_VERSION } from "./snapshot.js";
 import { hasPlayedGames, isFieldSet, isPlayoffsOver } from "./series.js";
 import { describeStampProblem, renderStampLines } from "./stamp.js";
@@ -72,7 +72,6 @@ import { drawStandings, showStandingsList } from "./standings-view.js";
 import { listSearchPages } from "./search-pages.js";
 import { createSearchTerms, readSearchGame } from "./search-terms.js";
 import { renderTeamSheet } from "./team-view.js";
-import { TEAMS } from "./teams.js";
 import { drawUpdates, watchUpdatesSeen } from "./updates.js";
 
 const CLOCK_REFRESH_MS = 60 * 1000;
@@ -246,16 +245,17 @@ function openSearchPlace(key) {
 // once the season, its schedule, or the games known to have gone to overtime change.
 const readSearchSeasonFrom = keepLastRead(
   /**
+   * @param {number} year
    * @param {any} season
    * @param {any} schedule
    * @param {any} overtimes
    */
-  (season, schedule, overtimes) => {
+  (year, season, schedule, overtimes) => {
     const listed = listListedGames(season, schedule);
     return {
       listed,
       terms: createSearchTerms({
-        season: season.year,
+        season: year,
         games: listed,
         standings: season.standings,
       }),
@@ -265,8 +265,8 @@ const readSearchSeasonFrom = keepLastRead(
 );
 
 function readSearchSeason() {
-  const { season, schedule, overtimes } = session;
-  return season ? readSearchSeasonFrom(season, schedule, overtimes) : null;
+  const { year, season, schedule, overtimes } = session;
+  return season ? readSearchSeasonFrom(year, season, schedule, overtimes) : null;
 }
 
 /**
@@ -318,7 +318,7 @@ async function boot() {
   });
   startGameSheet();
   startTeamSheet({
-    isTeam: (team) => team in TEAMS,
+    isTeam: isTeamShown,
     renderSheet: renderShownTeam,
     fillSections: fillRoster,
     sectionsKeeper: { read: readShownRoster, reopen: reopenRoster },
