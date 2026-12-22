@@ -77,8 +77,8 @@ const readPaintedBackground = (locator) =>
     return `#${[red, green, blue].map((channel) => channel.toString(16).padStart(2, "0")).join("")}`;
   });
 
-// A sheet draws its box score while the lead still loads, and the lead's answer draws every part
-// under it again, so a measure taken before then can read a part the page has since replaced.
+// A sheet draws its box score while the lead still loads. A lead that fails takes its part away and
+// the parts under it are drawn anew, so a measure taken before then can read a part since replaced.
 /** @param {import("@playwright/test").Locator} sheet */
 const waitForLead = (sheet) => expect(sheet.locator(".lead-tile.pending")).toHaveCount(0);
 
