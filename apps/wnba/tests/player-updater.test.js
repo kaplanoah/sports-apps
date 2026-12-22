@@ -391,16 +391,18 @@ test("a team's roster is ESPN's, with its players' facts and who ESPN says is ou
   assert.equal(body.players.length, 15);
 });
 
-test("a player's first season comes from any season the store keeps her on, not ESPN's count of her seasons, which skips one she sat out", async () => {
-  const { docs, runJob } = createRun({
-    docs: {
-      "seasons/2024": { year: 2024, games: [], series: [] },
-      [nameRosterKey(2024, "NYL")]: {
-        ...KEPT_ROSTERS.rosters[2025].NYL,
-        season: 2024,
-        players: [{ ...KEPT_ROSTERS.rosters[2025].NYL.players[0], id: STEWART, debut: 2016 }],
-      },
+test("a player's first season is the earliest any season the store keeps her on gives, not ESPN's count of her seasons, which skips one she sat out", async () => {
+  /** @param {number} season @param {number} debut */
+  const keepStewart = (season, debut) => ({
+    [`seasons/${season}`]: { year: season, games: [], series: [] },
+    [nameRosterKey(season, "NYL")]: {
+      ...KEPT_ROSTERS.rosters[2025].NYL,
+      season,
+      players: [{ ...KEPT_ROSTERS.rosters[2025].NYL.players[0], id: STEWART, debut }],
     },
+  });
+  const { docs, runJob } = createRun({
+    docs: { ...keepStewart(2025, 2017), ...keepStewart(2024, 2016), ...keepStewart(2023, 2018) },
   });
   await runJob();
 
@@ -1145,6 +1147,18 @@ test("the status keeps a run's failure, with when it ran, until another run fail
 
   assert.ok(docs.stored.get(nameRanksKey(2026)));
   assert.deepEqual(docs.stored.get(STATUS_KEY).lastFailure, failed);
+});
+
+test("live runs list the past seasons for their rosters' debuts once, since past rosters don't change", async () => {
+  const job = createPlayerJob();
+  const { docs, wait, createContext } = createRun({ job });
+  const runLive = () => job.updateStore({ ...createContext(), saveFeedFailures: async () => {} });
+  for (let run = 0; run < 4; run += 1) {
+    wait(6 * 60);
+    await runLive();
+  }
+
+  assert.deepEqual(docs.lists, ["seasons"]);
 });
 
 test("once every past season is filled, a history run lists the seasons again only when the current one changes", async () => {

@@ -1,3 +1,4 @@
+import { BasketballBoxScore } from "../../../../../shared/worker/sports-schema.js";
 import { identityPolicy } from "../identity-policy.js";
 import { describeEspnBoxScore, listBoxScorePlayers } from "./espn-box-score.js";
 import { createEspnGameReader } from "./lead.js";
@@ -11,6 +12,16 @@ import { namePlayerIds } from "../store-ids.js";
  */
 
 export const NOT_YET_MESSAGE = "ESPN has no box score for that game yet";
+
+/**
+ * Whether a box score the store keeps is a valid one of a game ESPN gives as over, the only kind
+ * the players' game logs and the season's overtimes count, and the kind the details job stops
+ * reading a final for.
+ * @param {unknown} boxScore
+ */
+export const isFinalBoxScore = (boxScore) =>
+  BasketballBoxScore.safeParse(boxScore).success &&
+  /** @type {{ state: string }} */ (boxScore).state === "final";
 
 /**
  * A game the store keeps, as its box score reads it.

@@ -1,7 +1,7 @@
-// A game's details for its sheet, from the Worker, which answers from the store, or reads the
-// league for what the store doesn't keep: the box score of a game that has started and the score
-// through it for its lead chart, the meetings that preview one that hasn't, and the highlights of
-// one that's over.
+// A game's details for its sheet, from the Worker, which answers from the store: the meetings that
+// preview a game that hasn't started, from the schedule it keeps, and, read from ESPN for what the
+// store doesn't keep yet, the box score of a game that has started, the score through it for its
+// lead chart, and the highlights of one that's over.
 
 import { SHEET_FETCH_TIMEOUT_MS } from "#shared/sheet-reads.js";
 import { fetchFromWorker } from "#shared/worker-fetch.js";

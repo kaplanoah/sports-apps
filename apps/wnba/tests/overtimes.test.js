@@ -49,6 +49,12 @@ test("a final whose box score the store doesn't keep, or keeps from before it en
   assert.deepEqual(describeOvertimes(2026, [unsaved.game, unfinished.game], boxScores).games, {});
 });
 
+test("a box score marked final that isn't a valid one counts no overtimes, as the game logs count it missing", () => {
+  const { game, boxScore } = describeFinal("1022600108", 5);
+  const broken = { ...boxScore, away: null };
+  assert.deepEqual(describeOvertimes(2026, [game], new Map([[boxScore.id, broken]])).games, {});
+});
+
 test("a game that isn't final has no overtimes, whatever its box score says", () => {
   const { game, boxScore } = describeFinal("1022600107", 5);
   const games = [{ ...game, state: "live" }];

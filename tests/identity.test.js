@@ -1043,6 +1043,37 @@ test("persistent physical-source failures back off full recovery scans up to one
   assert.equal((await store.identities.readStatus()).checks.verified, true);
 });
 
+test("a failed key that can't be cleared stays counted, and recovery backs off rather than stopping", async () => {
+  const { ctx, stored } = createDurableObjectContext();
+  const now = 0;
+  const store = new WnbaStore(ctx, {}, { now: () => now });
+  const source = "identity:entity:wnba:player:p_000000000044";
+  const failed = "identity:error:failed:" + encodeURIComponent(source);
+  stored.set(failed, 1);
+  stored.set("identity:backfill", { version: IDENTITY_AUDIT_VERSION, complete: true });
+  const transaction = ctx.storage.transaction;
+  ctx.storage.transaction = (callback) =>
+    transaction((inner) =>
+      callback({
+        ...inner,
+        get: async (key) => {
+          if (key === source) throw new Error("storage failure");
+          return inner.get(key);
+        },
+      }),
+    );
+  await store.identities.backfill(store.docs);
+  for (
+    let iteration = 0;
+    iteration < 40 && !(await store.identities.readStatus()).backfill.complete;
+    iteration += 1
+  )
+    await store.identities.backfill(store.docs);
+  ctx.storage.transaction = transaction;
+  assert.equal(stored.get(failed), 1);
+  assert.equal(stored.get("identity:backfill").retryAfter, now + 60_000);
+});
+
 test("policy-defined saved game facts survive writes during ledger outages", async () => {
   const { ctx } = createDurableObjectContext();
   const Store = createSeasonStore({

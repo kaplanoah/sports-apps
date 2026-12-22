@@ -612,9 +612,7 @@ test("a game's sheet a search opens on its Matchup starts each section at its to
   ]);
   await page.locator("#gameSearch .search-suggestion").click();
 
-  await expect(sheet.getByRole("tab", { name: "Matchup" })).toHaveAttribute(
-    "aria-selected",
-    "true",
-  );
+  await expect(sheet).toBeVisible();
+  await expect(sheet.locator(".pitch-mix")).toHaveCount(2);
   expect(await readSectionScrolls(sheet)).toEqual([0, 0, 0]);
 });

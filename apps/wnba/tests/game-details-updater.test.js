@@ -256,7 +256,7 @@ test("a final ESPN still holds as under way is read every ten minutes for two ho
   assert.equal((await docs.read(`games/${ACES_AT_FEVER.id}`)).boxScore.state, "final");
 });
 
-test("a final ESPN never answers for is read every hour after two hours, since the store keeps no box score of it", async () => {
+test("a final ESPN never answers for is read every ten minutes for two hours, then left, since the store keeps no box score of it", async () => {
   const { docs, runJob, wait, takeRequests } = createRun({
     seasons: { 2026: [ACES_AT_FEVER] },
     answer: () => undefined,
@@ -272,8 +272,28 @@ test("a final ESPN never answers for is read every hour after two hours, since t
     if (takeRequests().length) readAt.push(minutes);
   }
 
-  assert.deepEqual(readAt, [10, 20, 30, 40, 50, 60, 70, 80, 90, 100, 110, 120, 180, 240, 300]);
+  assert.deepEqual(readAt, [10, 20, 30, 40, 50, 60, 70, 80, 90, 100, 110, 120]);
   assert.equal(await docs.read(`games/${ACES_AT_FEVER.id}`), null);
+});
+
+test("a kept box score marked final that isn't a valid one is read every hour after two hours, as one ESPN holds as under way is", async () => {
+  const { runJob, wait, takeRequests } = createRun({
+    seasons: { 2026: [ACES_AT_FEVER] },
+    kept: { [`games/${ACES_AT_FEVER.id}`]: { boxScore: { state: "final" }, lead: null } },
+    answer: () => undefined,
+  });
+  await runJob();
+  takeRequests();
+
+  /** @type {number[]} */
+  const readAt = [];
+  for (let minutes = 5; minutes <= 4 * 60; minutes += 5) {
+    wait(5);
+    await runJob();
+    if (takeRequests().length) readAt.push(minutes);
+  }
+
+  assert.deepEqual(readAt, [10, 20, 30, 40, 50, 60, 70, 80, 90, 100, 110, 120, 180, 240]);
 });
 
 test("a final's details read the summary of the ESPN event the ledger names, with no scoreboard", async () => {

@@ -201,6 +201,21 @@ test("a league that changed its source moves from its old source's IDs and back 
   assert.equal(stored.get(nameEntityKey("player", PLAYER)).id, PLAYER);
 });
 
+test("a restore refuses, changing nothing, when a player's ID from the current source is another's from the source the league left", async () => {
+  const context = createDurableObjectContext();
+  const { stored } = context;
+  stored.set(MODE_KEY, "internal");
+  seedRecord(stored, "player", "p_0123456789ab", PLAYER);
+  seedRecord(stored, "player", "p_ba9876543210", "1642999");
+  stored.get(nameEntityKey("player", "p_ba9876543210")).vendors.espn = PLAYER;
+
+  await assertRefused(
+    context,
+    { refusal: "duplicate-record", kinds: ENTITY_KINDS },
+    { target: "vendor", vendor: "espn", formerVendors: [LEAGUE] },
+  );
+});
+
 // A count or retry evidence the ledger keeps for a stored document, by the document's key.
 const nameDocumentRecords = (documentKey) => {
   const encoded = encodeURIComponent(documentKey);
@@ -362,7 +377,7 @@ test("a move a crash left unfinished on an earlier release tries again at once",
  * Each refusal leaves every record as it was, saying only what kinds of record it met.
  * @param {ReturnType<typeof createDurableObjectContext>} context
  * @param {{ refusal: string, kinds?: string[] }} expected
- * @param {{ target?: "vendor" | "internal", rules?: object[] }} [options]
+ * @param {{ target?: "vendor" | "internal", rules?: object[], vendor?: string, formerVendors?: string[] }} [options]
  */
 async function assertRefused(context, expected, options = {}) {
   const records = listRecords(context.stored);

@@ -1,4 +1,8 @@
-import { createBoxScoreReader, describeBoxScoreGame } from "./adapters/box-score.js";
+import {
+  createBoxScoreReader,
+  describeBoxScoreGame,
+  isFinalBoxScore,
+} from "./adapters/box-score.js";
 import { createEspnGameReader, describeGameLead } from "./adapters/lead.js";
 import { listSeasonGames } from "../../page/js/snapshot.js";
 import { nameSeasonPath } from "../../../../shared/page/store-path.js";
@@ -7,9 +11,9 @@ import { createGameDetailsJob, nameReadsKey } from "../../../../shared/worker/ga
 
 // Keeps each finished game's box score and lead from ESPN's summary of it, as the shared job reads
 // each final (game-details-job.js), until ESPN has caught up: a season's playoff games and each
-// team's last, newest first. A final whose box score ESPN doesn't yet give as final is read every
-// hour until it does, since the players' game logs and the season's overtimes count only a final
-// box score.
+// team's last, newest first. A final whose box score the store keeps but ESPN doesn't yet give as
+// final is read every hour until it does, since the players' game logs and the season's overtimes
+// count only a final box score.
 
 const NO_DETAILS = Object.fromEntries(GAME_DETAIL_FIELDS.map((field) => [field, null]));
 // Where the WNBA's own job kept each season's reads, before the shared job kept them.
@@ -35,8 +39,12 @@ async function listFinals(context, year) {
     );
 }
 
-/** @param {any | null} details */
-const isUnfinished = (details) => details?.boxScore?.state !== "final";
+/**
+ * Whether the store keeps a box score of the final that isn't yet a final one. A final it keeps
+ * none of is read for two hours, as any final is, then left.
+ * @param {any | null} details
+ */
+const isUnfinished = (details) => details?.boxScore != null && !isFinalBoxScore(details.boxScore);
 
 /** @param {PromiseSettledResult<any>} result */
 const readAnswer = (result) => (result.status === "fulfilled" ? result.value : null);

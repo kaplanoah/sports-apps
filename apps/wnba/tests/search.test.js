@@ -23,6 +23,7 @@ import {
   readWholeSeason,
 } from "./season-fixtures.js";
 import { describeOvertimes } from "../worker/src/overtimes.js";
+import { describeStoredFinal } from "./player-fixtures.js";
 
 useTimeZone(EASTERN);
 
@@ -463,7 +464,15 @@ function listFinalBoxScores() {
       const period = periods.get(
         nameMeeting({ start: game.start, away: game.away.team, home: game.home.team }),
       );
-      return period ? [[game.id, { state: "final", period }]] : [];
+      if (!period) return [];
+      const { boxScore } = describeStoredFinal({
+        id: game.id,
+        start: game.start,
+        away: { team: /** @type {string} */ (game.away.team), score: game.away.score ?? 0 },
+        home: { team: /** @type {string} */ (game.home.team), score: game.home.score ?? 0 },
+        period,
+      });
+      return [[game.id, boxScore]];
     }),
   );
 }

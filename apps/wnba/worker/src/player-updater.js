@@ -254,12 +254,13 @@ const listRostersToSave = (espnRosters, keptRosters) =>
   );
 
 /**
- * Each player's earliest first season on any roster the store keeps, by the store's id.
+ * Each player's earliest first season on any of the rosters, or in the debuts known from others,
+ * by the store's id.
  * @param {(any | null)[]} keptRosters
+ * @param {Map<string, number>} [earlier]
  */
-function indexDebuts(keptRosters) {
-  /** @type {Map<string, number>} */
-  const debuts = new Map();
+function indexDebuts(keptRosters, earlier = new Map()) {
+  const debuts = new Map(earlier);
   for (const roster of keptRosters)
     for (const { id, debut } of roster?.players ?? []) {
       const known = debuts.get(id);
@@ -288,6 +289,9 @@ function createStoreUpdate(historyOnly = false) {
 
   /** @type {Map<number, { finalsRead: any, boxScores: Map<string, any> }>} */
   const keptBoxScores = new Map();
+
+  /** @type {{ season: number, debuts: Map<string, number> } | null} */
+  let pastDebuts = null;
 
   const readKeeper = () => /** @type {ReturnType<typeof createFeedKeeper>} */ (keeper);
 
@@ -413,6 +417,18 @@ function createStoreUpdate(historyOnly = false) {
   async function readPastRosters(context, season) {
     const seasons = await listPastSeasons(context.docs, season);
     return (await Promise.all(seasons.map((past) => readKeptRosters(context, past)))).flat();
+  }
+
+  /**
+   * Each player's first season from the rosters the store keeps from before this one, read once
+   * for each current season, since only the current season's rosters are saved.
+   * @param {RunContext} context
+   * @param {number} season
+   */
+  async function readPastDebuts(context, season) {
+    if (pastDebuts?.season !== season)
+      pastDebuts = { season, debuts: indexDebuts(await readPastRosters(context, season)) };
+    return pastDebuts.debuts;
   }
 
   /**
@@ -609,7 +625,7 @@ function createStoreUpdate(historyOnly = false) {
    */
   async function saveCurrentRosters(context, season, reads) {
     const debuts = reads.espnRosters.some(Boolean)
-      ? indexDebuts([...reads.keptRosters, ...(await readPastRosters(context, season))])
+      ? indexDebuts(reads.keptRosters, await readPastDebuts(context, season))
       : new Map();
     const { rosters, isWhole } = await saveRosters(context, season, { ...reads, debuts });
     const savedRosters = new Map(rosters.map((roster) => [roster.team, roster]));

@@ -1,11 +1,11 @@
 import {
-  BasketballBoxScore,
   BasketballPlayerNumbers,
   BasketballPlayerTotals,
   BasketballRanks,
   validateSportsData,
 } from "../../../../../shared/worker/sports-schema.js";
 import { isRecordId } from "../../../../../shared/page/store-path.js";
+import { isFinalBoxScore } from "./box-score.js";
 import { readLeagueDate } from "../../../page/js/days.js";
 import { findTeamCodeByEspnId } from "../../../page/js/teams.js";
 
@@ -344,11 +344,6 @@ function listPlayerLines(game, boxScore) {
       })),
   );
 }
-
-/** @param {unknown} boxScore */
-const isFinalBoxScore = (boxScore) =>
-  BasketballBoxScore.safeParse(boxScore).success &&
-  /** @type {{ state: string }} */ (boxScore).state === "final";
 
 /**
  * Every player's games in a season, from the final box score the store keeps for each counted

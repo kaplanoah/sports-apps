@@ -1,4 +1,5 @@
 import { REGULATION_PERIODS } from "../../page/js/periods.js";
+import { isFinalBoxScore } from "./adapters/box-score.js";
 
 // Which of a season's finals went to overtime, and how many overtimes each played, for search, from
 // the periods in the final box score the store keeps for each, since the schedule leaves a final's
@@ -16,7 +17,7 @@ export function describeOvertimes(season, games, boxScores) {
   const overtimes = {};
   for (const game of games) {
     const boxScore = boxScores.get(game.id);
-    if (game.state !== "final" || game.allStar || boxScore?.state !== "final") continue;
+    if (game.state !== "final" || game.allStar || !isFinalBoxScore(boxScore)) continue;
     if (boxScore.period > REGULATION_PERIODS)
       overtimes[game.id] = boxScore.period - REGULATION_PERIODS;
   }
