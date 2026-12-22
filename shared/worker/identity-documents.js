@@ -1,6 +1,7 @@
 // Additive facts and identity registration for stored sports documents.
 import { isStoreDocumentPath } from "../page/store-path.js";
 import { isSameJson } from "../page/compare.js";
+import { isPlainObject } from "../page/json-shape.js";
 import {
   createIdentityLookup,
   createRecordIds,
@@ -181,7 +182,7 @@ export function createIdentityDocuments(storage, policy, now = Date.now) {
           addNative("game", id, policy.readGameFacts({ id }, currentSeason));
       const expanded = {};
       for (const [field, part] of Object.entries(record)) {
-        if (field === "series" && part && typeof part === "object" && !Array.isArray(part)) {
+        if (field === "series" && isPlainObject(part)) {
           expanded[field] = Object.fromEntries(
             Object.entries(part).map(([id, series]) => [
               id,

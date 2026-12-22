@@ -198,6 +198,7 @@ The Worker serves every file here, its `networks/` logos too, under `shared/`, b
 - `poll-schedule.js`: how long a league's next update waits
 - `kept-read.js`: a read worked out again only once what it reads changes
 - `compare.js`: comparing documents whatever their key order
+- `json-shape.js`: what counts as an object in parsed JSON, and the one sorted-key order
 - `team-finder.js`: a team's code by an id a source names it by, like ESPN's
 
 ### News

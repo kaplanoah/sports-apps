@@ -1,3 +1,4 @@
+import { sortKeysDeeply } from "../page/json-shape.js";
 import { countClaudeCalls } from "./claude.js";
 import { mergeReadDetails } from "./detail-merge.js";
 import {
@@ -170,22 +171,10 @@ const UNWATCHED_DELAY_MS = 50e3;
 const STALE_MS = 15 * 60e3;
 const MAX_WATCHED = 50;
 
-const isPlainObject = (value) => !!value && typeof value === "object" && !Array.isArray(value);
-
-function sortKeys(value) {
-  if (Array.isArray(value)) return value.map(sortKeys);
-  if (!isPlainObject(value)) return value;
-  return Object.fromEntries(
-    Object.keys(value)
-      .sort()
-      .map((key) => [key, sortKeys(value[key])]),
-  );
-}
-
 async function savePartOrigins(transaction, key, changes) {
   const provenanceKey = nameProvenanceKey(key);
   const saved = (await transaction.get(provenanceKey)) ?? null;
-  const provenance = sortKeys(recordPartOrigins(saved, changes));
+  const provenance = sortKeysDeeply(recordPartOrigins(saved, changes));
   if (isSameJson(saved, provenance)) return;
   if (Object.keys(provenance.parts).length) await transaction.put(provenanceKey, provenance);
   else await transaction.delete(provenanceKey);
@@ -484,12 +473,12 @@ export function createSeasonStore(league) {
       const previous = await this.ctx.storage.get(key);
       if (this.identities) {
         const prepared = await this.identities.prepareDocumentWrite(key, doc, previous);
-        const data = sortKeys(prepared.document);
+        const data = sortKeysDeeply(prepared.document);
         if (await this.identities.publishDocument(key, data, previous, prepared.failed))
           this.announceChange(key, data);
         return;
       }
-      const data = sortKeys(doc);
+      const data = sortKeysDeeply(doc);
       if (isSameJson(previous, data)) return;
       await this.ctx.storage.put(key, data);
       this.announceChange(key, data);
@@ -535,7 +524,7 @@ export function createSeasonStore(league) {
      * @param {ReplaceOptions} [options]
      */
     async replaceDocIfUnchanged(key, previous, document, options = {}) {
-      const data = sortKeys(document);
+      const data = sortKeysDeeply(document);
       let changed = false;
       const matched = await this.queueDocChange(key, () =>
         this.ctx.storage.transaction(async (transaction) => {
@@ -603,7 +592,7 @@ export function createSeasonStore(league) {
       const prepared = identities
         ? await identities.prepareDocumentWrite(key, merged.document, saved ?? undefined)
         : { document: merged.document, failed: false };
-      const data = sortKeys(prepared.document);
+      const data = sortKeysDeeply(prepared.document);
       const origins = validateSportsData(
         PartOriginChanges,
         await describePartOrigins(merge.readParts(data), merged.sources, merge.at),
