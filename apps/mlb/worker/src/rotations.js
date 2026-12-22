@@ -5,7 +5,11 @@ import {
   describeRotation,
 } from "./adapters/rotations.js";
 import { describeError, respondError, respondJson } from "../../../../shared/worker/responses.js";
-import { readSeasonDocs, noteLeagueRead } from "../../../../shared/worker/store-reads.js";
+import {
+  readCurrentSeason,
+  readSeasonDocs,
+  noteLeagueRead,
+} from "../../../../shared/worker/store-reads.js";
 import { DATE_RULE, readDateParam } from "./mlb.js";
 import { readMlbTeamId } from "./adapters/mlb.js";
 import { readEasternDay } from "#shared/days.js";
@@ -26,7 +30,8 @@ export function createRotationServer({
    */
   async function readSavedStarts(club, date, readDoc) {
     const season = Number(date.slice(0, 4));
-    const { docs, isCurrentSeason } = await readSeasonDocs(readDoc, season, [
+    const current = await readCurrentSeason(readDoc);
+    const { docs, isCurrentSeason } = await readSeasonDocs(readDoc, { season, current }, [
       nameRotationKey(season, club),
     ]);
     const [saved] = docs;

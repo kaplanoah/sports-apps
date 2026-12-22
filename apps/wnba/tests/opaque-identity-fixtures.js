@@ -38,24 +38,23 @@ export const OPAQUE_PLAYER = {
   facts: { season: 2026, team: "ATL", firstName: "Fixture", lastName: "Player" },
 };
 
-export const describeLeagueObservations = () => [
-  ...OPAQUE_GAMES.map((game) => ({
-    type: "game",
-    internalId: game.id,
-    vendor: "wnba",
-    vendorId: game.leagueId,
-    facts: game.facts,
+/**
+ * Each record's associations: by ESPN's ID, its vendor's, and by the league's, its former vendor's.
+ * @param {string} type @param {{ id: string, leagueId: string, espnId: string, facts: object }} record
+ */
+const describeRecordObservations = (type, record) =>
+  [
+    { vendor: "espn", vendorId: record.espnId },
+    { vendor: "wnba", vendorId: record.leagueId },
+  ].map((association) => ({
+    type,
+    internalId: record.id,
+    ...association,
+    facts: record.facts,
     evidence: { method: "existing-id" },
-  })),
-  {
-    type: "player",
-    internalId: OPAQUE_PLAYER.id,
-    vendor: "wnba",
-    vendorId: OPAQUE_PLAYER.leagueId,
-    facts: OPAQUE_PLAYER.facts,
-    evidence: { method: "existing-id" },
-  },
-];
+  }));
 
-export const describeEspnIdentities = () =>
-  OPAQUE_GAMES.map((game) => ({ id: game.espnId, ...game.facts }));
+export const describeLedgerObservations = () => [
+  ...OPAQUE_GAMES.flatMap((game) => describeRecordObservations("game", game)),
+  ...describeRecordObservations("player", OPAQUE_PLAYER),
+];

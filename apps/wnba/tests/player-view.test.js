@@ -1,6 +1,5 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { readFileSync } from "node:fs";
 import {
   describePlayerNote,
   describePosition,
@@ -10,15 +9,12 @@ import {
   renderPlayerHeading,
 } from "../page/js/player-view.js";
 import { renderPlayerButton } from "../page/js/player-button.js";
-import { buildSnapshot } from "../worker/src/adapters/wnba.js";
+import { AFTERNOON_NOW, readAfternoonSeason } from "./season-fixtures.js";
 import { stripTags } from "../../../tests/text.js";
 import { checkInTimeZone, EASTERN } from "../../../tests/time-zone.js";
 
-const AFTERNOON = JSON.parse(
-  readFileSync(`${import.meta.dirname}/fixtures/2026-09-30-afternoon.json`, "utf8"),
-);
-const NOW = Date.parse(AFTERNOON.now);
-const SEASON = buildSnapshot(AFTERNOON.responses, { season: 2026, now: NOW });
+const NOW = Date.parse(AFTERNOON_NOW);
+const SEASON = readAfternoonSeason();
 
 /** @param {any} markup */
 const readText = (markup) =>
@@ -75,6 +71,7 @@ function createPlayer(changes = {}) {
       minutes: 36.95,
       steals: 2,
       blocks: 1,
+      turnovers: 3,
       fieldGoalsMade: 8,
       fieldGoalsAttempted: 15,
       threesMade: 1,
@@ -207,31 +204,61 @@ test("her facts name her position in words, and leave out any the league doesn't
   ]);
 });
 
-test("her last game has its day and score, her numbers over her season's averages, and her shooting and defense", () => {
+test("her last game has its day and score, her numbers over her season's averages, then her shooting, defense, and turnovers", () => {
   const text = checkInTimeZone(EASTERN, () => renderBody(createPlayer()));
   assert.match(
     text,
     /^Last game Yesterday \| W 90-81 Pts Reb Ast Min 21 9 4 37\.0 Avg 20\.8 8\.3 3\.3 33\.0 /,
   );
-  assert.match(text, /Shooting 8-15 FG \| 1-4 3PT \| 4-5 FT Defense 2 STL \| 1 BLK/);
+  assert.match(
+    text,
+    /Shooting 8-15 FG \| 1-4 3PT \| 4-5 FT Defense 2 STL \| 1 BLK Turnovers 3 Playoffs/,
+  );
 });
 
-test("her turnovers follow her defense on a line of their own, and rank from the fewest, once the store keeps them", () => {
+test("her last game leaves out the lines and their box when its box score counts none of them", () => {
   const player = createPlayer();
-  player.lastGame.turnovers = 3;
+  for (const field of [
+    "steals",
+    "blocks",
+    "turnovers",
+    "fieldGoalsMade",
+    "fieldGoalsAttempted",
+    "threesMade",
+    "threesAttempted",
+    "freeThrowsMade",
+    "freeThrowsAttempted",
+  ])
+    delete player.lastGame[field];
+  const markup = String(
+    renderPlayerBody({
+      player,
+      isLoading: false,
+      failure: null,
+      season: SEASON,
+      isPastSeason: false,
+      showsOut: true,
+      now: NOW,
+    }).text,
+  );
+  assert.match(readText(markup), /33\.0 Playoffs/);
+  assert.doesNotMatch(readText(markup), /Defense|Shooting|Turnovers|undefined/);
+  assert.doesNotMatch(markup, /player-lines/);
+});
+
+test("her season's turnovers rank from the fewest, once the store keeps them", () => {
+  const player = createPlayer();
   player.regularSeason.stats.push(
     describeStat({ key: "turnovers", value: 2.6, rank: 9, values: [0.5, 1.2, 2.6, 4] }),
   );
   const text = renderBody(player);
-  assert.match(text, /Pts Reb Ast Min 21 9 4 37\.0 Avg 20\.8 8\.3 3\.3 33\.0 /);
-  assert.match(text, /Defense 2 STL \| 1 BLK Turnovers 3 Playoffs/);
   assert.match(
     text,
     /Regular season 42 games Pts 20\.8 7th of 125 TO 2\.6 9th of 125 3P% 25\.4 76th of 76 Turnovers ranked by fewest The number of ranked/,
   );
   const plain = renderBody(createPlayer());
   assert.doesNotMatch(plain, /TO/);
-  assert.doesNotMatch(plain, /Turnovers/);
+  assert.doesNotMatch(plain, /Turnovers ranked/);
 });
 
 test("an unranked player's turnovers show her number alone, without the note on how they rank", () => {

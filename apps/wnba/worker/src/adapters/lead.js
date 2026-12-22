@@ -9,8 +9,13 @@ import {
 import { OVERTIME_SECONDS, QUARTER_SECONDS, REGULATION_PERIODS } from "../../../page/js/periods.js";
 import { findTeamCodeByEspnId, TEAMS } from "../../../page/js/teams.js";
 
-import { ESPN_DAY_REQUEST, ESPN_SPORT, formatEspnDay } from "./wnba.js";
-import { fetchEspnDay, fetchEspnJson } from "../wnba.js";
+import {
+  ESPN_DAY_REQUEST,
+  ESPN_SPORT,
+  fetchEspnDay,
+  fetchEspnJson,
+  formatEspnDay,
+} from "../espn.js";
 
 // A live game's plays change with every basket.
 const SUMMARY_CACHE_SECONDS = 15;

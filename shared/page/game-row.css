@@ -6,7 +6,6 @@
  *
  * An app's :root defines these tokens, each a length:
  *   --game-row-height        every game's height
- *   --game-side-offset       each side and the line under it, as one block
  *   --game-label-offset      the label over the time or score
  *   --game-headline-offset   the time or score
  *   --game-status-offset     the status under the time or score
@@ -43,7 +42,6 @@
 .game-side,
 .game-extra {
   min-width: 0;
-  translate: 0 var(--game-side-offset);
 }
 .game-side {
   grid-row: 2;

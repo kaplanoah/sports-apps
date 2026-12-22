@@ -1,23 +1,18 @@
 import { readSeriesFacts } from "../../page/js/snapshot.js";
-import { nameEspnMonthKey } from "../../../../shared/worker/espn-months.js";
-import { nameStoredFeedKey } from "../../../../shared/worker/feed-keeper.js";
-import { readGameFacts } from "./adapters/game-facts.js";
-import { readIdentityGames } from "../../../../shared/worker/espn-adapter.js";
-import { findTeamCodeByEspnId } from "../../page/js/teams.js";
+import { ESPN_VENDOR } from "../../../../shared/worker/espn-adapter.js";
+import { GAME_FACT_FIELDS, readGameFacts } from "../../../../shared/worker/basketball-season.js";
 
-const NETWORK_PREFIX = nameStoredFeedKey(nameEspnMonthKey(""));
-
+// ESPN is the WNBA's source, so the store names each game and player by an id of its own, which
+// ESPN's is tied to as it's first seen. The league's own feeds refuse the store, but the ids it
+// named records by stay in the ledger: they register the records they named, a record ESPN names
+// first takes the league's entry that matches it, and an old link by the league's id still opens.
 /** @type {import("../../../../shared/worker/identity-documents.js").IdentityPolicy} */
 export const identityPolicy = {
   league: "wnba",
-  vendor: "wnba",
+  vendor: ESPN_VENDOR,
+  formerVendors: ["wnba"],
   storeIdMode: "internal",
-  gameFactFields: ["season", "isCupFinal"],
-  readGameFacts: (game, season) => ({ ...(season && { season }), ...readGameFacts(game.id) }),
+  gameFactFields: GAME_FACT_FIELDS,
+  readGameFacts,
   readSeriesFacts,
-  vendorGameSourcePrefix: NETWORK_PREFIX,
-  readSavedVendorGames: (key, value, limit) =>
-    key.startsWith(NETWORK_PREFIX)
-      ? readIdentityGames([value?.data], findTeamCodeByEspnId, limit)
-      : null,
 };

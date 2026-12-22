@@ -5,7 +5,7 @@ import {
   nameSummaryRequest,
   findEventId,
 } from "../../worker/src/adapters/lead.js";
-import { ESPN_HEADERS } from "../../worker/src/wnba.js";
+import { ESPN_HEADERS } from "../../worker/src/espn.js";
 
 // Records what a game's Highlights section reads from ESPN for one game: the day's scoreboard and
 // the game's summary, each trimmed to what the Worker reads.

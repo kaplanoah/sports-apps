@@ -493,7 +493,7 @@ test("a report names why the store's last update missed a feed, on a line after 
     at: new Date(NOW).toISOString(),
     error: "wnba_feeds_missing",
     detail: "standings",
-    reasons: "standings: The WNBA answered 503",
+    reasons: "standings: ESPN answered 503",
   });
   await openSettings(page);
 
@@ -504,7 +504,7 @@ test("a report names why the store's last update missed a feed, on a line after 
       return shares.at(-1)?.text;
     })
     .toMatch(
-      /^Now .*\nUpdates since .*: detail standings, error wnba_feeds_missing, reasons standings: The WNBA answered 503$/m,
+      /^Now .*\nUpdates since .*: detail standings, error wnba_feeds_missing, reasons standings: ESPN answered 503$/m,
     );
 });
 

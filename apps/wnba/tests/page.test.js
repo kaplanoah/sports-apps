@@ -14,8 +14,8 @@ import { renderScoreboard } from "../page/js/scoreboard.js";
 import { listSeasonGames } from "../page/js/snapshot.js";
 import { readSearchGame } from "../page/js/search-terms.js";
 import { describeSeriesStanding, isFieldSet, isPlayoffsOver } from "../page/js/series.js";
-import { buildSnapshot } from "../worker/src/adapters/wnba.js";
-import { buildSeasonWithLeaders } from "./player-fixtures.js";
+import { addSeasonLeaders } from "./player-fixtures.js";
+import { AFTERNOON_NOW, readAfternoonSeason, readWholeSeason } from "./season-fixtures.js";
 import { describeStampProblem, renderStampLines } from "../page/js/stamp.js";
 import { renderStandings, renderStandingsLists } from "../page/js/standings-view.js";
 import { renderTeamSheet } from "../page/js/team-view.js";
@@ -24,16 +24,9 @@ import { TEAMS } from "../page/js/teams.js";
 import { dropSpokenOnly, normalizeSpaces } from "../../../tests/text.js";
 import { checkInTimeZone, EASTERN } from "../../../tests/time-zone.js";
 
-const AFTERNOON = JSON.parse(
-  readFileSync(`${import.meta.dirname}/fixtures/2026-09-30-afternoon.json`, "utf8"),
-);
-const NOW = Date.parse(AFTERNOON.now);
-// The afternoon's recording has no players' averages, so the next day's stand in for them.
-const GAMES = JSON.parse(
-  readFileSync(`${import.meta.dirname}/fixtures/2026-10-01-games.json`, "utf8"),
-);
+const NOW = Date.parse(AFTERNOON_NOW);
 // The afternoon, with the leading scorers the store works out from the season's totals.
-const SEASON = buildSeasonWithLeaders(AFTERNOON.responses, { season: 2026, now: NOW });
+const SEASON = addSeasonLeaders(readAfternoonSeason());
 
 // Each tag reads as a space, and the page's separator as a bar.
 const readText = (markup) =>
@@ -82,10 +75,7 @@ const listGameIds = (days) =>
 
 // Every game of the season, from the whole season's schedule of the next day.
 const WHOLE_SCHEDULE = {
-  games: buildSnapshot(
-    { ...AFTERNOON.responses, schedule: GAMES.preview.schedule },
-    { season: 2026, now: NOW },
-  ).schedule,
+  games: readWholeSeason().schedule,
 };
 
 function replaceGame(season, id, changes) {
@@ -112,8 +102,8 @@ const LIVE_TONIGHT = replaceGame(SEASON, "1042600132", {
   status: "Q4 3:48",
   period: 4,
   clock: "3:48",
-  away: { team: "ATL", seed: 4, score: 71, seriesWins: 1, isInBonus: false, timeouts: 2 },
-  home: { team: "WAS", seed: 5, score: 68, seriesWins: 0, isInBonus: true, timeouts: 1 },
+  away: { team: "ATL", seed: 4, score: 71, seriesWins: 1, timeouts: 2 },
+  home: { team: "WAS", seed: 5, score: 68, seriesWins: 0, timeouts: 1 },
 });
 
 test("a team's dot shows its logo's colors, top then bottom, with a lighter half given less room", () => {
@@ -203,10 +193,10 @@ test("a game without a set time falls on the league's day, even out west", () =>
   assert.deepEqual(checkInTimeZone("America/Los_Angeles", readDay), [10, 4]);
 });
 
-test("a live game shows its clock and who's in the bonus", () =>
+test("a live game shows its clock", () =>
   inEastern(() => {
     const text = readDay(LIVE_TONIGHT, "2026-09-30");
-    assert.match(text, /^Sep 30 Wed 4 Dream 1st Rd 1-0 71 68 Q4 3:48 5 Mystics Bonus 2 Valkyries /);
+    assert.match(text, /^Sep 30 Wed 4 Dream 1st Rd 1-0 71 68 Q4 3:48 5 Mystics 2 Valkyries /);
   }));
 
 test("a game still under way past midnight stays on the day it began, which the list opens on", () =>
@@ -239,10 +229,7 @@ test("a date without games a tap brings into the list says so beside its date, n
 
 test("the All-Star Game's row names it, and shows each team's name beside its star, the visitors' orange and the home team's white, and opens nothing", () =>
   inEastern(() => {
-    const whole = buildSnapshot(
-      { ...AFTERNOON.responses, schedule: GAMES.preview.schedule },
-      { season: 2026, now: NOW },
-    );
+    const whole = readWholeSeason();
     const { days } = listDays(whole, { schedule: { games: whole.schedule } });
     const { markup } = days.find(({ day }) => day === "2026-07-25") ?? {};
     assert.match(readText(markup), /^Jul 25 Sat Spoon All-Star Game 129 122 Final Coop$/);
@@ -491,8 +478,8 @@ test("a series with a game under way says its score, top team first, and where t
     assert.match(text, /4 seed Dream 1 5 seed Mystics 0 71-68 with 3:48 in Q4 /);
     assert.match(renderBracket(LIVE_TONIGHT, NOW).text, /class="card-note live"/);
     const dreamAtHome = replaceGame(LIVE_TONIGHT, "1042600132", {
-      away: { team: "WAS", seed: 5, score: 68, seriesWins: 0, isInBonus: false, timeouts: 1 },
-      home: { team: "ATL", seed: 4, score: 71, seriesWins: 1, isInBonus: true, timeouts: 2 },
+      away: { team: "WAS", seed: 5, score: 68, seriesWins: 0, timeouts: 1 },
+      home: { team: "ATL", seed: 4, score: 71, seriesWins: 1, timeouts: 2 },
     });
     assert.match(readText(renderBracket(dreamAtHome, NOW)), /Mystics 0 71-68 with 3:48 in Q4 /);
   }));
@@ -513,8 +500,8 @@ test("a live game's note says where the game is in overtime, at halftime, and af
 test("a live game without its score yet still says where it is", () =>
   inEastern(() => {
     const noScores = replaceGame(LIVE_TONIGHT, "1042600132", {
-      away: { team: "ATL", seed: 4, score: null, seriesWins: 1, isInBonus: false, timeouts: 2 },
-      home: { team: "WAS", seed: 5, score: null, seriesWins: 0, isInBonus: false, timeouts: 1 },
+      away: { team: "ATL", seed: 4, score: null, seriesWins: 1, timeouts: 2 },
+      home: { team: "WAS", seed: 5, score: null, seriesWins: 0, timeouts: 1 },
     });
     assert.match(readText(renderBracket(noScores, NOW)), /Mystics 0 Live with 3:48 in Q4 /);
   }));
@@ -751,10 +738,7 @@ function readTeam(season, code) {
 }
 
 // The afternoon, with the whole season's schedule from the next day, its regular season and all.
-const WHOLE_SEASON = buildSeasonWithLeaders(
-  { ...AFTERNOON.responses, schedule: GAMES.preview.schedule },
-  { season: 2026, now: NOW },
-);
+const WHOLE_SEASON = addSeasonLeaders(readWholeSeason());
 const SEATTLES_LAST = WHOLE_SEASON.nearestGames.find((game) => game.id === "1022600325");
 
 /**
@@ -918,7 +902,7 @@ test("a team's sheet shows its nearest games, its playoffs across from the field
         "Regular season range for all teams Playoffs range, beyond regular season range " +
         "Regular season 44 games PPG 91.3 3rd of 15 Opp PPG 84.5 4th of 15 Margin +6.9 3rd of 15 " +
         "Home 15-7 3rd of 15 Road 15-7 3rd of 15 Last 10 9-1 Streak W 5 " +
-        "Leading scorers Per game Player Pts Reb Ast FG% Min Allisha Gray 19.0 3.5 2.6 46.2 32.6 " +
+        "Leading scorers Per game Player Pts Reb Ast FG% Min Allisha Gray 19.0 3.5 2.6 46.3 32.6 " +
         "Rhyne Howard 17.7 3.8 3.7 40.5 34.2 Angel Reese 16.4 12.1 2.8 45.1 31.0 " +
         "Jordin Canada 11.6 3.5 7.3 43.1 31.1 DeWanna Bonner 10.4 6.0 1.6 40.2 26.8 Titles None yet",
     );
@@ -938,7 +922,7 @@ test("a team's sheet shows its nearest games, its playoffs across from the field
  * @param {{ number: number, day: number, place: "home" | "away", own: number, theirs: number, state?: string }} game
  */
 function makeAtlantaGame({ number, day, place, own, theirs, state = "final" }) {
-  const side = { seriesWins: 0, isInBonus: false, timeouts: null };
+  const side = { seriesWins: 0, timeouts: null };
   const atlanta = { ...side, team: "ATL", seed: 4, score: own };
   const washington = { ...side, team: "WAS", seed: 5, score: theirs };
   return {
@@ -1199,7 +1183,7 @@ test("a game's row that opens the game names its teams plainly, and a row still 
 test("a team's leading scorers set their shooting and minutes apart, and a leader saved without them shows dashes", () => {
   assert.match(
     renderTeamSheet(SEASON, "ATL", { year: 2026, now: NOW }).body.text,
-    /<td>2\.6<\/td>\s*<td class="quiet-stat">46\.2<\/td>\s*<td class="quiet-stat">32\.6<\/td>/,
+    /<td>2\.6<\/td>\s*<td class="quiet-stat">46\.3<\/td>\s*<td class="quiet-stat">32\.6<\/td>/,
   );
   const leaders = SEASON.leaders.map(({ minutes, fieldGoalShare, ...leader }) => leader);
   assert.match(readTeam({ ...SEASON, leaders }, "ATL").body, / Allisha Gray 19\.0 3\.5 2\.6 - - /);
@@ -1520,34 +1504,20 @@ test("the header never names a game the league put off as the next tip-off", () 
     assert.doesNotMatch(readStampLines(putOff, NOW)[1] ?? "", /Dream @ Mystics/);
   }));
 
-test("the header names a problem with the page's server or the league's feeds", () => {
+test("the header names a problem with the page's server or ESPN's feeds", () => {
   assert.equal(
     describeStampProblem({ status: null, problem: "Can't reach the page's server right now" }),
     "Can't reach the page's server right now",
   );
   assert.equal(describeStampProblem({ status: null, problem: "" }), "");
-  const status = { error: "wnba_feeds_missing", detail: "bracket, standings" };
+  assert.equal(
+    describeStampProblem({ status: { error: "upstream_error" }, problem: "" }),
+    "ESPN isn't answering right now",
+  );
+  const status = { error: "wnba_feeds_missing", detail: "standings, months" };
   assert.equal(
     describeStampProblem({ status, problem: "" }),
-    "The WNBA stopped sending the bracket and the standings",
-  );
-});
-
-test("the header says nothing of the scoreboard while ESPN's scores stand in for it", () => {
-  const standingIn = { error: "wnba_feeds_missing", detail: "scoreboard", standIn: "espn" };
-  assert.equal(describeStampProblem({ status: standingIn, problem: "" }), "");
-  assert.equal(
-    describeStampProblem({ status: { ...standingIn, detail: "bracket, scoreboard" }, problem: "" }),
-    "The WNBA stopped sending the bracket",
-  );
-});
-
-test("the header leaves out a feed the store's status says has nothing to send", () => {
-  const idle = { error: "wnba_feeds_missing", detail: "scoreboard", idle: "scoreboard" };
-  assert.equal(describeStampProblem({ status: idle, problem: "" }), "");
-  assert.equal(
-    describeStampProblem({ status: { ...idle, detail: "scoreboard, standings" }, problem: "" }),
-    "The WNBA stopped sending the standings",
+    "ESPN stopped sending the standings and scores",
   );
 });
 

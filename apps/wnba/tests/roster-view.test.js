@@ -1,7 +1,7 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
-import { LEAGUE_STORE_IDS } from "../../../shared/worker/basketball-season.js";
+import { readNameLetters } from "../../../shared/worker/player-name.js";
 import {
   chooseSort,
   DEFAULT_SORT,
@@ -12,39 +12,28 @@ import {
   sortRows,
 } from "../page/js/roster-view.js";
 import { isStillPlaying } from "../page/js/series.js";
-import { buildSnapshot } from "../worker/src/adapters/wnba.js";
+import { readAfternoonSeason } from "./season-fixtures.js";
 import { listOutPlayers } from "../worker/src/injuries.js";
-import { describeRoster } from "../worker/src/adapters/roster.js";
 import { convertToText, Markup } from "../../../shared/page/html.js";
 import { stripTags } from "../../../tests/text.js";
-import { readSeasonAverages } from "./player-fixtures.js";
+import { KEPT_ROSTERS, readSeasonAverages } from "./player-fixtures.js";
 
-const AFTERNOON = JSON.parse(
-  readFileSync(`${import.meta.dirname}/fixtures/2026-09-30-afternoon.json`, "utf8"),
-);
-const ROSTERS = JSON.parse(
-  readFileSync(`${import.meta.dirname}/fixtures/2026-10-06-league-rosters.json`, "utf8"),
-);
 const INJURIES = JSON.parse(
   readFileSync(`${import.meta.dirname}/fixtures/2026-10-11-espn-injuries.json`, "utf8"),
 );
-const { series: SERIES } = buildSnapshot(AFTERNOON.responses, {
-  season: 2026,
-  now: Date.parse(AFTERNOON.now),
-});
+const { series: SERIES } = readAfternoonSeason();
 const { averages: AVERAGES } = readSeasonAverages();
-const LIBERTY = describeRoster({
-  ids: LEAGUE_STORE_IDS,
-  onPlayerFailure: (error) => {
-    throw error;
-  },
-  team: "NYL",
-  season: 2026,
-  leagueRoster: ROSTERS.rosters["NYL:2026"],
-  playerList: ROSTERS.playerList,
-  outPlayers: listOutPlayers(INJURIES.report).NYL,
-  now: Date.parse(ROSTERS.recordedAt),
-});
+// The Liberty's roster as the store keeps it, with who ESPN's injury report says is out.
+const OUT_BY_NAME = new Map(
+  listOutPlayers(INJURIES.report).NYL.map(({ name, ...out }) => [name, out]),
+);
+const LIBERTY = {
+  ...KEPT_ROSTERS.rosters[2026].NYL,
+  players: KEPT_ROSTERS.rosters[2026].NYL.players.map((/** @type {any} */ player) => ({
+    ...player,
+    out: OUT_BY_NAME.get(readNameLetters(`${player.firstName} ${player.lastName}`)) ?? null,
+  })),
+};
 
 /** @param {{ sort?: any, isLoading?: boolean, roster?: any, failure?: any, showsOut?: boolean }} [options] */
 const renderText = ({
@@ -86,7 +75,7 @@ function listRowPlayers(markup, table) {
   return [...rows.matchAll(/data-player-row="([^"]+)"/g)].map((match) => match[1]);
 }
 
-test("each player on the roster has her averages from the league, or none before she's played", () => {
+test("each player on the roster has her averages, or none before she's played", () => {
   const rows = matchAverages(LIBERTY.players, AVERAGES);
   const findRow = (lastName) => rows.find((row) => row.lastName === lastName);
   assert.equal(rows.length, 15);
@@ -97,7 +86,7 @@ test("each player on the roster has her averages from the league, or none before
   assert.equal(findRow("Balogun").averages, null);
 });
 
-test("a player finds her averages by the league's id, under whatever team they were last counted for, whether saved as a number or as text", () => {
+test("a player finds her averages by her id, under whatever team they were last counted for, whether saved as a number or as text", () => {
   const player = { ...LIBERTY.players[0], id: "1630149" };
   for (const id of [1630149, "1630149"]) {
     const averages = [{ ...AVERAGES[0], id, team: "TOR" }];
@@ -171,7 +160,7 @@ test("the roster lists its players by last name with their facts, their points, 
   assert.match(markup, /class="roster-player" aria-sort="ascending"/);
   assert.deepEqual(
     [...readCells(markup, "1627668"), ...readCells(markup, "1627668:facts")],
-    ["30", "F", `6'4"`, "Connecticut", "32", "2016", "42", "32.9", "20.8", "8.3", "3.3"],
+    ["30", "F", `6'4"`, "Connecticut", "32", "2016", "42", "33.0", "20.8", "8.3", "3.3"],
   );
   assert.doesNotMatch(markup, /Steals|Blocks/);
 });

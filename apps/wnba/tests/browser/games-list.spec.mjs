@@ -39,14 +39,12 @@ test("a score the Worker saves shows up without a reload", async ({ page }) => {
     const game = season.games.find((each) => each.id === "1042600132");
     Object.assign(game, { state: "live", status: "Q2 5:10", period: 2, clock: "5:10" });
     Object.assign(game.away, { score: 30 });
-    Object.assign(game.home, { score: 27, isInBonus: true });
+    Object.assign(game.home, { score: 27 });
     return season;
   });
   const row = page.locator('[data-game="1042600132"]');
   await expect(row.locator(".game-status .clock")).toHaveText("Q2 5:10");
   await expect(row.locator(".game-headline .score")).toHaveText(/30\s*27/);
-  await expect(row.locator(".game-extra.home .bonus")).toHaveText("Bonus");
-  await expect(row.locator(".game-extra.away")).toBeEmpty();
   await expect(page.locator("#stamp > span").first()).toHaveText(
     /^NOW\s*Dream @ Mystics 30-27 with 5:10 in Q2$/,
   );
@@ -56,23 +54,17 @@ test("a score the Worker saves shows up without a reload", async ({ page }) => {
   await expect(page.locator("#stamp")).toHaveCSS("font-size", `${detail.size}px`);
 });
 
-test("the header says the WNBA stopped sending today's scores, but not while the Worker says it has none to send", async ({
-  page,
-}) => {
+test("the header says ESPN stopped sending scores", async ({ page }) => {
   const app = await openApp(page);
-  const missingScores = {
+  await app.writeDocument("live/status", {
     at: new Date(NOW).toISOString(),
     error: "wnba_feeds_missing",
-    detail: "scoreboard",
-  };
-  await app.writeDocument("live/status", missingScores);
-  const problem = page.locator("#stamp .stamp-err");
-  await expect(problem).toHaveText("The WNBA stopped sending today's scores");
-  await app.writeDocument("live/status", { ...missingScores, idle: "scoreboard" });
-  await expect(problem).toHaveCount(0);
+    detail: "months",
+  });
+  await expect(page.locator("#stamp .stamp-err")).toHaveText("ESPN stopped sending scores");
 });
 
-test("a team stays put as Bonus comes and goes, level with the score", async ({ page }) => {
+test("a team stays put as its game goes live, level with the score", async ({ page }) => {
   const app = await openApp(page);
   await page.getByRole("tab", { name: "Games" }).click();
   const row = page.locator('[data-game="1042600132"]');
@@ -84,29 +76,19 @@ test("a team stays put as Bonus comes and goes, level with the score", async ({ 
     Promise.all(
       [".game-side.away", ".game-side.home"].map((side) => findCenter(row.locator(side))),
     );
-  const goLive = (isInBonus) =>
-    app.changeSeason((season) => {
-      const game = season.games.find((each) => each.id === "1042600132");
-      Object.assign(game, { state: "live", status: "Q2 5:10", period: 2, clock: "5:10" });
-      Object.assign(game.away, { score: 30 });
-      Object.assign(game.home, { score: 27, isInBonus });
-      return season;
-    });
 
   const before = await readTeamCenters();
-  await goLive(true);
-  await expect(row.locator(".bonus")).toHaveText("Bonus");
-  const [rowBox, bonusBox] = await Promise.all([
-    row.boundingBox(),
-    row.locator(".bonus").boundingBox(),
-  ]);
-  expect(bonusBox?.height).toBe(15);
-  expect((bonusBox?.y ?? 0) - (rowBox?.y ?? 0)).toBe(56);
-  expect(await readTeamCenters()).toEqual(before);
-  await goLive(false);
-  await expect(row.locator(".bonus")).toHaveCount(0);
+  await app.changeSeason((season) => {
+    const game = season.games.find((each) => each.id === "1042600132");
+    Object.assign(game, { state: "live", status: "Q2 5:10", period: 2, clock: "5:10" });
+    Object.assign(game.away, { score: 30 });
+    Object.assign(game.home, { score: 27 });
+    return season;
+  });
+  await expect(row.locator(".game-status .clock")).toHaveText("Q2 5:10");
   expect(await readTeamCenters()).toEqual(before);
   expect(Math.abs(before[0] - (await findCenter(row.locator(".score"))))).toBeLessThan(1);
+  await expect(row.locator(".bonus")).toHaveCount(0);
 });
 
 test("a regular-season game's score and status sit where a playoff game's do, the score level with its teams", async ({

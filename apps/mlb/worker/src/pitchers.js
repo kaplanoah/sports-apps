@@ -6,7 +6,11 @@ import {
   composePitcher,
 } from "./adapters/pitchers.js";
 import { describeError, respondError, respondJson } from "../../../../shared/worker/responses.js";
-import { readSeasonDocs, noteLeagueRead } from "../../../../shared/worker/store-reads.js";
+import {
+  readAskedSeason,
+  readSeasonDocs,
+  noteLeagueRead,
+} from "../../../../shared/worker/store-reads.js";
 import { SEASON_PARAM } from "./mlb.js";
 /** @typedef {import("../../../../shared/worker/store-reads.js").ReadDoc} ReadDoc */
 
@@ -19,11 +23,12 @@ export function createPitcherServer({
   /**
    * The parts of the sheet the store keeps, each null until filled.
    * @param {number} id
-   * @param {number} season
+   * @param {import("../../../../shared/worker/store-reads.js").AskedSeason} asked
    * @param {ReadDoc} readDoc
    */
-  async function readSaved(id, season, readDoc) {
-    const { docs, isCurrentSeason } = await readSeasonDocs(readDoc, season, [
+  async function readSaved(id, asked, readDoc) {
+    const { season } = asked;
+    const { docs, isCurrentSeason } = await readSeasonDocs(readDoc, asked, [
       namePitcherKey(season, id),
       nameStartersKey(season),
     ]);
@@ -40,10 +45,11 @@ export function createPitcherServer({
   async function servePitcher(url, readDoc, countLeagueRead) {
     const id = readPersonId(url.searchParams);
     if (id == null) return respondError(400, "invalid_argument", "id must be an MLB person id");
-    const season = SEASON_PARAM.readSeason(url.searchParams, now());
-    if (season == null) return respondError(400, "invalid_argument", SEASON_PARAM.rule);
     try {
-      const saved = await readSaved(id, season, readDoc);
+      const asked = await readAskedSeason(SEASON_PARAM, url.searchParams, readDoc);
+      if (asked instanceof Response) return asked;
+      const { season } = asked;
+      const saved = await readSaved(id, asked, readDoc);
       const hasStoreGap = saved.isCurrentSeason && (!saved.pitcher || !saved.qualified);
       const [pitcher, qualified] = await Promise.all([
         saved.pitcher ?? fetchPitcher(id, season),

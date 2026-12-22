@@ -1,21 +1,22 @@
 import { createTeamFinder } from "#shared/team-finder.js";
 
-// Keyed by the league's own three-letter codes. `id` is the league's team ID, which its
-// standings name teams by, and `espnId` is ESPN's, which the backup scores name teams by. Colors
-// are the top and bottom of the team's dot, in the shades of its own logo, and `dotSplit` is the
-// share of the dot, in percent, its top takes: a lighter half looks larger, so it gets a little
-// less, by eye. `chartColors` are what the game sheet draws the team's side of its charts and bars
-// in, on each theme, first choice then other, each its color made just dark or light enough for
-// the team's name to read in it. The first choice is the color that best tells the team apart,
-// which is usually its dot's top. A first choice too gray or too dark to tell apart at a mark's
-// size, like the Storm's green and the Tempo's bordeaux, is made stronger, and on Maple lighter, at
-// its own hue; where that takes it lighter than text needs, `nameColors` keeps the shade of it the
-// team's name and numbers read in. `markColors` mark a player on the curves of her sheet, on each theme: the color its first chart color comes from, made only as dark or light as a mark needs to stand out, so it stays as near the team's own as it can. `titles` are the seasons the franchise won the WNBA Finals
-// before the current one, which the page counts from its bracket, and `titlesAs` names the team
-// the franchise was when it won them, if it has since moved.
+// Keyed by each team's three-letter code. `espnId` is ESPN's team ID, which its scoreboards,
+// standings, and rosters name teams by. Colors are the top and bottom of the team's dot, in the
+// shades of its own logo, and `dotSplit` is the share of the dot, in percent, its top takes: a
+// lighter half looks larger, so it gets a little less, by eye. `chartColors` are what the game
+// sheet draws the team's side of its charts and bars in, on each theme, first choice then other,
+// each its color made just dark or light enough for the team's name to read in it. The first choice
+// is the color that best tells the team apart, which is usually its dot's top. A first choice too
+// gray or too dark to tell apart at a mark's size, like the Storm's green and the Tempo's bordeaux,
+// is made stronger, and on Maple lighter, at its own hue; where that takes it lighter than text
+// needs, `nameColors` keeps the shade of it the team's name and numbers read in. `markColors` mark
+// a player on the curves of her sheet, on each theme: the color its first chart color comes from,
+// made only as dark or light as a mark needs to stand out, so it stays as near the team's own as it
+// can. `titles` are the seasons the franchise won the WNBA Finals before the current one, which the
+// page counts from its bracket, and `titlesAs` names the team the franchise was when it won them,
+// if it has since moved.
 export const TEAMS = {
   ATL: {
-    id: 1611661330,
     espnId: 20,
     city: "Atlanta",
     name: "Dream",
@@ -27,7 +28,6 @@ export const TEAMS = {
     titles: [],
   },
   CHI: {
-    id: 1611661329,
     espnId: 19,
     city: "Chicago",
     name: "Sky",
@@ -39,7 +39,6 @@ export const TEAMS = {
     titles: [2021],
   },
   CON: {
-    id: 1611661323,
     espnId: 18,
     city: "Connecticut",
     name: "Sun",
@@ -51,7 +50,6 @@ export const TEAMS = {
     titles: [],
   },
   DAL: {
-    id: 1611661321,
     espnId: 3,
     city: "Dallas",
     name: "Wings",
@@ -64,7 +62,6 @@ export const TEAMS = {
     titlesAs: "Detroit Shock",
   },
   GSV: {
-    id: 1611661331,
     espnId: 129689,
     city: "Golden State",
     name: "Valkyries",
@@ -76,7 +73,6 @@ export const TEAMS = {
     titles: [],
   },
   IND: {
-    id: 1611661325,
     espnId: 5,
     city: "Indiana",
     name: "Fever",
@@ -88,7 +84,6 @@ export const TEAMS = {
     titles: [2012],
   },
   LAS: {
-    id: 1611661320,
     espnId: 6,
     city: "Los Angeles",
     name: "Sparks",
@@ -100,7 +95,6 @@ export const TEAMS = {
     titles: [2001, 2002, 2016],
   },
   LVA: {
-    id: 1611661319,
     espnId: 17,
     city: "Las Vegas",
     name: "Aces",
@@ -112,7 +106,6 @@ export const TEAMS = {
     titles: [2022, 2023, 2025],
   },
   MIN: {
-    id: 1611661324,
     espnId: 8,
     city: "Minnesota",
     name: "Lynx",
@@ -124,7 +117,6 @@ export const TEAMS = {
     titles: [2011, 2013, 2015, 2017],
   },
   NYL: {
-    id: 1611661313,
     espnId: 9,
     city: "New York",
     name: "Liberty",
@@ -136,7 +128,6 @@ export const TEAMS = {
     titles: [2024],
   },
   PDX: {
-    id: 1611661327,
     espnId: 132052,
     city: "Portland",
     name: "Fire",
@@ -148,7 +139,6 @@ export const TEAMS = {
     titles: [],
   },
   PHX: {
-    id: 1611661317,
     espnId: 11,
     city: "Phoenix",
     name: "Mercury",
@@ -160,7 +150,6 @@ export const TEAMS = {
     titles: [2007, 2009, 2014],
   },
   SEA: {
-    id: 1611661328,
     espnId: 14,
     city: "Seattle",
     name: "Storm",
@@ -173,7 +162,6 @@ export const TEAMS = {
     titles: [2004, 2010, 2018, 2020],
   },
   TOR: {
-    id: 1611661332,
     espnId: 131935,
     city: "Toronto",
     name: "Tempo",
@@ -185,7 +173,6 @@ export const TEAMS = {
     titles: [],
   },
   WAS: {
-    id: 1611661322,
     espnId: 16,
     city: "Washington",
     name: "Mystics",
@@ -198,5 +185,4 @@ export const TEAMS = {
   },
 };
 
-export const findTeamCode = createTeamFinder(TEAMS, "id");
 export const findTeamCodeByEspnId = createTeamFinder(TEAMS, "espnId");

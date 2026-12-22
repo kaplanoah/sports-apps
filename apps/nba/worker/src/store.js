@@ -1,28 +1,28 @@
 import { identityPolicy } from "./identity-policy.js";
-import { choosePollDelay } from "./adapters/nba.js";
+import { nba } from "./espn-season.js";
 import { createSeasonStore } from "../../../../shared/worker/season-store.js";
-import * as SeasonUpdater from "./season-updater.js";
-import { createSnapshotLoader } from "./snapshot.js";
+import { STATUS_FIELDS } from "../../../../shared/worker/espn-basketball.js";
 
 export { forwardToStore, readStoreHealth } from "../../../../shared/worker/season-store.js";
 
 /**
  * @type {import("../../../../shared/worker/season-store.js").League<
- *   ReturnType<typeof import("./adapters/nba.js").buildSnapshot>,
- *   Awaited<ReturnType<typeof SeasonUpdater.readUpdates>>
+ *   ReturnType<typeof nba.buildSnapshot>,
+ *   Awaited<ReturnType<typeof nba.readUpdates>>
  * >}
  */
 const league = {
   identity: identityPolicy,
   createLoadSnapshot: (storage, fetchImpl, readDoc, identityLookup) =>
-    createSnapshotLoader({ storage, fetchImpl, readDoc, identityLookup }).loadSnapshot,
-  loadCurrentSnapshot: SeasonUpdater.loadCurrentSnapshot,
-  readUpdates: SeasonUpdater.readUpdates,
-  saveSnapshot: SeasonUpdater.saveSnapshot,
-  describeSnapshotStatus: SeasonUpdater.describeSnapshotStatus,
-  statusFields: SeasonUpdater.STATUS_FIELDS,
-  choosePollDelay,
-  listNotifications: SeasonUpdater.listNotifications,
+    nba.createSnapshotLoader({ storage, fetchImpl, readDoc, identityLookup }).loadSnapshot,
+  loadCurrentSnapshot: nba.loadCurrentSnapshot,
+  readUpdates: nba.readUpdates,
+  saveSnapshot: nba.saveSnapshot,
+  describeSnapshotStatus: nba.describeSnapshotStatus,
+  statusFields: STATUS_FIELDS,
+  choosePollDelay: nba.choosePollDelay,
+  // The NBA has no page to tell anyone of its finals.
+  listNotifications: () => [],
 };
 
 export const SeasonStore = createSeasonStore(league);

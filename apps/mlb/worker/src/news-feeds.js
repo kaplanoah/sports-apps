@@ -8,10 +8,6 @@ import {
 
 // The outlets MLB's news reads, the Mets' own beat writers among them.
 
-// Some outlets turn away a caller that doesn't read as a browser.
-const NEWS_USER_AGENT =
-  "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/140.0.0.0 Safari/537.36";
-
 /** @type {import("../../../../shared/worker/news-feeds.js").NewsFeed[]} */
 export const NEWS_FEEDS = [
   {
@@ -108,5 +104,4 @@ export const NEWS_FEEDS = [
 ];
 
 /** @param {typeof fetch} fetchImpl */
-export const readMlbNews = (fetchImpl) =>
-  readNewsFeeds(fetchImpl, NEWS_FEEDS, { userAgent: NEWS_USER_AGENT });
+export const readMlbNews = (fetchImpl) => readNewsFeeds(fetchImpl, NEWS_FEEDS);

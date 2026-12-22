@@ -21,7 +21,7 @@ import {
   VALKYRIES_AT_WINGS,
   startValkyriesAtWings,
   finishValkyriesAtWings,
-  liveBoxScore,
+  liveSummary,
 } from "./game-sheet-games.mjs";
 import { openSeasonPart } from "../../../../tests/browser/season-tab.mjs";
 import { THEMES } from "../../../../tests/browser/theme-layout.mjs";
@@ -132,6 +132,12 @@ test("a final's sheet charts the lead through the game under its quarters, and o
   await sheet.getByRole("button", { name: "Close" }).click();
   await expect(sheet).toBeHidden();
 
+  await page.route(matchPath("/lead"), (route) =>
+    route.fulfill({
+      status: 404,
+      json: { error: { code: "not_found", message: "ESPN has no such game that day" } },
+    }),
+  );
   await openGameSheet(page, ACES_AT_FEVER);
   await expect(sheet.locator(".line-score tbody tr")).toHaveCount(2);
   await expect(sheet.locator(".sheet-part h3")).toHaveText([
@@ -244,12 +250,16 @@ test("on a phone, a game's teams sit at one height under its title whether it's 
   page,
 }) => {
   await page.setViewportSize({ width: 390, height: 844 });
-  const app = await openApp(page);
+  const app = await openApp(page, { league: { summaries: { 1042600112: liveSummary } } });
   await app.changeSeason(startValkyriesAtWings);
-  /** @param {string} name */
-  const measureBand = async (name) => {
+  /**
+   * @param {string} name
+   * @param {boolean} [isInBonus] whether the home side shows Bonus, which the band waits for
+   */
+  const measureBand = async (name, isInBonus = false) => {
     const sheet = await openGameSheet(page, name);
     await expect(sheet.locator(".faceoff-score")).toBeVisible();
+    if (isInBonus) await expect(sheet.locator(".faceoff-side.home .bonus")).toHaveText("Bonus");
     const band = await sheet.locator(".sheet-top").evaluate((top) => {
       const measure = (/** @type {string} */ selector) =>
         /** @type {Element} */ (top.querySelector(selector)).getBoundingClientRect();
@@ -274,7 +284,7 @@ test("on a phone, a game's teams sit at one height under its title whether it's 
   };
 
   const final = await measureBand(ACES_AT_FEVER);
-  const live = await measureBand(VALKYRIES_AT_WINGS);
+  const live = await measureBand(VALKYRIES_AT_WINGS, true);
   const upcoming = await measureBand(FEVER_AT_ACES);
   for (const band of [live, upcoming]) expect(band.title).toBeCloseTo(final.title, 0);
   for (const band of [final, live, upcoming])
@@ -293,7 +303,7 @@ test("on a phone, Bonus hangs under its own team's record, at its side's edge", 
   page,
 }) => {
   await page.setViewportSize({ width: 390, height: 844 });
-  const app = await openApp(page);
+  const app = await openApp(page, { league: { summaries: { 1042600112: liveSummary } } });
   await app.changeSeason(startValkyriesAtWings);
   const sheet = await openGameSheet(page, VALKYRIES_AT_WINGS);
   const side = sheet.locator(".faceoff-side.home");
@@ -492,7 +502,10 @@ for (const { screen, viewport } of [
     test("every piece of text in a live game's row, its sheet, a final's sheet and its Highlights, and a preview keeps to its type role", async ({
       page,
     }) => {
-      const app = await openApp(page, { league: { boxScores: { 1042600112: liveBoxScore } } });
+      const app = await openApp(page, {
+        league: { summaries: { 1042600112: liveSummary } },
+        isWholeSeason: true,
+      });
       await app.changeSeason(startValkyriesAtWings);
       await keepHighlights(page, app, ACES_AT_FEVER);
       const sheet = await openGameSheet(page, VALKYRIES_AT_WINGS);
@@ -580,15 +593,15 @@ test.describe("on a phone, with less motion", () => {
   test("the game's facts under the team stats break only after a dot, each fact on one line", async ({
     page,
   }) => {
-    const app = await openApp(page, { league: { boxScores: { 1042600112: liveBoxScore } } });
+    const app = await openApp(page, { league: { summaries: { 1042600112: liveSummary } } });
     await app.changeSeason(startValkyriesAtWings);
     const sheet = await openGameSheet(page, VALKYRIES_AT_WINGS);
     const note = sheet.locator(".tape-note");
-    await expect(note).toContainText("Timeouts left");
+    await expect(note).toContainText("Ties");
 
     expect(groupLines(await readWordTops(note))).toEqual([
-      "Biggest lead: Valkyries 8, Wings 8 \u2022 Lead changes: 15 \u2022",
-      "Ties: 14 \u2022 Timeouts left: Valkyries 0, Wings 1",
+      "Biggest lead: Valkyries 8, Wings 8 \u2022",
+      "Lead changes: 15 \u2022 Ties: 14",
     ]);
   });
 });

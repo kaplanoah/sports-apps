@@ -9,8 +9,13 @@ import {
   validateSportsData,
 } from "./sports-schema.js";
 import { isSameJson } from "../page/compare.js";
-import { isMintedId, isRecordType, nameMintedId } from "../page/store-path.js";
-import { nameIdentityGameGroup } from "./identity-matching.js";
+import { isRecordType, nameMintedId } from "../page/store-path.js";
+import {
+  describeMatchEvidence,
+  findConfidentMatch,
+  nameIdentityGameGroup,
+  nameMatchMethod,
+} from "./identity-matching.js";
 import { readPlayerName } from "./player-name.js";
 import { hashTextInFull } from "./hash-text.js";
 
@@ -19,12 +24,9 @@ export const IDENTITY_COVERAGE_KEY = `${IDENTITY_PREFIX}coverage-revision`;
 export const IDENTITY_BACKFILL_KEY = `${IDENTITY_PREFIX}backfill`;
 export const IDENTITY_ERROR_PREFIX = `${IDENTITY_PREFIX}error:`;
 export const IDENTITY_UNREGISTERED_PREFIX = `${IDENTITY_PREFIX}unregistered:`;
-export const IDENTITY_RETRY_PREFIX = `${IDENTITY_PREFIX}retry:`;
 export const IDENTITY_WORK_KEY = `${IDENTITY_PREFIX}work`;
 /** Where a store keeps how its last move of its records to another ID mode went. */
 export const IDENTITY_MIGRATION_KEY = `${IDENTITY_PREFIX}migration`;
-const SOURCE_REJECTION_PREFIX = `${IDENTITY_PREFIX}source-rejected:`;
-const nameSourceRejectionKey = (key) => `${SOURCE_REJECTION_PREFIX}${encodeURIComponent(key)}`;
 export const nameIdentityErrorKey = (key, kind) =>
   `${IDENTITY_ERROR_PREFIX}${kind}:${encodeURIComponent(key)}`;
 export const IDENTITY_PREFIX_END = namePrefixEnd(IDENTITY_PREFIX);
@@ -34,12 +36,8 @@ export const isIdentityVendorKey = (key) => key.startsWith(VENDOR_PREFIX);
 const nameStatusKey = (league) => `${IDENTITY_PREFIX}status:${encodeURIComponent(league)}`;
 export const IDENTITY_CANDIDATE_PREFIX = `${IDENTITY_PREFIX}candidate:`;
 export const IDENTITY_CANDIDATE_END = namePrefixEnd(IDENTITY_CANDIDATE_PREFIX);
-export const nameIdentityCandidateGroup = (type, record) =>
+const nameIdentityCandidateGroup = (type, record) =>
   type === "game" ? nameIdentityGameGroup(record) : readPlayerName(record);
-export const isIdentityNativeCandidate = (type, entry, vendor) =>
-  type !== "game" || !!entry.vendors[vendor];
-const nameFactsRevisionKey = (league) =>
-  `${IDENTITY_PREFIX}facts-revision:${encodeURIComponent(league)}`;
 /**
  * Where a store keeps the ID mode its documents name records by, for a league whose policy names
  * none: "vendor" while they keep the league's IDs, and "internal" once they hold minted ones.
@@ -68,7 +66,6 @@ const nameVendorKey = (league, type, vendor, id) =>
   `${VENDOR_PREFIX}${encodeURIComponent(vendor)}:${encodeURIComponent(league)}:${type}:${encodeURIComponent(id)}`;
 const nameProblemKey = (key) => `${IDENTITY_PREFIX}problem:${key}`;
 const PROBLEM_PREFIX = nameProblemKey(VENDOR_PREFIX);
-export class IdentityFactsChanged extends Error {}
 
 /** @param {"game" | "player"} type */
 export const mintIdentityId = (type) => nameMintedId(type, crypto.randomUUID().replaceAll("-", ""));
@@ -145,14 +142,6 @@ export async function saveIdentityError(storage, key, count, kind = "rejected", 
   await saveIdentityCount(storage, nameIdentityErrorKey(key, kind), count, partial);
 }
 
-export async function readIdentitySourceRejections(storage, key) {
-  return (await storage.get(nameSourceRejectionKey(key))) ?? 0;
-}
-
-export async function saveIdentitySourceRejections(storage, key, count) {
-  await saveIdentityCount(storage, nameSourceRejectionKey(key), count);
-}
-
 export async function saveIdentitySourceProblems(
   storage,
   key,
@@ -205,8 +194,6 @@ async function ensureEntity(transaction, league, observation) {
   await saveChanged(transaction, key, updated);
   if (!previous || nameCandidateKey(previous) !== nameCandidateKey(updated))
     await saveCandidateIndex(transaction, previous, updated);
-  if (!isSameJson(previous?.facts, updated.facts))
-    await transaction.put(nameFactsRevisionKey(league), crypto.randomUUID());
   if (!previous) {
     const status = (await transaction.get(nameStatusKey(league))) ?? createBlankStatus();
     status[type === "game" ? "games" : "players"] += 1;
@@ -280,7 +267,7 @@ async function saveAssociation(transaction, league, observation, nativeVendor) {
     validateSportsData(IdentityAssociation, updated);
     await transaction.put(key, updated);
   }
-  if (!observation.preserveProblem) await saveProblem(transaction, league, key, null, decisive);
+  await saveProblem(transaction, league, key, null, decisive);
   if (needsCoverage && (await hasMissingCoverage(transaction)))
     await transaction.put(IDENTITY_COVERAGE_KEY, crypto.randomUUID());
   return { internalId, disputed: false, created, addedFacts };
@@ -313,20 +300,28 @@ function hasCoherentAssociation(
   );
 }
 
-async function readRegisteredEntry(transaction, league, type, vendor, internalId) {
+/**
+ * The ledger's entry for a record, while one of the vendors holds a coherent association with it,
+ * or null.
+ * @param {any} transaction @param {string} league @param {"game" | "player"} type
+ * @param {string[]} vendors @param {string} internalId
+ */
+async function readRegisteredEntry(transaction, league, type, vendors, internalId) {
   const entry = await transaction.get(nameEntityKey(league, type, internalId));
-  const vendorId = entry?.vendors?.[vendor];
-  const association = vendorId
-    ? await transaction.get(nameVendorKey(league, type, vendor, vendorId))
-    : null;
-  return hasCoherentAssociation(entry, association, { league, type, vendor, vendorId, internalId })
-    ? entry
-    : null;
+  for (const vendor of vendors) {
+    const vendorId = entry?.vendors?.[vendor];
+    const association = vendorId
+      ? await transaction.get(nameVendorKey(league, type, vendor, vendorId))
+      : null;
+    if (hasCoherentAssociation(entry, association, { league, type, vendor, vendorId, internalId }))
+      return entry;
+  }
+  return null;
 }
 
-async function updateRegisteredFacts(transaction, league, update) {
-  const { type, vendor, internalId } = update;
-  if (!(await readRegisteredEntry(transaction, league, type, vendor, internalId)))
+async function updateRegisteredFacts(transaction, league, update, vendors) {
+  const { type, internalId } = update;
+  if (!(await readRegisteredEntry(transaction, league, type, vendors, internalId)))
     return { internalId, missing: true, created: false, addedFacts: [] };
   const saved = await ensureEntity(transaction, league, update);
   return { internalId, missing: false, created: saved.created, addedFacts: saved.addedFacts };
@@ -380,51 +375,89 @@ async function readEligibleAssociation(transaction, league, type, vendor, vendor
 }
 
 /**
+ * Each record of a batch once, by its vendor ID, with every fact the batch names for it.
+ * @param {{ vendorId: string, facts?: object }[]} records
+ * @returns {Record<string, any>[]}
+ */
+function mergeRecords(records) {
+  /** @type {Map<string, Record<string, any>>} */
+  const byId = new Map();
+  for (const { vendorId, facts } of records) {
+    byId.set(vendorId, { ...byId.get(vendorId), ...facts, id: vendorId });
+  }
+  return [...byId.values()];
+}
+
+/**
  * The storage transaction owns lookup and creation, including collision checks and reconciliation.
  * @param {any} storage Durable Object storage
  * @param {string} league
- * @param {{ readNativeVendor?: (reader: any) => Promise<string | null> }} [options] the vendor
- *   whose IDs a record is minted beside, read in each transaction that registers one
+ * @param {object} [options]
+ * @param {(reader: any) => Promise<string | null>} [options.readNativeVendor] the vendor whose IDs
+ *   a record is minted beside, read in each transaction that registers one
+ * @param {string[]} [options.formerVendors] vendors the league once named its records by, whose
+ *   associations still register the records from then, and whose IDs still resolve
  */
 export function createIdentityLookup(
   storage,
   league,
-  { readNativeVendor = async () => null } = {},
+  { readNativeVendor = async () => null, formerVendors = [] } = {},
 ) {
   /**
-   * The internal ID the native vendor's ID names, minting one the ledger hasn't seen and saving
-   * its association, in the caller's transaction.
+   * The records in a native record's candidate group that a former vendor alone registers, which
+   * it may turn out to be, with their facts.
+   * @param {any} transaction @param {"game" | "player"} type @param {string} nativeVendor
+   * @param {any} record the native record
+   */
+  async function listAdoptableIn(transaction, type, nativeVendor, record) {
+    const indexed = await transaction.list({
+      prefix: nameIdentityCandidatePrefix(league, type, record),
+    });
+    const adoptable = [];
+    for (const id of indexed.values()) {
+      const entry = await readRegisteredEntry(transaction, league, type, formerVendors, id);
+      if (entry && !entry.vendors[nativeVendor]) adoptable.push({ id, ...entry.facts });
+    }
+    return adoptable;
+  }
+
+  /**
+   * The internal ID the native vendor's ID names: the one its association names, else that of the
+   * one record a former vendor alone registers that it confidently matches, else one minted. Saves
+   * the association in the caller's transaction.
    * @param {any} transaction
    * @param {{ type: "game" | "player", vendor: string, vendorId: string, facts?: object }} asked
    *   the native vendor's record
+   * @param {any[]} batch every record of the batch, by its native ID and facts
    */
-  async function discoverNativeIn(transaction, asked) {
+  async function discoverNativeIn(transaction, asked, batch) {
     const previous = await transaction.get(
       nameVendorKey(league, asked.type, asked.vendor, asked.vendorId),
     );
     if (previous) return previous.internalId;
-    let internalId;
-    do {
-      internalId = mintIdentityId(asked.type);
-    } while (await transaction.get(nameEntityKey(league, asked.type, internalId)));
-    const observation = { ...asked, internalId, evidence: { method: "discovery" } };
+    const record = { id: asked.vendorId, ...asked.facts };
+    const adoptable = formerVendors.length
+      ? await listAdoptableIn(transaction, asked.type, asked.vendor, record)
+      : [];
+    const match = findConfidentMatch(asked.type, record, adoptable, batch);
+    let internalId = match ? String(match.candidate.id) : null;
+    while (internalId === null) {
+      const minted = mintIdentityId(asked.type);
+      if (!(await transaction.get(nameEntityKey(league, asked.type, minted)))) internalId = minted;
+    }
+    const evidence = match
+      ? describeMatchEvidence(asked.type, record, nameMatchMethod(asked.type, match.numbered))
+      : { method: "discovery" };
+    const observation = { ...asked, internalId, evidence };
     validateSportsData(IdentityObservation, observation);
     await saveAssociation(transaction, league, observation, asked.vendor);
     return internalId;
   }
 
-  /** @param {any[]} observations @param {string | null} [factsRevision] @param {boolean} [includeEntries] */
-  async function saveObservations(observations, factsRevision = undefined, includeEntries = false) {
+  /** @param {any[]} observations */
+  async function saveObservations(observations) {
     observations.forEach((observation) => validateSportsData(IdentityObservation, observation));
     return storage.transaction(async (transaction) => {
-      if (
-        factsRevision !== undefined &&
-        ((await transaction.get(nameFactsRevisionKey(league))) ?? null) !== factsRevision
-      )
-        throw new IdentityFactsChanged("Identity facts changed during reconciliation");
-      const beforeRevision = includeEntries
-        ? ((await transaction.get(nameFactsRevisionKey(league))) ?? null)
-        : null;
       const nativeVendor = await readNativeVendor(transaction);
       const results = [];
       for (const observation of observations) {
@@ -455,35 +488,22 @@ export function createIdentityLookup(
           disputed: result.disputed || (await transaction.get(nameProblemKey(key))) === "disputed",
         });
       }
-      const entries = [];
-      if (includeEntries)
-        for (const observation of observations)
-          if (observation.internalId)
-            entries.push(
-              await transaction.get(
-                nameEntityKey(league, observation.type, observation.internalId),
-              ),
-            );
-      return {
-        results,
-        entries,
-        beforeRevision,
-        revision: includeEntries
-          ? ((await transaction.get(nameFactsRevisionKey(league))) ?? null)
-          : null,
-      };
+      return results;
     });
   }
   return {
-    /** @param {any[]} observations @param {string | null} [factsRevision] */
-    save: async (observations, factsRevision = undefined) =>
-      (await saveObservations(observations, factsRevision)).results,
-    saveWithEntries: (observations) => saveObservations(observations, undefined, true),
+    save: saveObservations,
     /** @param {"game" | "player"} type @param {string} vendor @param {string} internalId @param {IdentitySource} source */
     recordRegistrationCheck: (type, vendor, internalId, source) =>
       storage.transaction(async (transaction) => {
         const registered =
-          (await readRegisteredEntry(transaction, league, type, vendor, internalId)) !== null;
+          (await readRegisteredEntry(
+            transaction,
+            league,
+            type,
+            [vendor, ...formerVendors],
+            internalId,
+          )) !== null;
         const missing = registered ? 0 : 1;
         await saveIdentitySourceProblems(
           transaction,
@@ -498,17 +518,14 @@ export function createIdentityLookup(
     async updateRegisteredFacts(updates, source = null, transaction = null) {
       updates.forEach((update) => validateSportsData(IdentityFactsUpdate, update));
       const updateFacts = async (transaction) => {
-        const beforeRevision = (await transaction.get(nameFactsRevisionKey(league))) ?? null;
         const results = [];
-        const entries = [];
-        for (const update of updates) {
-          const result = await updateRegisteredFacts(transaction, league, update);
-          results.push(result);
-          if (!result.missing)
-            entries.push(
-              await transaction.get(nameEntityKey(league, update.type, update.internalId)),
-            );
-        }
+        for (const update of updates)
+          results.push(
+            await updateRegisteredFacts(transaction, league, update, [
+              update.vendor,
+              ...formerVendors,
+            ]),
+          );
         if (source) {
           const missing = results.filter((result) => result.missing).length;
           await saveIdentitySourceProblems(
@@ -519,12 +536,7 @@ export function createIdentityLookup(
             source.partial ?? false,
           );
         }
-        return {
-          results,
-          entries,
-          beforeRevision,
-          revision: (await transaction.get(nameFactsRevisionKey(league))) ?? null,
-        };
+        return { results };
       };
       return transaction ? updateFacts(transaction) : storage.transaction(updateFacts);
     },
@@ -536,9 +548,12 @@ export function createIdentityLookup(
     },
     /**
      * The ID the store keeps each of the league's records under, by the ID mode it holds: the
-     * league's own while it keeps the league's IDs, and otherwise its ID in the ledger, minted as
-     * the ledger first sees it. One transaction reads the mode and names the whole batch, so a
-     * switch never splits one, and an empty batch opens none.
+     * league's own while it keeps the league's IDs, and otherwise its ID in the ledger, taken as
+     * the ledger first sees it from the record a former vendor named that it confidently matches,
+     * or else minted. One transaction reads the mode and names the whole batch, so a
+     * switch never splits one, and an empty batch opens none. A record the batch names twice is
+     * one record with every fact each names, since two would leave the ledger two candidates for
+     * it, matching neither.
      * @param {"game" | "player"} type
      * @param {{ vendorId: string, facts?: object }[]} records
      * @returns {Promise<Map<string, string>>} each record's ID, by the league's
@@ -548,10 +563,14 @@ export function createIdentityLookup(
       return storage.transaction(async (transaction) => {
         const nativeVendor = await readNativeVendor(transaction);
         const ids = new Map();
-        for (const { vendorId, facts } of records) {
-          if (ids.has(vendorId)) continue;
-          const asked = nativeVendor && { type, vendor: nativeVendor, vendorId, facts };
-          ids.set(vendorId, asked ? await discoverNativeIn(transaction, asked) : vendorId);
+        if (!nativeVendor) {
+          for (const { vendorId } of records) ids.set(vendorId, vendorId);
+          return ids;
+        }
+        const batch = mergeRecords(records);
+        for (const { id: vendorId, ...facts } of batch) {
+          const asked = { type, vendor: nativeVendor, vendorId, facts };
+          ids.set(vendorId, await discoverNativeIn(transaction, asked, batch));
         }
         return ids;
       });
@@ -674,34 +693,25 @@ export function createIdentityLookup(
       };
     },
     readStatus: async () => (await storage.get(nameStatusKey(league))) ?? createBlankStatus(),
-    readFactsRevision: async () => (await storage.get(nameFactsRevisionKey(league))) ?? null,
   };
 }
 
 /**
- * The league's ID for a record the ledger doesn't hold: the ID itself, as a store still on vendor
- * IDs names its records by the league's, but never a minted one, which no league names.
- * @param {"game" | "player"} type @param {string} id
- */
-const nameUnlistedLeagueId = (type, id) => (isMintedId(type, id) ? null : id);
-
-/**
- * How readers name a record: an asked ID becomes the ledger's internal ID for it, a read of the
- * league asks for the record by the league's own ID, and the records a read of the league answers
- * with take the IDs the store keeps them under.
+ * How readers name a record: an asked ID becomes the ledger's internal ID for it, and the records
+ * a read of the league answers with take the IDs the store keeps them under.
  * @param {ReturnType<typeof createIdentityLookup>} lookup
  * @param {string} leagueVendor the league's own vendor
+ * @param {string[]} [formerVendors] vendors the league once named its records by, whose IDs still
+ *   resolve
  */
-export const createRecordIds = (lookup, leagueVendor) => ({
+export const createRecordIds = (lookup, leagueVendor, formerVendors = []) => ({
   /** @param {"game" | "player"} type @param {string} id */
-  resolve: async (type, id) => (await lookup.resolve(type, leagueVendor, id)) ?? id,
-  /**
-   * The league's ID for a record, or null when the league doesn't name it.
-   * @param {"game" | "player"} type @param {string} id
-   */
-  async nameLeagueId(type, id) {
-    const vendorId = await lookup.readVendorId(type, leagueVendor, id);
-    return vendorId === undefined ? nameUnlistedLeagueId(type, id) : vendorId;
+  async resolve(type, id) {
+    for (const vendor of [leagueVendor, ...formerVendors]) {
+      const internalId = await lookup.resolve(type, vendor, id);
+      if (internalId !== null) return internalId;
+    }
+    return id;
   },
   nameStoreIds: lookup.nameStoreIds,
 });
@@ -714,32 +724,41 @@ export const createRecordIds = (lookup, leagueVendor) => ({
  */
 export const LEAGUE_RECORD_IDS = {
   resolve: async (type, id) => id,
-  nameLeagueId: async (type, id) => nameUnlistedLeagueId(type, id),
   nameStoreIds: async (type, records) =>
     new Map(records.map(({ vendorId }) => [vendorId, vendorId])),
 };
 
-const DOCUMENT_RECORD_PREFIXES = [
-  SOURCE_REJECTION_PREFIX,
-  IDENTITY_UNREGISTERED_PREFIX,
-  IDENTITY_RETRY_PREFIX,
+// Records an earlier release kept, which no release reads now: a release that still meets one,
+// whatever release wrote it, drops it rather than refusing it as unknown.
+const RETIRED_PREFIXES = [
+  `${IDENTITY_PREFIX}retry:`,
+  `${IDENTITY_PREFIX}source-rejected:`,
+  `${IDENTITY_PREFIX}facts-revision:`,
 ];
 const KEPT_KEYS = new Set([IDENTITY_COVERAGE_KEY, IDENTITY_WORK_KEY, IDENTITY_MIGRATION_KEY]);
-const KEPT_PREFIXES = [
-  nameStatusKey(""),
-  nameFactsRevisionKey(""),
-  nameIdentityModeKey(""),
-  nameProblemKey(""),
-];
+const KEPT_PREFIXES = [nameStatusKey(""), nameIdentityModeKey(""), nameProblemKey("")];
+
+/** @param {string} key */
+export const isRetiredIdentityRecord = (key) =>
+  RETIRED_PREFIXES.some((prefix) => key.startsWith(prefix));
 
 /**
- * The part of a key before the stored document a count or retry evidence is kept for, or null for
- * a record kept for no document.
+ * The part of a key before the stored document a count is kept for, or null for a record kept for
+ * no document.
  * @param {string} key
  */
 function readDocumentRecordPrefix(key) {
   if (key.startsWith(IDENTITY_ERROR_PREFIX)) return key.slice(0, key.lastIndexOf(":") + 1);
-  return DOCUMENT_RECORD_PREFIXES.find((prefix) => key.startsWith(prefix)) ?? null;
+  return key.startsWith(IDENTITY_UNREGISTERED_PREFIX) ? IDENTITY_UNREGISTERED_PREFIX : null;
+}
+
+/**
+ * The key of the stored document a count is kept for, or null for a record kept for no document.
+ * @param {string} key
+ */
+export function readIdentityCountDocument(key) {
+  const prefix = readDocumentRecordPrefix(key);
+  return prefix === null ? null : decodeURIComponent(key.slice(prefix.length));
 }
 
 /** @param {string} key */
@@ -754,6 +773,7 @@ export function isRenamableIdentityRecord(key) {
   if (key.startsWith(IDENTITY_CANDIDATE_PREFIX)) return isRecordType(readCandidateType(key));
   return (
     key === IDENTITY_BACKFILL_KEY ||
+    isRetiredIdentityRecord(key) ||
     readDocumentRecordPrefix(key) !== null ||
     KEPT_KEYS.has(key) ||
     KEPT_PREFIXES.some((prefix) => key.startsWith(prefix))
@@ -762,9 +782,9 @@ export function isRenamableIdentityRecord(key) {
 
 /**
  * A ledger record as it is once a store's records take other IDs, or null to drop it. An entity
- * and the associations and candidate index naming it take its new internal ID, and a count or retry
- * evidence kept for a stored document follows that document's key. The audit's progress names
- * documents by their old keys, so it goes, and coverage is checked again. A record
+ * and the associations and candidate index naming it take its new internal ID, and a count kept
+ * for a stored document follows that document's key. The audit's progress names documents by
+ * their old keys, so it goes, and coverage is checked again, and a retired record goes too. A record
  * `isRenamableIdentityRecord` refuses throws, so none keeps IDs no reader resolves.
  * @param {string} key
  * @param {any} value
@@ -786,10 +806,10 @@ export function renameIdentityRecord(key, value, { renameId, renameDocument }) {
     const id = renameId(/** @type {"game" | "player"} */ (readCandidateType(key)), value);
     return { key: `${key.slice(0, key.lastIndexOf(":") + 1)}${encodeURIComponent(id)}`, value: id };
   }
-  if (key === IDENTITY_BACKFILL_KEY) return null;
+  if (key === IDENTITY_BACKFILL_KEY || isRetiredIdentityRecord(key)) return null;
+  const documentKey = readIdentityCountDocument(key);
+  if (documentKey === null) return { key, value };
   const documentPrefix = readDocumentRecordPrefix(key);
-  if (documentPrefix === null) return { key, value };
-  const documentKey = decodeURIComponent(key.slice(documentPrefix.length));
   const renamed = renameDocument(documentKey);
   if (renamed === null) return null;
   return { key: `${documentPrefix}${encodeURIComponent(renamed ?? documentKey)}`, value };

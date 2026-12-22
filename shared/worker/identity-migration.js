@@ -115,19 +115,19 @@ const nameRecordKind = (key) =>
 
 /**
  * Each record's ID in the mode a move enters, by its ID in the mode it leaves, from the ledger's
- * entities: a minted one for each record named by the league's ID, or the league's ID for each
- * record named by a minted one.
+ * entities: a minted one for each record named by a source's ID, or a source's ID for each record
+ * named by a minted one.
  * @param {[string, any][]} entities
  * @param {object} move
- * @param {string} move.vendor
+ * @param {string[]} move.vendors the league's sources, its own first, then those it left
  * @param {"vendor" | "internal"} move.target
  */
-function mapEntityIds(entities, { vendor, target }) {
+function mapEntityIds(entities, { vendors, target }) {
   /** @type {Record<string, Map<string, string>>} */
   const maps = Object.fromEntries(IDENTITY_TYPES.map((type) => [type, new Map()]));
   const taken = new Set();
   for (const [key, entity] of entities) {
-    const id = mapEntityId(entity, { vendor, target, taken });
+    const id = mapEntityId(entity, { vendors, target, taken });
     if (id === null) throw new MigrationRefusal("unmapped-record", [nameRecordKind(key)]);
     maps[entity.type].set(entity.id, id);
   }
@@ -135,18 +135,23 @@ function mapEntityIds(entities, { vendor, target }) {
 }
 
 /**
- * An entity's ID in the mode a move enters, or null when the ledger can't give it one.
+ * An entity's ID in the mode a move enters, or null when the ledger can't give it one. A record
+ * goes back to the ID of the first source that names it, since a record only a source the league
+ * left ever named has no ID from the one it reads now.
  * @param {any} entity
  * @param {object} move
- * @param {string} move.vendor
+ * @param {string[]} move.vendors
  * @param {"vendor" | "internal"} move.target
  * @param {Set<string>} move.taken
  */
-function mapEntityId(entity, { vendor, target, taken }) {
-  const vendorId = entity.vendors?.[vendor];
-  if (!IDENTITY_TYPES.includes(entity.type) || typeof vendorId !== "string") return null;
-  if (target === "vendor") return isMintedId(entity.type, entity.id) ? vendorId : null;
-  if (entity.id !== vendorId || isMintedId(entity.type, entity.id)) return null;
+function mapEntityId(entity, { vendors, target, taken }) {
+  if (!IDENTITY_TYPES.includes(entity.type)) return null;
+  const vendorIds = vendors
+    .map((vendor) => entity.vendors?.[vendor])
+    .filter((id) => typeof id === "string");
+  if (target === "vendor")
+    return isMintedId(entity.type, entity.id) ? (vendorIds[0] ?? null) : null;
+  if (!vendorIds.includes(entity.id) || isMintedId(entity.type, entity.id)) return null;
   return mintUnusedId(entity.type, taken);
 }
 
@@ -325,19 +330,19 @@ async function saveChanges(transaction, entries, planned) {
  * @param {any} transaction
  * @param {object} move
  * @param {string} move.league
- * @param {string} move.vendor
+ * @param {string[]} move.vendors
  * @param {"vendor" | "internal"} move.target
  * @param {StoreRecordRename[]} move.rules
  * @param {object} move.marker
  * @param {() => number} move.now
  */
-async function moveRecords(transaction, { league, vendor, target, rules, marker, now }) {
+async function moveRecords(transaction, { league, vendors, target, rules, marker, now }) {
   const entries = await listAllEntries(transaction);
   refuseUnknownRecords(entries, rules);
   const entities = [...entries].filter(([key]) =>
     IDENTITY_TYPES.some((type) => isIdentityEntityKey(key, league, type)),
   );
-  const ids = createRecordIds(mapEntityIds(entities, { vendor, target }));
+  const ids = createRecordIds(mapEntityIds(entities, { vendors, target }));
   const planned = await planRecords(entries, rules, ids);
   planned.set(nameIdentityModeKey(league), target);
   planned.set(IDENTITY_MIGRATION_KEY, entries.get(IDENTITY_MIGRATION_KEY));
@@ -357,6 +362,8 @@ async function moveRecords(transaction, { league, vendor, target, rules, marker,
  * @param {object} move
  * @param {string} move.league
  * @param {string} move.vendor the league's own vendor, whose IDs the store keeps in vendor mode
+ * @param {string[]} move.formerVendors vendors the league once named its records by, whose IDs a
+ *   record only they name keeps in vendor mode
  * @param {"vendor" | "internal"} move.target
  * @param {StoreRecordRename[]} move.rules every stored record's rename, the first match taking it
  * @param {string | null} move.release the commit the Worker was built from, or null outside a
@@ -366,7 +373,7 @@ async function moveRecords(transaction, { league, vendor, target, rules, marker,
  */
 export async function migrateStoreIds(
   storage,
-  { league, vendor, target, rules, release, isCovered, now },
+  { league, vendor, formerVendors, target, rules, release, isCovered, now },
 ) {
   const mode = (await storage.get(nameIdentityModeKey(league))) ?? "vendor";
   if (mode === target) return null;
@@ -385,7 +392,14 @@ export async function migrateStoreIds(
   await storage.put(IDENTITY_MIGRATION_KEY, started);
   try {
     return await storage.transaction((transaction) =>
-      moveRecords(transaction, { league, vendor, target, rules, marker: started, now }),
+      moveRecords(transaction, {
+        league,
+        vendors: [vendor, ...formerVendors],
+        target,
+        rules,
+        marker: started,
+        now,
+      }),
     );
   } catch (error) {
     const refusal = error instanceof MigrationRefusal ? error : new MigrationRefusal("failed");

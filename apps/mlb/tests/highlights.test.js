@@ -257,6 +257,15 @@ test("before MLB posts the recap video or story, a game's highlights have its pl
   assert.equal(highlights.plays.length, 14);
 });
 
+/**
+ * A store that keeps 2026 as its current season and the given documents.
+ * @param {Record<string, any>} [kept]
+ */
+const keepCurrentSeason =
+  (kept = {}) =>
+  async (/** @type {string} */ key) =>
+    key === "live/current" ? { season: 2026 } : (kept[key] ?? null);
+
 test("the route serves the highlights the store keeps without reading MLB", async () => {
   const mlb = createMlbFetch();
   const server = createHighlightsServer({ fetchImpl: mlb.fetchImpl });
@@ -264,7 +273,7 @@ test("the route serves the highlights the store keeps without reading MLB", asyn
 
   const response = await server.serveHighlights(
     new URL(`https://app.test/highlights?id=${BREWERS_AT_PADRES}`),
-    async (key) => (key === nameHighlightsKey(BREWERS_AT_PADRES) ? kept : null),
+    keepCurrentSeason({ [nameHighlightsKey(BREWERS_AT_PADRES)]: kept }),
   );
 
   assert.deepEqual(await response.json(), kept);
@@ -277,7 +286,7 @@ test("the route reads MLB for a game the store doesn't keep, in two requests", a
 
   const response = await server.serveHighlights(
     new URL(`https://app.test/highlights?id=${BREWERS_AT_PADRES}`),
-    async () => null,
+    keepCurrentSeason(),
   );
 
   assert.deepEqual(await response.json(), describeRecorded(BREWERS_AT_PADRES));
@@ -290,16 +299,29 @@ test("the route turns away an id that isn't MLB's, and says when MLB doesn't ans
 
   const response = await server.serveHighlights(
     new URL("https://app.test/highlights?id=x"),
-    async () => null,
+    keepCurrentSeason(),
   );
   await assertErrorAnswer(response, 400, "invalid_argument");
   assert.deepEqual(mlb.requests, []);
 
   const unknown = await server.serveHighlights(
     new URL("https://app.test/highlights?id=1"),
-    async () => null,
+    keepCurrentSeason(),
   );
   assert.match(await assertErrorAnswer(unknown, 502, "upstream_error"), /^Couldn't read MLB: /);
+});
+
+test("the route says the store isn't ready, reading nothing from MLB, while the store keeps no current season", async () => {
+  const mlb = createMlbFetch();
+  const server = createHighlightsServer({ fetchImpl: mlb.fetchImpl });
+
+  const response = await server.serveHighlights(
+    new URL(`https://app.test/highlights?id=${BREWERS_AT_PADRES}`),
+    async () => null,
+  );
+
+  await assertErrorAnswer(response, 503, "not_ready");
+  assert.deepEqual(mlb.requests, []);
 });
 
 /**

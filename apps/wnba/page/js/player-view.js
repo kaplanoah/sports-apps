@@ -32,7 +32,7 @@ import {
 /** @typedef {import("./roster-view.js").OutReason} OutReason */
 /** @typedef {import("./team-view.js").Season} Season */
 /**
- * @typedef {object} PlayerGame
+ * @typedef {object} PlayerGameLine
  * @property {string} gameId
  * @property {string} day the league's day, as 2026-10-04
  * @property {boolean} isPlayoffs
@@ -43,9 +43,14 @@ import {
  * @property {number} rebounds
  * @property {number} assists
  * @property {number} minutes
+ */
+/**
+ * Her shooting, steals, blocks, and turnovers in a game, which its box score counts all of or none
+ * of.
+ * @typedef {object} GameCounts
  * @property {number} steals
  * @property {number} blocks
- * @property {number} [turnovers] missing from a game the store saved before it kept them
+ * @property {number} turnovers
  * @property {number} fieldGoalsMade
  * @property {number} fieldGoalsAttempted
  * @property {number} threesMade
@@ -53,6 +58,7 @@ import {
  * @property {number} freeThrowsMade
  * @property {number} freeThrowsAttempted
  */
+/** @typedef {PlayerGameLine & Partial<GameCounts>} PlayerGame */
 /** @typedef {{ key: string, value: number | null, rank: number | null, count: number, values: number[], progress?: number }} RankedStat */
 /**
  * @typedef {object} RegularSeason
@@ -105,7 +111,7 @@ const REST_OF_SEASON = "rest of season";
 const REST_OF_SEASON_ALONE = "Rest of season";
 
 /**
- * A position as the league writes it, like G-F, in words.
+ * A position as a roster abbreviates it, like G or G-F, in words.
  * @param {string | null} position
  */
 export const describePosition = (position) =>
@@ -266,31 +272,43 @@ function renderLastGame({ lastGame: game, regularSeason }, now) {
       }
     </tbody>
   </table>`;
-  const shooting = joinWithSeparator([
-    renderCount(`${game.fieldGoalsMade}-${game.fieldGoalsAttempted}`, "FG"),
-    renderCount(`${game.threesMade}-${game.threesAttempted}`, "3PT"),
-    renderCount(`${game.freeThrowsMade}-${game.freeThrowsAttempted}`, "FT"),
-  ]);
-  const defense = joinWithSeparator([
-    renderCount(game.steals, "STL"),
-    renderCount(game.blocks, "BLK"),
-  ]);
-  const turnovers =
-    game.turnovers != null &&
-    renderTeamDetail(
-      "Turnovers",
-      html`<span class="player-count tabular">${game.turnovers}</span>`,
-    );
+  const lines = renderGameLines(game);
   return renderSheetPart(
     "Last game",
     html`<div class="player-last-game">
-      ${table}
-      <div class="player-lines">
-        ${renderTeamDetail("Shooting", shooting)}${renderTeamDetail("Defense", defense)}${turnovers}
-      </div>
+      ${table}${lines && html`<div class="player-lines">${lines}</div>`}
     </div>`,
     describeLastGame(game, now),
   );
+}
+
+/**
+ * @param {PlayerGame} game
+ * @returns {game is PlayerGameLine & GameCounts}
+ */
+const hasGameCounts = (game) => game.fieldGoalsMade != null;
+
+/**
+ * How she shot, what she took away, and what she gave away in a game, or false where its box score
+ * counts none of them.
+ * @param {PlayerGame} game
+ */
+function renderGameLines(game) {
+  if (!hasGameCounts(game)) return false;
+  return html`${renderTeamDetail(
+    "Shooting",
+    joinWithSeparator([
+      renderCount(`${game.fieldGoalsMade}-${game.fieldGoalsAttempted}`, "FG"),
+      renderCount(`${game.threesMade}-${game.threesAttempted}`, "3PT"),
+      renderCount(`${game.freeThrowsMade}-${game.freeThrowsAttempted}`, "FT"),
+    ]),
+  )}${renderTeamDetail(
+    "Defense",
+    joinWithSeparator([renderCount(game.steals, "STL"), renderCount(game.blocks, "BLK")]),
+  )}${renderTeamDetail(
+    "Turnovers",
+    html`<span class="player-count tabular">${game.turnovers}</span>`,
+  )}`;
 }
 
 /**

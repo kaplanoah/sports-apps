@@ -81,7 +81,6 @@ const readScheduledSide = ({ team, seed, score }, isFinal) => ({
   team,
   seed,
   score: isFinal ? score : null,
-  isInBonus: false,
 });
 
 /** @param {any} game */
@@ -116,7 +115,7 @@ function readScheduledGame(game) {
  * @param {any[]} series
  * @param {string[]} teams
  */
-export function listNearestGames(games, series, teams) {
+function listNearestGames(games, series, teams) {
   const seriesById = mapById(series);
   const nearest = new Set(
     teams.flatMap((team) =>
@@ -180,27 +179,22 @@ export function describeSeasonParts(listedGames, series, { teams, countWinsNeede
   };
 }
 
-/**
- * @typedef {object} SeasonGameParts the parts of a basketball season's snapshot that name games
- * @property {any[]} games
- * @property {any[]} nearestGames
- * @property {any[]} schedule
- * @property {any[] | null} series
- * @property {string[]} behindGames
- * @property {any[]} followedBehindGames
- */
+/** The facts a basketball league's identity policy keeps of each game. */
+export const GAME_FACT_FIELDS = ["season", "isCupFinal", "round"];
 
 /**
- * Every game a season's snapshot names, the schedule's first, as each part has it.
- * @param {SeasonGameParts} snapshot
+ * A game's facts the ledger keeps, each one the game holds, its season the one it's read for
+ * unless it names its own.
+ * @param {any} game
+ * @param {number | null} season
  */
-export const listSeasonGames = (snapshot) => [
-  ...snapshot.schedule,
-  ...snapshot.games,
-  ...snapshot.nearestGames,
-  ...snapshot.followedBehindGames,
-  ...(snapshot.series ?? []).flatMap((series) => (series.nextGame ? [series.nextGame] : [])),
-];
+export const readGameFacts = (game, season) =>
+  Object.fromEntries(
+    GAME_FACT_FIELDS.map((field) => [
+      field,
+      field === "season" ? (game.season ?? season) : game[field],
+    ]).filter(([, value]) => value !== undefined && value !== null),
+  );
 
 /**
  * What the ledger keeps of a game the store names. A game may not carry its teams.
@@ -236,56 +230,10 @@ export const nameStoreGameIds = (lookup, policy, games, season) =>
  * @param {"game" | "player"} type
  * @param {string | number} id the league's id for the record
  */
-function readStoreId(ids, type, id) {
+export function readStoreId(ids, type, id) {
   const named = ids.get(String(id));
   if (named === undefined) throw new Error(`The store has no id for a ${type} of the season`);
   return named;
-}
-
-/**
- * The store's id for each player and game a league's read names, by the league's id.
- * @typedef {{ player: (leagueId: string | number) => string, game: (leagueId: string | number) => string }} StoreIds
- */
-
-/**
- * The ids of a store that names its records by the league's.
- * @type {StoreIds}
- */
-export const LEAGUE_STORE_IDS = { player: String, game: String };
-
-/**
- * The store's ids for a read's records, from the ids the ledger named them by.
- * @param {{ player: Map<string, string>, game: Map<string, string> }} named
- * @returns {StoreIds}
- */
-export const createStoreIds = (named) => ({
-  player: (id) => readStoreId(named.player, "player", id),
-  game: (id) => readStoreId(named.game, "game", id),
-});
-
-/**
- * A season's snapshot with each game named by the id the store keeps it under, in every part that
- * names one.
- * @template {SeasonGameParts} T
- * @param {T} snapshot
- * @param {Map<string, string>} ids the store's id for each game, by the league's
- * @returns {T}
- */
-export function renameSeasonGames(snapshot, ids) {
-  const rename = (/** @type {string} */ id) => readStoreId(ids, "game", id);
-  const renameGame = (/** @type {any} */ game) => ({ ...game, id: rename(game.id) });
-  return {
-    ...snapshot,
-    games: snapshot.games.map(renameGame),
-    nearestGames: snapshot.nearestGames.map(renameGame),
-    schedule: snapshot.schedule.map(renameGame),
-    series:
-      snapshot.series?.map((series) =>
-        series.nextGame ? { ...series, nextGame: renameGame(series.nextGame) } : series,
-      ) ?? null,
-    behindGames: snapshot.behindGames.map(rename),
-    followedBehindGames: snapshot.followedBehindGames.map(renameGame),
-  };
 }
 
 const POLL_LIVE_MS = 15 * 1000;

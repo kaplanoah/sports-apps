@@ -88,6 +88,7 @@ function moveStore(context, target, options = {}) {
   return migrateStoreIds(context.ctx.storage, {
     league: LEAGUE,
     vendor: LEAGUE,
+    formerVendors: [],
     target,
     rules: [GAME_DOCUMENTS, ...STORE_RECORD_RENAMES],
     release: RELEASE,
@@ -174,18 +175,58 @@ test("a move back to the league's IDs gives every record the ID it had", async (
   assert.deepEqual(after, expected);
 });
 
+test("a league that changed its source moves from its old source's IDs and back by the first source naming each record", async () => {
+  const espnGame = "401700001";
+  const context = seedStore({ [`games/${GAME}`]: { id: GAME, state: "final" } });
+  const { stored } = context;
+  stored.get(nameEntityKey("game", GAME)).vendors.espn = espnGame;
+  stored.set(`identity:vendor:espn:${LEAGUE}:game:${espnGame}`, {
+    internalId: GAME,
+    type: "game",
+    league: LEAGUE,
+    vendor: "espn",
+    vendorId: espnGame,
+  });
+  const sources = { vendor: "espn", formerVendors: [LEAGUE] };
+
+  assert.ok((await moveStore(context, "internal", sources)).migratedAt);
+  const game = readMintedId(stored, "game", GAME);
+  assert.ok(isMintedId("game", game));
+  assert.ok(stored.has(`games/${game}`));
+
+  assert.ok((await moveStore(context, "vendor", sources)).migratedAt);
+  assert.equal(stored.get(MODE_KEY), "vendor");
+  assert.deepEqual(stored.get(`games/${espnGame}`), { id: espnGame, state: "final" });
+  assert.equal(stored.get(nameEntityKey("game", espnGame)).id, espnGame);
+  assert.equal(stored.get(nameEntityKey("player", PLAYER)).id, PLAYER);
+});
+
+test("a restore refuses, changing nothing, when a player's ID from the current source is another's from the source the league left", async () => {
+  const context = createDurableObjectContext();
+  const { stored } = context;
+  stored.set(MODE_KEY, "internal");
+  seedRecord(stored, "player", "p_0123456789ab", PLAYER);
+  seedRecord(stored, "player", "p_ba9876543210", "1642999");
+  stored.get(nameEntityKey("player", "p_ba9876543210")).vendors.espn = PLAYER;
+
+  await assertRefused(
+    context,
+    { refusal: "duplicate-record", kinds: ENTITY_KINDS },
+    { target: "vendor", vendor: "espn", formerVendors: [LEAGUE] },
+  );
+});
+
 // A count or retry evidence the ledger keeps for a stored document, by the document's key.
 const nameDocumentRecords = (documentKey) => {
   const encoded = encodeURIComponent(documentKey);
   return {
     [`identity:error:failed:${encoded}`]: 1,
-    [`identity:source-rejected:${encoded}`]: { espn: 2 },
+    [`identity:error:rejected:${encoded}`]: 2,
     [`identity:unregistered:${encoded}`]: 3,
-    [`identity:retry:${encoded}`]: { revision: 4, records: [{ id: "4433", season: 2026 }] },
   };
 };
 
-test("the ledger's counts and retry evidence follow their document's key, or go with it", async () => {
+test("the ledger's counts follow their document's key, or go with it", async () => {
   const detailAnswer = "job:details:detail-answer:preview:1";
   const context = seedStore({
     [`games/${GAME}`]: { id: GAME },
@@ -200,14 +241,14 @@ test("the ledger's counts and retry evidence follow their document's key, or go 
 
   const game = readMintedId(stored, "game", GAME);
   const identityKeys = [...stored.keys()].filter((key) =>
-    /^identity:(error|source-rejected|unregistered|retry|backfill)/.test(key),
+    /^identity:(error|unregistered|backfill)/.test(key),
   );
   assert.deepEqual(identityKeys.sort(), Object.keys(nameDocumentRecords(`games/${game}`)).sort());
   for (const [key, value] of Object.entries(nameDocumentRecords(`games/${game}`)))
     assert.deepEqual(stored.get(key), value, key);
 });
 
-test("a move back to the league's IDs takes the ledger's retry evidence back too", async () => {
+test("a move back to the league's IDs takes the ledger's counts back too", async () => {
   const context = seedStore({
     [`games/${GAME}`]: { id: GAME },
     ...nameDocumentRecords(`games/${GAME}`),
@@ -220,6 +261,24 @@ test("a move back to the league's IDs takes the ledger's retry evidence back too
   const after = listRecords(context.stored);
   after.delete(MODE_KEY);
   assert.deepEqual(after, records);
+});
+
+test("records only earlier releases kept go with the move, refusing nothing", async () => {
+  const encoded = encodeURIComponent(`games/${GAME}`);
+  const retired = [
+    `identity:retry:${encoded}`,
+    `identity:source-rejected:${encoded}`,
+    `identity:facts-revision:${encoded}`,
+  ];
+  const context = seedStore({
+    [`games/${GAME}`]: { id: GAME },
+    ...Object.fromEntries(retired.map((key) => [key, { revision: 1 }])),
+  });
+
+  assert.ok((await moveStore(context, "internal")).migratedAt);
+
+  for (const key of retired) assert.equal(context.stored.has(key), false, key);
+  assert.ok(context.stored.has(`games/${readMintedId(context.stored, "game", GAME)}`));
 });
 
 test("a move to minted IDs waits for the ledger's coverage, moving nothing until it holds", async () => {
@@ -318,7 +377,7 @@ test("a move a crash left unfinished on an earlier release tries again at once",
  * Each refusal leaves every record as it was, saying only what kinds of record it met.
  * @param {ReturnType<typeof createDurableObjectContext>} context
  * @param {{ refusal: string, kinds?: string[] }} expected
- * @param {{ target?: "vendor" | "internal", rules?: object[] }} [options]
+ * @param {{ target?: "vendor" | "internal", rules?: object[], vendor?: string, formerVendors?: string[] }} [options]
  */
 async function assertRefused(context, expected, options = {}) {
   const records = listRecords(context.stored);
@@ -609,6 +668,7 @@ test("a failed write is saved and thrown", async () => {
     migrateStoreIds(broken, {
       league: LEAGUE,
       vendor: LEAGUE,
+      formerVendors: [],
       target: "internal",
       rules: STORE_RECORD_RENAMES,
       release: RELEASE,
