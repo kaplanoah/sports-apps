@@ -10,6 +10,8 @@
     "apps/mlb/tests/headline-stills.test.js",
     "apps/mlb/tests/highlights-fetch.test.js",
     "apps/mlb/tests/highlights.test.js",
+    "apps/mlb/tests/identity-evidence-classification.test.js",
+    "apps/mlb/tests/identity-evidence.test.js",
     "apps/mlb/tests/injuries.test.js",
     "apps/mlb/tests/kept-on-device.test.js",
     "apps/mlb/tests/leaders-view.test.js",

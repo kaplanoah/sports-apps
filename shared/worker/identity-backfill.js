@@ -64,6 +64,40 @@ function describeWorkAllowance(previous, at) {
   };
 }
 
+/**
+ * Reserves the shared optional-work slice before reading sources, even if the later read fails.
+ * @param {any} storage
+ * @param {number} at
+ * @param {{ isActive?: () => boolean, mayReserve?: (transaction: any) => Promise<boolean> }} [options]
+ */
+export async function reserveIdentityWork(
+  storage,
+  at,
+  { isActive = () => true, mayReserve = async () => true } = {},
+) {
+  return storage.transaction(async (transaction) => {
+    if (!isActive() || !(await mayReserve(transaction))) return false;
+    const previous = await transaction.get(IDENTITY_WORK_KEY);
+    if (previous && (!Number.isSafeInteger(previous.day) || previous.day < 0)) return false;
+    const budget = chooseWorkAllowance(previous, at);
+    if (
+      !Number.isSafeInteger(budget.used) ||
+      budget.used < 0 ||
+      !Number.isFinite(budget.nextAt) ||
+      budget.nextAt < 0
+    )
+      return false;
+    if (budget.nextAt > at || budget.used + IDENTITY_WORK_PER_RUN > IDENTITY_WORK_PER_DAY)
+      return false;
+    await transaction.put(IDENTITY_WORK_KEY, {
+      day: budget.day,
+      used: budget.used + IDENTITY_WORK_PER_RUN,
+      nextAt: at + IDENTITY_WORK_INTERVAL_MS,
+    });
+    return true;
+  });
+}
+
 function describeCheckpoint(progress, current) {
   const pending = progress?.pending;
   return {
@@ -114,22 +148,7 @@ export function createIdentityBackfill(storage, options, now) {
     });
   }
 
-  async function reserveWork(isActive) {
-    const at = now();
-    return storage.transaction(async (transaction) => {
-      if (!isActive()) return false;
-      const previous = await transaction.get(IDENTITY_WORK_KEY);
-      const budget = chooseWorkAllowance(previous, at);
-      if (budget.nextAt > at || budget.used + IDENTITY_WORK_PER_RUN > IDENTITY_WORK_PER_DAY)
-        return false;
-      await transaction.put(IDENTITY_WORK_KEY, {
-        day: budget.day,
-        used: budget.used + IDENTITY_WORK_PER_RUN,
-        nextAt: at + IDENTITY_WORK_INTERVAL_MS,
-      });
-      return true;
-    });
-  }
+  const reserveWork = (isActive) => reserveIdentityWork(storage, now(), { isActive });
 
   async function registerNativeBatch(source, pending, work) {
     const batch = source.observations.slice(pending.offset, pending.offset + work.remaining);
