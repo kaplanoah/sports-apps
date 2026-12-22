@@ -1,14 +1,16 @@
 // What a search shows for its words, before the view draws it: the examples before anything is
 // typed, the suggestions while words are, the pages the words name, the other ways to read them,
 // and the games they find, with the line saying how it read them, and the day the list opens on.
-// A word still being typed is read as the team or place the first suggestion finishes it into, once
-// three letters of its name are typed, or five with one wrong, and otherwise left out until it's
-// whole, even typed with an accent or a period. Runs in the page and in Node, so it uses no DOM.
+// A word still being typed is read as the team or place it's finished into, even one with no games
+// in the season, once three letters of its name are typed, or five with one wrong, and otherwise
+// left out until it's whole, even typed with an accent or a period. Runs in the page and in Node, so
+// it uses no DOM.
 
 import { describeSearch, findSearchGames, isAskingNothing, readSearch } from "./game-search.js";
 import { SHORTEST_PREFIX, findPages, findPartGame, startsPlayerName } from "./page-search.js";
 import {
   EXAMPLE_COUNT,
+  finishTypedWord,
   listExamples,
   listOtherReadings,
   listSuggestions,
@@ -18,6 +20,7 @@ import { normalizeText, splitWords } from "./search-words.js";
 /** @typedef {import("./game-search.js").SearchContext} SearchContext */
 /** @typedef {import("./game-search.js").SearchGame} SearchGame */
 /** @typedef {import("./search-suggestions.js").Suggestion} Suggestion */
+/** @typedef {import("./search-suggestions.js").FinishedWord} FinishedWord */
 /** @typedef {import("./page-search.js").SearchPages} SearchPages */
 /** @typedef {import("./page-search.js").PageRow} PageRow */
 /** @typedef {import("./page-search.js").GamePart} GamePart */
@@ -45,61 +48,61 @@ function isLastWordHalfTyped(text, context) {
 }
 
 /**
- * The name a half-typed team or place is finished into, as the first suggestion finishes it, even
- * when it writes the name its own way, as "jay" is the Blue Jays, and whether its typed letters run
- * past the last word's start, as "los ange" does into Los Angeles, and whether it finishes them with
- * one letter wrong; or null when the first suggestion doesn't finish one, or too little of its name
- * is typed to name one yet.
+ * The name a half-typed team or place is finished into, even when it's written its own way, as
+ * "jay" is the Blue Jays, and whether its typed letters run past the last word's start, as "los
+ * ange" does into Los Angeles, and whether it finishes them with one letter wrong; or null when the
+ * word isn't finished into one, or too little of its name is typed to name one yet.
  * @param {string} text
- * @param {Suggestion[]} suggestions
+ * @param {FinishedWord | null} word
  */
-function finishName(text, [first]) {
-  const typed = normalizeText(first?.finished ?? "");
+function finishName(text, word) {
+  const typed = normalizeText(word?.finished ?? "");
   const words = normalizeText(text);
   const head = words.slice(0, words.length - typed.length).trim();
   const isNameFinished =
     typed.replace(/\s+/g, "").length >= SHORTEST_PREFIX &&
     words.endsWith(typed) &&
-    (first?.mark.kind === "team" || first?.mark.kind === "place") &&
-    normalizeText(first.text).startsWith(head);
+    (word?.mark.kind === "team" || word?.mark.kind === "place") &&
+    normalizeText(word.text).startsWith(head);
   if (!isNameFinished) return null;
   return {
-    words: first.text,
+    words: word.text,
     typed,
     isAcrossWords: /\s/.test(typed),
-    isForgiven: !!first.isForgiven,
+    isForgiven: !!word.isForgiven,
   };
 }
 
 /**
- * How the line reads words while they're typed: a team's or place's name the first suggestion
- * finishes from letters across words, as "red s" is the Red Sox, even when the last word means
- * something on its own, unless they're a whole name already, as "new york" is; a half-typed team or
- * place as the name the first suggestion finishes it into; and any other half-typed word left out
- * until it's whole, rather than named as one it can't use.
- * @param {string} text
- * @param {Suggestion[]} suggestions
- * @param {SearchContext} context
- * @returns {{ readText: string, name: ReturnType<typeof finishName> }}
+ * Whether a word starts a player's name, which then finishes no other name with one letter wrong.
+ * @param {SearchPages | null} pages
+ * @returns {(word: string) => boolean}
  */
-function readWhileTyping(text, suggestions, context) {
-  const name = finishName(text, suggestions);
-  const isNameStarted = !!name?.isAcrossWords && !context.dictionary.has(name.typed);
-  if (isNameStarted) return { readText: /** @type {{ words: string }} */ (name).words, name };
-  if (!isLastWordHalfTyped(text, context)) return { readText: text, name: null };
-  const last = text.split(/\s+/).at(-1) ?? "";
-  return { readText: name?.words ?? text.slice(0, text.length - last.length).trim(), name };
-}
+const createPlayerCheck = (pages) => (word) => !!pages && startsPlayerName(word, pages);
 
 /**
- * The suggestions for words as they're typed, a word that starts a player's name finishing no other
- * name with one letter wrong.
+ * The suggestions for words as they're typed, and how the line reads the words: a team's or place's
+ * name finished from letters across words, as "red s" is the Red Sox, even when the last word means
+ * something on its own, unless they're a whole name already, as "new york" is; a half-typed team or
+ * place as the name it's finished into; and any other half-typed word left out until it's whole,
+ * rather than named as one it can't use.
  * @param {string} query
  * @param {SearchContext} context
  * @param {SearchPages | null} pages
+ * @returns {{ suggestions: Suggestion[], readText: string, name: ReturnType<typeof finishName> }}
  */
-const suggest = (query, context, pages) =>
-  listSuggestions(query, context, (word) => !!pages && startsPlayerName(word, pages));
+function readWhileTyping(query, context, pages) {
+  const text = query.trim();
+  const startsPlayer = createPlayerCheck(pages);
+  const suggestions = listSuggestions(query, context, startsPlayer);
+  const name = finishName(text, finishTypedWord(query, context, startsPlayer));
+  const isNameStarted = !!name?.isAcrossWords && !context.dictionary.has(name.typed);
+  if (isNameStarted) return { suggestions, readText: name.words, name };
+  if (!isLastWordHalfTyped(text, context)) return { suggestions, readText: text, name: null };
+  const last = text.split(/\s+/).at(-1) ?? "";
+  const readText = name?.words ?? text.slice(0, text.length - last.length).trim();
+  return { suggestions, readText, name };
+}
 
 /**
  * Rows of both lists, each once, those of the first first.
@@ -120,7 +123,7 @@ function joinRows(first, second) {
  * place's, so the words as typed go first, and the words as the line reads them only when those
  * find no page.
  * @param {string} text
- * @param {ReturnType<typeof readWhileTyping>} reading
+ * @param {Omit<ReturnType<typeof readWhileTyping>, "suggestions">} reading
  * @param {SearchState} state
  * @returns {import("./page-search.js").FoundPages}
  */
@@ -229,12 +232,13 @@ export function listShownExamples(context, pages) {
 export function readTypedSearch(query, state) {
   const { context, isTyping, isGamesOnly } = state;
   const text = query.trim();
-  const typed = isTyping ? suggest(query, context, state.pages) : [];
-  const reading = isTyping ? readWhileTyping(text, typed, context) : { readText: text, name: null };
+  const reading = isTyping
+    ? readWhileTyping(query, context, state.pages)
+    : { suggestions: [], readText: text, name: null };
   const { readText } = reading;
   const { rows: pageRows, gameText, read: answer, isFirst } = readPages(text, reading, state);
   const rows = placeGameParts(pageRows, context);
-  const suggestions = dropTeamsShown(typed, rows);
+  const suggestions = dropTeamsShown(reading.suggestions, rows);
   const others = gameText && !isGamesOnly ? listOtherReadings(gameText, context) : [];
   const search = gameText ? readSearch(gameText, context) : null;
   const found = search && findSearchGames(search, context);
@@ -269,7 +273,7 @@ export function readTypedSearch(query, state) {
  */
 export function readSentWords(query, context, pages) {
   const text = query.trim();
-  const { name } = readWhileTyping(text, suggest(query, context, pages), context);
+  const { name } = readWhileTyping(query, context, pages);
   const isTypedFound =
     !!pages &&
     findPages(text, { dictionary: context.dictionary, pages, isTyping: false }).rows.length > 0;

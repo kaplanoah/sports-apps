@@ -6,13 +6,14 @@ import {
   createSearchDictionary,
   listSearchGames,
 } from "#shared/game-search.js";
-import { readTypedSearch } from "#shared/search-reading.js";
+import { readSentWords, readTypedSearch } from "#shared/search-reading.js";
 import {
   listPhrasings,
   sweepMisspellings,
   sweepPhrasings,
   sweepPlayerNames,
   sweepPlayerNumbers,
+  sweepTeamsWithoutGames,
 } from "../../../tests/search-sweep.js";
 import { listSeasonGames } from "../page/js/snapshot.js";
 import { listSearchPages } from "../page/js/search-pages.js";
@@ -46,6 +47,10 @@ test("typing each team's and place's name of five letters or more with a letter 
 
 test("typing each player's first, last, or whole name a key at a time lists her from its third letter, even where a search of games knows the letters as a word, as Will or Mar", () => {
   assert.deepEqual(sweepPlayerNames({ context: CONTEXT, pages: PAGES }), []);
+});
+
+test("typing each team's name a key at a time lists its page even with none of its games in the season", () => {
+  assert.deepEqual(sweepTeamsWithoutGames({ context: CONTEXT, pages: PAGES }), []);
 });
 
 /**
@@ -103,4 +108,23 @@ test("a number a team's player wears, after words that ask for a time, a day, or
     assert.deepEqual(showTyped(text).rows, [], text);
   assert.deepEqual(showTyped("valkyries game 2").rows, []);
   assert.equal(showTyped("valkyries game 2").read, "Valkyries | Game 2 | 1 game");
+});
+
+test("a half-typed team with no games in the season lists its page, is suggested nowhere, and is finished by the Search key", () => {
+  const context = {
+    ...CONTEXT,
+    games: CONTEXT.games.filter((game) => game.away !== "CON" && game.home !== "CON"),
+  };
+  const { rows, suggestions, games } = readTypedSearch("conn", {
+    context,
+    pages: PAGES,
+    isTyping: true,
+    isGamesOnly: false,
+  });
+  assert.deepEqual(
+    rows.map((row) => row.kind),
+    ["team", "section"],
+  );
+  assert.deepEqual([suggestions, games], [[], []]);
+  assert.equal(readSentWords("conn", context, PAGES), "Connecticut");
 });

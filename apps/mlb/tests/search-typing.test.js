@@ -10,6 +10,7 @@ import {
   sweepPhrasings,
   sweepPlayerNames,
   sweepPlayerNumbers,
+  sweepTeamsWithoutGames,
 } from "../../../tests/search-sweep.js";
 import { listSeasonGames } from "../page/js/season-games.js";
 import { listSearchPages } from "../page/js/search-pages.js";
@@ -49,6 +50,10 @@ test("typing each club's and place's name of five letters or more with a letter 
 
 test("typing each player's first, last, or whole name a key at a time lists him from its third letter, even where a search of games knows the letters as a word, as Will or Mar", () => {
   assert.deepEqual(sweepPlayerNames({ context: CONTEXT, pages: PAGES }), []);
+});
+
+test("typing each club's name a key at a time lists its page even with none of its games in the season", () => {
+  assert.deepEqual(sweepTeamsWithoutGames({ context: CONTEXT, pages: PAGES }), []);
 });
 
 /**

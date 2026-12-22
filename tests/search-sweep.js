@@ -1,3 +1,4 @@
+import { isPlayedBy } from "#shared/game-clubs.js";
 import { findSearchGames, readSearch } from "#shared/game-search.js";
 import { readTypedSearch } from "#shared/search-reading.js";
 import { FORGIVING_LENGTH, isOneEditApart, normalizeText } from "#shared/search-words.js";
@@ -22,6 +23,8 @@ import { FORGIVING_LENGTH, isOneEditApart, normalizeText } from "#shared/search-
 // each number it starts, over suggestions that each keep the number.
 // And it types each player's first, last, and whole name, and lists where a key from its third
 // letter on doesn't list the player.
+// And it types each team's names again with none of its games in the season, as before a season's
+// schedule is out, and lists where a key loses the team's page.
 
 const SHORTEST_GUESS = 3;
 // A phone's keyboard, a row at a time, for the key a thumb lands on beside the one it meant.
@@ -337,6 +340,29 @@ export function sweepPlayerNames({ context, pages }) {
       listTypedKeys(name)
         .filter((typed) => typed.replace(/\s+/g, "").length >= SHORTEST_GUESS)
         .filter((typed) => !isListed(typed, player.id))
+        .map((typed) => `${typed} (of ${name})`),
+    );
+  });
+}
+
+/**
+ * Each team's names typed a key at a time, as "typed (of name)" where the team's page lists while it
+ * has games in the season and doesn't once it has none, unless the letters list another team's then,
+ * as "san" does the Giants' without the Padres.
+ * @param {{ context: SearchContext, pages: SearchPages }} search
+ */
+export function sweepTeamsWithoutGames({ context, pages }) {
+  const show = createShow({ context, pages });
+  return context.terms.teams.flatMap((team) => {
+    const games = context.games.filter((game) => !isPlayedBy(game, team.code));
+    const showWithout = createShow({ context: { ...context, games }, pages });
+    const names = [team.name, ...team.words, ...(team.shownNames ?? [])];
+    return [...new Set(names.map((name) => name.toLowerCase()))].flatMap((name) =>
+      listTypedKeys(name)
+        .filter((typed) =>
+          show(typed, true).rows.some((row) => row.kind === "team" && row.team.code === team.code),
+        )
+        .filter((typed) => !showWithout(typed, true).rows.some((row) => row.kind === "team"))
         .map((typed) => `${typed} (of ${name})`),
     );
   });

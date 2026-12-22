@@ -6,7 +6,8 @@
 // season stands: its next game while it has one, its playoffs while they're on, and its last game
 // once it's done. A team's name that is also a place, like "New York", has the games played there as
 // its other reading when they're other games than the team's. Nothing is offered that would find no
-// games. Runs in the page and in Node, so it uses no DOM.
+// games, though a word can be finished into a name that finds none. Runs in the page and in Node, so
+// it uses no DOM.
 
 import { shiftMonth } from "./days.js";
 import { isPlayedBy } from "./game-clubs.js";
@@ -38,6 +39,7 @@ import {
  * finishes them with one letter wrong, as "mation" does "Nationals".
  * @typedef {{ text: string, mark: { kind: "team", code: string } | { kind: "date" | "place" | "search" }, detail: string, finished?: string, isForgiven?: boolean }} Suggestion
  */
+/** @typedef {Omit<Suggestion, "detail">} FinishedWord */
 /** @typedef {{ text: string, meaning: Meaning | null, finished?: string, isForgiven?: boolean }} Candidate */
 
 const SUGGESTION_COUNT = 4;
@@ -71,6 +73,10 @@ const DATE_KINDS = new Set(["range", "month", "weekday", "weekdays", "time", "la
 const NAME_KINDS = new Set(["team", "starter", "place", "month", "weekday", "round", "group"]);
 // What a suggestion writes only by a name of its own, never by another word a search reads for it.
 const OWN_NAME_KINDS = new Set(["team", "place"]);
+// The names a half-typed team or place with no games gives way to: never a team to its own
+// ballpark, as the Yankees to Yankee Stadium, nor either to a starter, as Philadelphia to Phillips.
+/** @type {Record<string, Set<string>>} */
+const GIVES_WAY_TO = { team: new Set(["team"]), place: OWN_NAME_KINDS };
 
 /**
  * The search's own words as typed, each with where it starts.
@@ -439,20 +445,26 @@ function listTeamSearchCandidates(text, context) {
 }
 
 /**
- * What marks a suggestion's row, and its detail: a team's dot, a date's days, or a place's or a
- * month's games.
- * @param {Candidate} candidate
- * @param {ReturnType<typeof findGames>} result
- * @returns {Pick<Suggestion, "mark" | "detail">}
+ * What marks the row of a suggestion with this meaning, a team's by its dot.
+ * @param {Meaning | null} meaning
+ * @returns {Suggestion["mark"]}
  */
-function describeRow({ meaning }, { search, found }) {
-  const count = describeCount(found.games.length);
-  if (meaning?.kind === "team") return { mark: { kind: "team", code: meaning.value }, detail: "" };
-  if (meaning?.kind === "place") return { mark: { kind: "place" }, detail: count };
-  if (meaning?.kind === "month") return { mark: { kind: "date" }, detail: count };
-  if (meaning && DATE_KINDS.has(meaning.kind))
-    return { mark: { kind: "date" }, detail: search.ranges.at(-1)?.label ?? "" };
-  return { mark: { kind: "search" }, detail: "" };
+function chooseMark(meaning) {
+  if (meaning?.kind === "team") return { kind: "team", code: meaning.value };
+  if (meaning?.kind === "place") return { kind: "place" };
+  return { kind: meaning && DATE_KINDS.has(meaning.kind) ? "date" : "search" };
+}
+
+/**
+ * The detail at the end of a suggestion's row: a place's or a month's games, or a date's days.
+ * @param {Meaning | null} meaning
+ * @param {ReturnType<typeof findGames>} result
+ */
+function describeDetail(meaning, { search, found }) {
+  if (meaning?.kind === "place" || meaning?.kind === "month")
+    return describeCount(found.games.length);
+  if (meaning && DATE_KINDS.has(meaning.kind)) return search.ranges.at(-1)?.label ?? "";
+  return "";
 }
 
 /**
@@ -476,11 +488,40 @@ function listUseful(candidates, text, context) {
     const finished = candidate.finished
       ? { finished: candidate.finished, isForgiven: !!candidate.isForgiven }
       : {};
-    useful.push({ text: candidate.text, ...finished, ...describeRow(candidate, result) });
+    useful.push({
+      text: candidate.text,
+      ...finished,
+      mark: chooseMark(candidate.meaning),
+      detail: describeDetail(candidate.meaning, result),
+    });
     if (isWholeSearch) wholeSearches += 1;
     if (useful.length === SUGGESTION_COUNT) break;
   }
   return useful;
+}
+
+/**
+ * What the word being typed is finished into: the first that finds a game, as the first suggestion
+ * is, or the first of all when none does, since a team with no games in the season still has its
+ * page. A team or a place gives way only to a name in `GIVES_WAY_TO`.
+ * @param {string} text
+ * @param {SearchContext} context
+ * @param {(word: string) => boolean} startsOtherName as `listSuggestions` takes it
+ * @returns {FinishedWord | null}
+ */
+export function finishTypedWord(text, context, startsOtherName) {
+  const candidates = listFinishingCandidates(text, context, startsOtherName);
+  const [first] = candidates;
+  if (!first) return null;
+  const rivalKinds = GIVES_WAY_TO[first.meaning?.kind ?? ""];
+  const chosen =
+    candidates.find(
+      (candidate) =>
+        (!rivalKinds || rivalKinds.has(candidate.meaning?.kind ?? "")) &&
+        findGames(candidate.text, context).found.games.length > 0,
+    ) ?? first;
+  const { meaning, finished, isForgiven } = chosen;
+  return { text: chosen.text, mark: chooseMark(meaning), finished, isForgiven };
 }
 
 /**
