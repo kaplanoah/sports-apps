@@ -8,7 +8,10 @@ import {
   listSeasonTotals,
 } from "../worker/src/adapters/player.js";
 import { describeAverages, listLeaders } from "../worker/src/season-averages.js";
+import { listTeamCodes } from "../page/js/teams.js";
 import { ESPN_TOTALS } from "./player-fixtures.js";
+
+const SEASON_TEAMS = listTeamCodes(2026);
 
 /**
  * Every player's 2026 regular season as the job keeps it, by ESPN's id for her.
@@ -57,7 +60,7 @@ test("every player who has played has her averages a game, worked out from her s
 });
 
 test("each team's five leading scorers are those with the most points a game who played most of its games", () => {
-  const leaders = listLeaders(describeAverages(listSeasonPlayers()));
+  const leaders = listLeaders(describeAverages(listSeasonPlayers()), SEASON_TEAMS);
 
   assert.equal(leaders.length, 75);
   assert.deepEqual(
@@ -71,7 +74,7 @@ test("each team's five leading scorers are those with the most points a game who
       ? { ...totals, GP: 10, PTS: Math.round((totals.PTS / totals.GP) * 10) }
       : totals,
   );
-  const withoutMitchell = listLeaders(describeAverages(fewGames));
+  const withoutMitchell = listLeaders(describeAverages(fewGames), SEASON_TEAMS);
   assert.ok(!withoutMitchell.some((leader) => leader.lastName === "Mitchell"));
   assert.equal(withoutMitchell.filter((leader) => leader.team === "IND").length, 5);
 });
@@ -96,5 +99,10 @@ test("every player's averages on her team's Roster are the ones her sheet shows,
 
 test("a season with no totals has no averages and no leaders", () => {
   assert.deepEqual(describeAverages([]), []);
-  assert.deepEqual(listLeaders([]), []);
+  assert.deepEqual(listLeaders([], SEASON_TEAMS), []);
+});
+
+test("only the season's teams have leading scorers", () => {
+  const leaders = listLeaders(describeAverages(listSeasonPlayers()), ["NYL", "IND"]);
+  assert.deepEqual([...new Set(leaders.map((leader) => leader.team))], ["NYL", "IND"]);
 });

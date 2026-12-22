@@ -2,6 +2,7 @@ import { renderAllStarMark } from "#shared/all-star.js";
 import { html } from "#shared/html.js";
 import { renderTeamSheetButton } from "#shared/team-sheet.js";
 import { nameTeam } from "./series.js";
+import { isTeamShown } from "./session.js";
 import { TEAMS } from "./teams.js";
 
 /** @param {string | null} code */
@@ -23,13 +24,15 @@ const renderClubParts = (code, seed) =>
   html`${renderDot(code)}${renderSeed(seed)}<span class="team-name">${nameTeam(code)}</span>`;
 
 /**
- * A team's dot, seed, and name, that opens its sheet, or TBD while it isn't known.
+ * A team's dot, seed, and name, that opens its sheet in a season it plays, or TBD while it isn't
+ * known.
  * @param {string | null} code
  * @param {{ seed?: number | null }} [options]
  */
 export function renderClub(code, { seed } = {}) {
   if (!code || !TEAMS[code])
     return html`<span class="club tbd">${renderClubParts(code, seed)}</span>`;
+  if (!isTeamShown(code)) return renderPlainClub(code, { seed });
   return renderTeamSheetButton({
     team: code,
     content: renderClubParts(code, seed),
@@ -38,7 +41,8 @@ export function renderClub(code, { seed } = {}) {
 }
 
 /**
- * A team's dot, seed, and name, for inside a button of its own, like a game's row.
+ * A team's dot, seed, and name, that open nothing, as inside a button of its own, like a game's
+ * row.
  * @param {string} code
  * @param {{ seed?: number | null }} [options]
  */
@@ -53,11 +57,11 @@ export const renderPlainClub = (code, { seed } = {}) =>
 export const renderTeamButton = (code, content) => renderTeamSheetButton({ team: code, content });
 
 /**
- * A team's name in a line of text, that opens its sheet once the team is known.
+ * A team's name in a line of text, that opens its sheet in a season it plays.
  * @param {string | null} code
  */
 export const renderTeamName = (code) =>
-  code && TEAMS[code] ? renderTeamButton(code, nameTeam(code)) : nameTeam(code);
+  code && isTeamShown(code) ? renderTeamButton(code, nameTeam(code)) : nameTeam(code);
 
 // The All-Star Game's teams wear the classic pair: the West orange and the East white, and in a
 // year of captains' teams, the visitors orange and the home team white.

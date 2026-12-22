@@ -178,6 +178,21 @@ for (const espnLeague of ESPN_LEAGUES) {
     assert.equal(snapshot.listsSeason, true);
   });
 
+  test(`${name}: a season game with a team the league doesn't know counts as one the store can't read, and a preseason game doesn't`, async () => {
+    /** @param {number} seasonType ESPN's number for the part of the season */
+    const readMonthsFailure = async (seasonType) => {
+      const months = createNextSeasonMonth(espnLeague);
+      const [event] = Object.values(months)[0].events;
+      event.season.type = seasonType;
+      event.competitions[0].competitors[0].id = "999999";
+      const espn = espnLeague.createFakeEspn({ months });
+      const loader = createLoader(espnLeague, espn, espnLeague.afterSeason);
+      return (await loader.loadSnapshot(nextSeason.season)).failures.months;
+    };
+    assert.match(await readMonthsFailure(2), /1 game the store couldn't read/);
+    assert.equal(await readMonthsFailure(1), undefined);
+  });
+
   test(`${name}: loaders sharing the store's identities name each game alike, even loading at once`, async () => {
     const { storage } = createDurableObjectContext().ctx;
     const [first, second] = await Promise.all(

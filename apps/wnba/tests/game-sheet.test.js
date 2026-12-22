@@ -4,11 +4,15 @@ import { renderBoxScore, renderPendingBoxScore } from "../page/js/box-score-view
 import { isEarlierBoxScore, isSeasonSeriesOver, isShownInBonus } from "../page/js/game-sheet.js";
 import { listSeasonDays } from "../page/js/games-view.js";
 import { renderPreview } from "../page/js/preview-view.js";
+import { session } from "../page/js/session.js";
 import { addSeasonLeaders } from "./player-fixtures.js";
 import { AFTERNOON_NOW, readAfternoonSeason } from "./season-fixtures.js";
 import { readEspnBoxScore } from "./espn-box-score-fixtures.js";
 import { checkInTimeZone, EASTERN } from "../../../tests/time-zone.js";
 import { dropSpokenOnly, normalizeSpaces } from "../../../tests/text.js";
+
+// The season the fixtures hold, whose teams' names open their sheets.
+session.year = 2026;
 
 const NOW = Date.parse(AFTERNOON_NOW);
 // The afternoon, with the leading scorers the store works out from the season's totals.

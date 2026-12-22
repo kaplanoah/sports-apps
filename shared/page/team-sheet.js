@@ -17,7 +17,7 @@ import { openSheet, wireSheet } from "./sheet.js";
 /** @typedef {{ heading: Markup, note: Markup | string, body: Markup }} TeamSheet */
 /**
  * @typedef {object} League
- * @property {(team: string) => boolean} isTeam
+ * @property {(team: string) => boolean} isTeam whether a team has a sheet in the season shown
  * @property {(team: string) => TeamSheet} renderSheet
  * @property {(team: string) => void} [fillSections] fills the sections after the first, which
  *   `body` fills, for the team shown

@@ -1,4 +1,5 @@
 import { isEarlierSeason } from "#shared/title-year.js";
+import { listTeamCodes } from "./teams.js";
 
 // What the page shows, read from the Worker's store and kept current as it changes.
 export const session = {
@@ -39,3 +40,10 @@ export const session = {
 
 /** Whether the page shows a season before the one the store says is current. */
 export const isPastSeason = () => isEarlierSeason(session.year, session.currentYear);
+
+/**
+ * Whether a team plays in the season shown, so its sheet has something to show.
+ * @param {string} team
+ */
+export const isTeamShown = (team) =>
+  session.year !== null && listTeamCodes(session.year).includes(team);

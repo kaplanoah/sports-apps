@@ -7,6 +7,9 @@ import { useDeniedStorage, useKeptChoices, useSavedStorage } from "../../../test
 import { checkInTimeZone, EASTERN } from "../../../tests/time-zone.js";
 import { stripTags } from "../../../tests/text.js";
 
+// The season the fixtures hold, whose teams' names open their sheets.
+session.year = 2026;
+
 const SEASON = readAfternoonSeason();
 
 /** @param {{ text: { text: string } }} update */

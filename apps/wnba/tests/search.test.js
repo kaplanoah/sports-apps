@@ -33,7 +33,7 @@ const NOW = Date.parse(AFTERNOON_NOW);
 const SEASON = readAfternoonSeason();
 const SCHEDULE = readWholeSeason().schedule;
 const SEASON_GAMES = listSeasonGames(SEASON, { games: SCHEDULE });
-const TERMS = createSearchTerms({ games: SEASON_GAMES, standings: SEASON.standings });
+const TERMS = createSearchTerms({ season: 2026, games: SEASON_GAMES, standings: SEASON.standings });
 const CONTEXT = createSearchContext({
   terms: TERMS,
   dictionary: createSearchDictionary(TERMS),
@@ -176,7 +176,7 @@ test("an arena city no place covers becomes a place of its own", () => {
         }
       : game,
   );
-  const terms = createSearchTerms({ games: neutral, standings: SEASON.standings });
+  const terms = createSearchTerms({ season: 2026, games: neutral, standings: SEASON.standings });
   assert.ok(terms.places.some((place) => place.name === "Vancouver" && !place.isArena));
   assert.ok(terms.places.some((place) => place.name === "Rogers Arena" && place.isArena));
 });
@@ -231,6 +231,7 @@ const INDEX = {
  */
 function listPages(text) {
   const pages = listSearchPages({
+    season: 2026,
     index: INDEX,
     isSettingShown: (key) => key !== "settings:season",
   });
@@ -291,7 +292,7 @@ test("the Standings lists and settings are found by their words, and only the se
 });
 
 test("a word a search of games passes over, as season, still finds its setting, and no games", () => {
-  const pages = listSearchPages({ index: INDEX, isSettingShown: () => true });
+  const pages = listSearchPages({ season: 2026, index: INDEX, isSettingShown: () => true });
   const found = findPages("season", { dictionary: CONTEXT.dictionary, pages, isTyping: false });
   assert.deepEqual(
     found.rows.map((row) => (row.kind === "place" ? row.place.key : row.kind)),
@@ -319,7 +320,7 @@ test("Highlights are found for the latest final of the season, or of the games t
 });
 
 test("the examples are three searches for games, then a player and a team's Roster", () => {
-  const { examples } = listSearchPages({ index: INDEX, isSettingShown: () => true });
+  const { examples } = listSearchPages({ season: 2026, index: INDEX, isSettingShown: () => true });
   assert.deepEqual(
     [...listExamples(CONTEXT, 5 - examples.length), ...examples],
     ["Dream at Valkyries", "Aces in New York", "Games this weekend", "Stewart", "Aces roster"],
@@ -414,7 +415,7 @@ test("every setting's row names the place a search opens", () => {
 });
 
 test("each place search opens is listed by its search, and each game by a search of games", () => {
-  const pages = listSearchPages({ index: INDEX, isSettingShown: () => true });
+  const pages = listSearchPages({ season: 2026, index: INDEX, isSettingShown: () => true });
   for (const query of [
     "remind",
     "before game",
@@ -477,7 +478,11 @@ function listFinalBoxScores() {
   );
 }
 const OVERTIMES = describeOvertimes(2026, LISTED_GAMES, listFinalBoxScores()).games;
-const LISTED_TERMS = createSearchTerms({ games: LISTED_GAMES, standings: LISTED.standings });
+const LISTED_TERMS = createSearchTerms({
+  season: 2026,
+  games: LISTED_GAMES,
+  standings: LISTED.standings,
+});
 const LISTED_CONTEXT = createSearchContext({
   terms: LISTED_TERMS,
   dictionary: createSearchDictionary(LISTED_TERMS),
@@ -570,6 +575,7 @@ const STORIES = [
  */
 function findListedPages(text) {
   const pages = listSearchPages({
+    season: 2026,
     index: PLAYERS_OUT,
     isSettingShown: () => true,
     standings: LISTED.standings,

@@ -36,6 +36,7 @@ import { fillSeasonPicker, keepSeasonYears, watchSeasonPicks } from "#shared/sea
 import { isReadableSeason } from "#shared/season-reader.js";
 import { startServiceWorker } from "#shared/service-worker.js";
 import { isSettingShown, openSettings, startSettingsSheet } from "#shared/settings-sheet.js";
+import { closeSheet } from "#shared/sheet-swipe.js";
 import { refreshTeamSheet, startTeamSheet } from "#shared/team-sheet.js";
 import { fillStamp } from "#shared/stamp.js";
 import { chooseTitleYear, showTitleYear } from "#shared/title-year.js";
@@ -64,7 +65,7 @@ import {
   startSeasonData,
   watchSeasonSelection,
 } from "./season-data.js";
-import { isPastSeason, session } from "./session.js";
+import { isPastSeason, isTeamShown, session } from "./session.js";
 import { SNAPSHOT_VERSION } from "./snapshot.js";
 import { hasPlayedGames, isFieldSet, isPlayoffsOver } from "./series.js";
 import { describeStampProblem, renderStampLines } from "./stamp.js";
@@ -72,7 +73,6 @@ import { drawStandings, showStandingsList } from "./standings-view.js";
 import { listSearchPages } from "./search-pages.js";
 import { createSearchTerms, readSearchGame } from "./search-terms.js";
 import { renderTeamSheet } from "./team-view.js";
-import { TEAMS } from "./teams.js";
 import { drawUpdates, watchUpdatesSeen } from "./updates.js";
 
 const CLOCK_REFRESH_MS = 60 * 1000;
@@ -104,6 +104,25 @@ function renderTitleYear() {
   );
 }
 
+let areSheetsLeaving = false;
+
+// Sheets opened in one season name games, teams, and players another may not have, so they close
+// together as the page leaves it, showing what they did until they're gone.
+function closeSeasonSheets() {
+  const dialog = /** @type {HTMLDialogElement} */ (findElement("sheetDialog"));
+  if (!dialog.open) return;
+  areSheetsLeaving = true;
+  dialog.addEventListener("close", () => (areSheetsLeaving = false), { once: true });
+  closeSheet(dialog);
+}
+
+function refreshSheets() {
+  if (areSheetsLeaving) return;
+  refreshGameSheet();
+  refreshTeamSheet();
+  refreshPlayerSheet();
+}
+
 function renderAll() {
   const now = Date.now();
   showSeasonPhase(isFieldSet(session.season?.series ?? []));
@@ -119,9 +138,7 @@ function renderAll() {
   drawUpdates();
   renderTitleYear();
   renderStamp();
-  refreshGameSheet();
-  refreshTeamSheet();
-  refreshPlayerSheet();
+  refreshSheets();
 }
 
 // What new data changes eases in, as does the season the store answers with after the one the page
@@ -214,6 +231,7 @@ async function showNewCurrentYear() {
 
 const readSearchPages = () =>
   listSearchPages({
+    season: session.year,
     index: session.playerIndex,
     isSettingShown,
     standings: session.season?.standings ?? [],
@@ -245,23 +263,28 @@ function openSearchPlace(key) {
 // once the season, its schedule, or the games known to have gone to overtime change.
 const readSearchSeasonFrom = keepLastRead(
   /**
+   * @param {number} year
    * @param {any} season
    * @param {any} schedule
    * @param {any} overtimes
    */
-  (season, schedule, overtimes) => {
+  (year, season, schedule, overtimes) => {
     const listed = listListedGames(season, schedule);
     return {
       listed,
-      terms: createSearchTerms({ games: listed, standings: season.standings }),
+      terms: createSearchTerms({
+        season: year,
+        games: listed,
+        standings: season.standings,
+      }),
       games: listSearchGames(listed, (game) => readSearchGame(game, overtimes)),
     };
   },
 );
 
 function readSearchSeason() {
-  const { season, schedule, overtimes } = session;
-  return season ? readSearchSeasonFrom(season, schedule, overtimes) : null;
+  const { year, season, schedule, overtimes } = session;
+  return season ? readSearchSeasonFrom(year, season, schedule, overtimes) : null;
 }
 
 /**
@@ -313,7 +336,7 @@ async function boot() {
   });
   startGameSheet();
   startTeamSheet({
-    isTeam: (team) => team in TEAMS,
+    isTeam: isTeamShown,
     renderSheet: renderShownTeam,
     fillSections: fillRoster,
     sectionsKeeper: { read: readShownRoster, reopen: reopenRoster },
@@ -336,6 +359,7 @@ async function boot() {
   startPullToRefresh({ store: session.db, catchUp });
   keepLastSeen(readShown);
   startSeasonData({
+    leaveSeason: closeSeasonSheets,
     showChange: showNewData,
     showStamp: () => redrawEased(renderStamp),
     showCurrentYear: showNewCurrentYear,

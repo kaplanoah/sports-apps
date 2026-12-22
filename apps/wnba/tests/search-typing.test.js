@@ -18,6 +18,7 @@ import {
 } from "../../../tests/search-sweep.js";
 import { listSeasonGames } from "../page/js/snapshot.js";
 import { listSearchPages } from "../page/js/search-pages.js";
+import { listTeamCodes } from "../page/js/teams.js";
 import { createSearchTerms, readSearchGame } from "../page/js/search-terms.js";
 import { AFTERNOON_NOW, readAfternoonSeason, readWholeSeason } from "./season-fixtures.js";
 import { readPlayerIndex } from "./player-fixtures.js";
@@ -29,9 +30,9 @@ const SEASON = readAfternoonSeason();
 const SCHEDULE = readWholeSeason().schedule;
 const GAMES = listSeasonGames(SEASON, { games: SCHEDULE });
 
-/** @param {typeof GAMES} games */
-function createContext(games) {
-  const terms = createSearchTerms({ games, standings: SEASON.standings });
+/** @param {typeof GAMES} games @param {number} [season] */
+function createContext(games, season = 2026) {
+  const terms = createSearchTerms({ season, games, standings: SEASON.standings });
   return createSearchContext({
     terms,
     dictionary: createSearchDictionary(terms),
@@ -41,7 +42,11 @@ function createContext(games) {
 }
 
 const CONTEXT = createContext(GAMES);
-const PAGES = listSearchPages({ index: readPlayerIndex(), isSettingShown: () => true });
+const PAGES = listSearchPages({
+  season: 2026,
+  index: readPlayerIndex(),
+  isSettingShown: () => true,
+});
 
 test("typing each team's and place's name a key at a time, alone or in a search, finds no games from under three letters, names each team alone, finds what the whole search does once it reads it whole, and starts no player past its first word", () => {
   const phrasings = listPhrasings(CONTEXT, "liberty");
@@ -155,4 +160,66 @@ test("with no games in the season, a team's full name keeps its page as its last
     rows.map((row) => row.kind),
     ["team", "section"],
   );
+});
+
+// The season's games as the Comets', who the Sun became, would play them at home in Houston.
+const COMETS_GAMES = GAMES.map((game) => ({
+  ...game,
+  away: game.away.team === "CON" ? { ...game.away, team: "HOU" } : game.away,
+  home: game.home.team === "CON" ? { ...game.home, team: "HOU" } : game.home,
+  arena:
+    game.home.team === "CON" ? { name: "Toyota Center", city: "Houston", state: "TX" } : game.arena,
+}));
+const COMETS_CONTEXT = createContext(COMETS_GAMES, 2027);
+const COMETS_PAGES = listSearchPages({
+  season: 2027,
+  index: readPlayerIndex(),
+  isSettingShown: () => true,
+});
+
+test("typing each team's and place's name in 2027, with the Comets in the Sun's place, finds what it does in 2026", () => {
+  const phrasings = listPhrasings(COMETS_CONTEXT, "liberty");
+  const search = { context: COMETS_CONTEXT, pages: COMETS_PAGES };
+  assert.deepEqual(sweepPhrasings(phrasings, search), []);
+  assert.deepEqual(sweepMisspellings(search), []);
+});
+
+test("the Sun is found in 2026 and not in 2027, and the Comets in 2027 and not in 2026, by each one's name and place", () => {
+  /** @param {string} text @param {typeof CONTEXT} context @param {typeof PAGES} pages */
+  const readFound = (text, context, pages) => {
+    const { rows, games, search } = readTypedSearch(text, {
+      context,
+      pages,
+      isTyping: false,
+      isGamesOnly: false,
+    });
+    return {
+      hasTeam: rows.some((row) => row.kind === "team"),
+      hasGames: games.length > 0,
+      isKnown: Boolean(search && (search.teams.length || search.places.length)),
+    };
+  };
+  const found = { hasTeam: true, hasGames: true, isKnown: true };
+  const missing = { hasTeam: false, hasGames: false, isKnown: false };
+  for (const text of ["sun", "connecticut", "connecticut sun"]) {
+    assert.deepEqual(readFound(text, CONTEXT, PAGES), found, text);
+    assert.deepEqual(readFound(text, COMETS_CONTEXT, COMETS_PAGES), missing, text);
+  }
+  for (const text of ["comets", "houston", "houston comets"]) {
+    assert.deepEqual(readFound(text, CONTEXT, PAGES), missing, text);
+    assert.deepEqual(readFound(text, COMETS_CONTEXT, COMETS_PAGES), found, text);
+  }
+});
+
+test("search's pages list the teams of the season shown, and none before the page has a season", () => {
+  const pages = listSearchPages({ season: null, index: null, isSettingShown: () => true });
+  assert.deepEqual(pages.teams, []);
+  for (const [season, shown] of /** @type {const} */ ([
+    [2026, PAGES],
+    [2027, COMETS_PAGES],
+  ]))
+    assert.deepEqual(
+      shown.teams.map((team) => team.code),
+      listTeamCodes(season),
+    );
 });

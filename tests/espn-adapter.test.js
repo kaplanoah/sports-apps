@@ -228,6 +228,26 @@ test("ESPN's season scoreboards read each game's place, time, state, and series 
   assert.deepEqual([regular.home.seriesWins, regular.away.seriesWins], [null, null]);
 });
 
+test("a side ESPN names by an id no team has is an unknown team, and one still to be decided isn't", () => {
+  /** @param {string} id */
+  const readHostedBy = (id) => {
+    const month = structuredClone(SEASON.months["202610"]);
+    const home = findEvent(month, PLAYOFF_ID).competitions[0].competitors.find(
+      (/** @type {any} */ side) => side.homeAway === "home",
+    );
+    home.id = id;
+    /** @type {Map<string, boolean>} */
+    const unknown = new Map();
+    readEspnSeasonGames([month], findTeamCodeByEspnId, (game, { hasUnknownTeam }) => {
+      unknown.set(game.id, hasUnknownTeam);
+      return game;
+    });
+    return unknown.get(PLAYOFF_ID);
+  };
+  assert.equal(readHostedBy("99"), true);
+  assert.equal(readHostedBy("-2"), false);
+});
+
 test("a league reads each season game with ESPN's part of the season, kind of game, and game number, kept when the month is trimmed", () => {
   const month = structuredClone(SEASON.months["202610"]);
   const event = findEvent(month, PLAYOFF_ID);
@@ -251,6 +271,7 @@ test("a league reads each season game with ESPN's part of the season, kind of ga
       competitionType: "SEMI",
       gameNumber: 3,
       teamNames: { home: "Las Vegas", away: "Indiana" },
+      hasUnknownTeam: false,
     });
   assert.deepEqual(findEvent(trimNetworkAnswer(month), PLAYOFF_ID).competitions[0].notes, [
     { headline: "Semifinals - Game 3" },
@@ -262,6 +283,7 @@ test("a league reads each season game with ESPN's part of the season, kind of ga
     competitionType: null,
     gameNumber: null,
     teamNames: { home: "Las Vegas", away: "Indiana" },
+    hasUnknownTeam: false,
   });
 });
 

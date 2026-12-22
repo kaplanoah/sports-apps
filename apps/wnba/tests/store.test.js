@@ -86,6 +86,21 @@ test("a month listing a game the store can't read keeps that game as saved, says
   assert.deepEqual(stored.get("live/feeds").failing, {});
 });
 
+test("a month listing a season game with a team the app doesn't know says so in the feeds that are failing", async () => {
+  const { store, stored, espn } = createLeagueStore(ESPN_WNBA, AFTER_FINALS_GAME_5, {
+    months: rewindSeason(AFTER_FINALS_GAME_5),
+  });
+  const [side] = espn.months["202610"].events[0].competitions[0].competitors;
+  side.id = "99";
+  side.team.id = "99";
+
+  await store.updateSeason();
+
+  const { failing } = stored.get("live/feeds");
+  assert.deepEqual(Object.keys(failing), ["months"]);
+  assert.match(failing.months.reason, /1 game the store couldn't read/);
+});
+
 test("the store saves the playoff games it reminds of from ESPN's season, leaving out a game only if needed", async () => {
   const { store, stored } = createLeagueStore(ESPN_WNBA, AFTER_FINALS_GAME_5, {
     months: rewindSeason(AFTER_FINALS_GAME_5),

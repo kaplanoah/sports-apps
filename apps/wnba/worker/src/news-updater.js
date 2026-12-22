@@ -11,6 +11,7 @@ export const createWnbaNewsJob = ({ readFeeds = readWnbaNews } = {}) =>
   createNewsJob({
     readFeeds,
     prompt: LABEL_PROMPT,
+    // A story can be about a team that has moved, so news takes every team, whatever the season.
     teamCodes: Object.keys(TEAMS),
     readRuleDrop: createRuleDrop(),
   });

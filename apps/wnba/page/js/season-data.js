@@ -72,18 +72,28 @@ const noteUnreachable = () => {
 /**
  * Starts reading the season, and redraws with `showChange` for each change after it loads, with
  * `showStamp` for each status of the store's last update or problem reading it, and with
- * `showCurrentYear` when the store moves on to a new season. A record in a version the page doesn't
- * read calls `showUnreadable`.
- * @param {{ showChange: () => void, showStamp: () => void, showCurrentYear: () => void, showUnreadable: () => void }} handlers
+ * `showCurrentYear` when the store moves on to a new season. The page leaving the season it shows
+ * for another calls `leaveSeason` first. A record in a version the page doesn't read calls
+ * `showUnreadable`.
+ * @param {{ leaveSeason: () => void, showChange: () => void, showStamp: () => void, showCurrentYear: () => void, showUnreadable: () => void }} handlers
  */
-export function startSeasonData({ showChange, showStamp, showCurrentYear, showUnreadable }) {
+export function startSeasonData({
+  leaveSeason,
+  showChange,
+  showStamp,
+  showCurrentYear,
+  showUnreadable,
+}) {
   reader = createSeasonReader({
     store: session.db,
     readPick: () => session.pickedYear,
     version: SNAPSHOT_VERSION,
     showUnreadable,
     keepSeason: (year, season) => {
-      if (year !== session.year) session.schedule = null;
+      if (year !== session.year) {
+        leaveSeason();
+        session.schedule = null;
+      }
       Object.assign(session, { year, pickedYear: year, season, problem: "" });
       followSchedule(year, showChange);
       followPlayerIndex(session.db, year, showChange);

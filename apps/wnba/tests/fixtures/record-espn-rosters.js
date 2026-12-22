@@ -1,6 +1,6 @@
 import fs from "node:fs";
 import path from "node:path";
-import { TEAMS } from "../../page/js/teams.js";
+import { listTeamCodes } from "../../page/js/teams.js";
 import { nameEspnRosterRequest } from "../../worker/src/adapters/espn-roster.js";
 import { fetchEspnJsonAsWorker } from "./espn-recording.js";
 
@@ -51,7 +51,7 @@ const trimRoster = ({ season, coach, athletes }) => ({
  * @param {number} season
  */
 async function recordFixture(name, season) {
-  const teams = Object.keys(TEAMS);
+  const teams = listTeamCodes(season);
   const answers = await Promise.all(
     teams.map((team) => fetchEspnJsonAsWorker(nameEspnRosterRequest(team, season))),
   );
