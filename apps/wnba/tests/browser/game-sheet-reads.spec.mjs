@@ -195,6 +195,7 @@ test("a preview's meetings that didn't load read again on a tap on Try again, ho
   await expect(meetings.locator(".placeholder").first()).toBeVisible();
   await expect(preview.locator(".players tbody tr:not(.players-head)")).toHaveCount(10);
   release();
+  await expect(meetings.locator(".placeholder")).toHaveCount(0);
   await expect(preview.locator(".meetings li")).toHaveCount(3);
 });
 
@@ -316,7 +317,7 @@ test("while its box score loads, the sheet holds the box score's shape, then fil
 test("while its meetings load, the sheet holds their shape, with the season stats and leading scorers already in", async ({
   page,
 }) => {
-  await openApp(page);
+  await openApp(page, { isWholeSeason: true });
   const release = await holdRequests(page, matchPath("/preview"));
   const sheet = await openGameSheet(page, FEVER_AT_ACES);
 
@@ -333,8 +334,8 @@ test("while its meetings load, the sheet holds their shape, with the season stat
   );
 
   release();
-  await expect(sheet.locator(".meetings li")).toHaveCount(3);
   await expect(sheet.locator(".placeholder")).toHaveCount(0);
+  await expect(sheet.locator(".meetings li")).toHaveCount(3);
 });
 
 test("a finger coming down on a game starts reading its box score, and the sheet the tap opens uses that read", async ({
