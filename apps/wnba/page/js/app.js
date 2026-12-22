@@ -36,6 +36,7 @@ import { fillSeasonPicker, keepSeasonYears, watchSeasonPicks } from "#shared/sea
 import { isReadableSeason } from "#shared/season-reader.js";
 import { startServiceWorker } from "#shared/service-worker.js";
 import { isSettingShown, openSettings, startSettingsSheet } from "#shared/settings-sheet.js";
+import { closeSheet } from "#shared/sheet-swipe.js";
 import { refreshTeamSheet, startTeamSheet } from "#shared/team-sheet.js";
 import { fillStamp } from "#shared/stamp.js";
 import { chooseTitleYear, showTitleYear } from "#shared/title-year.js";
@@ -103,6 +104,25 @@ function renderTitleYear() {
   );
 }
 
+let areSheetsLeaving = false;
+
+// Sheets opened in one season name games, teams, and players another may not have, so they close
+// together as the page leaves it, showing what they did until they're gone.
+function closeSeasonSheets() {
+  const dialog = /** @type {HTMLDialogElement} */ (findElement("sheetDialog"));
+  if (!dialog.open) return;
+  areSheetsLeaving = true;
+  dialog.addEventListener("close", () => (areSheetsLeaving = false), { once: true });
+  closeSheet(dialog);
+}
+
+function refreshSheets() {
+  if (areSheetsLeaving) return;
+  refreshGameSheet();
+  refreshTeamSheet();
+  refreshPlayerSheet();
+}
+
 function renderAll() {
   const now = Date.now();
   showSeasonPhase(isFieldSet(session.season?.series ?? []));
@@ -118,9 +138,7 @@ function renderAll() {
   drawUpdates();
   renderTitleYear();
   renderStamp();
-  refreshGameSheet();
-  refreshTeamSheet();
-  refreshPlayerSheet();
+  refreshSheets();
 }
 
 // What new data changes eases in, as does the season the store answers with after the one the page
@@ -341,6 +359,7 @@ async function boot() {
   startPullToRefresh({ store: session.db, catchUp });
   keepLastSeen(readShown);
   startSeasonData({
+    leaveSeason: closeSeasonSheets,
     showChange: showNewData,
     showStamp: () => redrawEased(renderStamp),
     showCurrentYear: showNewCurrentYear,

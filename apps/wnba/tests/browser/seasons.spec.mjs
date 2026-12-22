@@ -1,4 +1,4 @@
-import { test, expect, expectDayAtTop, openApp, matchPath } from "./harness.mjs";
+import { test, expect, expectDayAtTop, openApp, openGameSheet, matchPath } from "./harness.mjs";
 import { SNAPSHOT_VERSION } from "../../page/js/snapshot.js";
 import { listStrayPeriods } from "../../../../tests/browser/stray-periods.mjs";
 import { openSeasonPart } from "../../../../tests/browser/season-tab.mjs";
@@ -8,6 +8,8 @@ import { ONE_PAST_SEASON } from "./past-season.mjs";
 import { findInput, findRows } from "./search-page.mjs";
 
 test.use({ contextOptions: { reducedMotion: "reduce" } });
+
+const ACES_AT_FEVER = "Game details: Aces at Fever, First Round Game 2";
 
 /**
  * Moves the store on to a 2027 season with nothing played, and waits for the page to show it.
@@ -79,32 +81,80 @@ test("search lists the teams of the season shown: the Comets in 2027, and the Su
   await expect(findRows(page).filter({ hasText: "Comets" })).toHaveCount(0);
 });
 
-/** @param {import("@playwright/test").Page} page */
-async function openSunSheet(page) {
+/**
+ * @param {import("@playwright/test").Page} page
+ * @param {string} team
+ */
+async function openTeamSheet(page, team) {
   await openSeasonPart(page, "Standings");
-  await page.locator('#standings-league tr[data-team="CON"] .team-open').click();
+  await page.locator(`#standings-league tr[data-team="${team}"] .team-open`).click();
   await expect(page.locator("#teamSheet")).toBeVisible();
 }
 
-test("the open sheet of a team that doesn't play in the new season closes as the page moves on to it, and stays closed on a reload", async ({
+test("a team's sheet open as the page moves on to a new season closes, as the season may not have the team", async ({
   page,
 }) => {
   const app = await openApp(page, ONE_PAST_SEASON);
-  await openSunSheet(page);
+  await openTeamSheet(page, "CON");
 
   await startNextSeason(page, app);
+  await expect(page.locator("#sheetDialog")).toBeHidden();
+});
+
+test("a game's sheet open as the page moves on to a new season closes, naming teams the season may not have", async ({
+  page,
+}) => {
+  const app = await openApp(page, ONE_PAST_SEASON);
+  await expect(await openGameSheet(page, ACES_AT_FEVER)).toBeVisible();
+
+  await startNextSeason(page, app);
+  await expect(page.locator("#sheetDialog")).toBeHidden();
+});
+
+test("a game's sheet over a team's closes with it as the page moves on to a new season", async ({
+  page,
+}) => {
+  const app = await openApp(page, ONE_PAST_SEASON);
+  await openTeamSheet(page, "IND");
+  await page.locator("#teamSheet .game-card-button").first().click();
+  await expect(page.locator("#gameSheet")).toBeVisible();
   await expect(page.locator("#teamSheet")).toBeHidden();
 
-  await page.reload();
-  await expect(findTitle(page)).toHaveText("WNBA 2027");
-  await expect(page.locator("#teamSheet")).toBeHidden();
+  await startNextSeason(page, app);
+  await expect(page.locator("#sheetDialog")).toBeHidden();
+});
+
+test.describe("in full motion", () => {
+  test.use({ contextOptions: { reducedMotion: "no-preference" } });
+
+  test("on a phone, a sheet closing as the page moves on to a new season slides away showing what it did", async ({
+    page,
+  }) => {
+    await page.setViewportSize({ width: 390, height: 844 });
+    const app = await openApp(page, ONE_PAST_SEASON);
+    await openTeamSheet(page, "NYL");
+    await expect(page.locator("#teamSheet .game-card-button").first()).toBeVisible();
+    await expect(page.locator("#rosterBody .roster-coach")).toBeAttached();
+    await page.evaluate(() => {
+      const dialog = /** @type {HTMLDialogElement} */ (document.getElementById("sheetDialog"));
+      const redraws = /** @type {string[]} */ ([]);
+      new MutationObserver((records) => {
+        if (dialog.open) redraws.push(...records.map((record) => record.type));
+      }).observe(dialog, { childList: true, characterData: true, subtree: true });
+      Object.assign(window, { redraws });
+    });
+
+    await startNextSeason(page, app);
+    await expect(page.locator("#sheetDialog")).toBeHidden();
+    expect(await page.evaluate(() => /** @type {any} */ (window).redraws)).toEqual([]);
+  });
 });
 
 test("a reload reopens a team's sheet in a season it played, and closes it when the season moved on while the page was away", async ({
   page,
 }) => {
   const app = await openApp(page, ONE_PAST_SEASON);
-  await openSunSheet(page);
+  await openTeamSheet(page, "CON");
   await page.reload();
   await expect(page.locator("#teamSheet")).toBeVisible();
 
@@ -149,10 +199,7 @@ test("a past season's final opens its sheet with its box score", async ({ page }
   await chooseSeason(page, 2025);
   await page.getByRole("tab", { name: "Games" }).click();
 
-  await page
-    .locator("#seasonGames")
-    .getByRole("button", { name: "Game details: Aces at Fever, First Round Game 2" })
-    .click();
+  await page.locator("#seasonGames").getByRole("button", { name: ACES_AT_FEVER }).click();
 
   const sheet = page.locator("#gameSheet");
   await expect(sheet.locator(".faceoff .score")).toHaveText(/89\s*99/);

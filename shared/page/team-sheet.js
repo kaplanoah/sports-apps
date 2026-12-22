@@ -12,7 +12,6 @@ import { html, joinWithSeparator, setHtml } from "./html.js";
 import { renderSheetPart } from "./sheet-part.js";
 import { wireSheetSections } from "./sheet-sections.js";
 import { openSheet, wireSheet } from "./sheet.js";
-import { closeSheet } from "./sheet-swipe.js";
 
 /** @typedef {import("./html.js").Markup} Markup */
 /** @typedef {{ heading: Markup, note: Markup | string, body: Markup }} TeamSheet */
@@ -95,15 +94,8 @@ function reopenTeamSheet(shown) {
   return true;
 }
 
-/**
- * Redraws the open sheet from what the page shows now, or closes it once the page shows a season
- * its team doesn't play in.
- */
-export function refreshTeamSheet() {
-  if (!shownTeam) return;
-  if (league?.isTeam(shownTeam)) renderSheet();
-  else closeSheet(/** @type {HTMLDialogElement} */ (findSheet().closest("dialog")));
-}
+/** Redraws the open sheet from what the page shows now. */
+export const refreshTeamSheet = () => renderSheet();
 
 // Only a tap on the button opens the sheet, as on an iPhone, which hands the page no tap beside
 // it; a row that opens wherever it's tapped has its button reach over it (row-button.css).

@@ -25,13 +25,15 @@ function startReading(options, documents = {}) {
   );
   session.db = /** @type {any} */ (fake.store);
   const redraws = { stamps: 0 };
+  const leftYears = /** @type {(number | null)[]} */ ([]);
   startSeasonData({
+    leaveSeason: () => leftYears.push(session.year),
     showChange: () => {},
     showStamp: () => redraws.stamps++,
     showCurrentYear: () => {},
     showUnreadable: () => {},
   });
-  return { ...fake, redraws };
+  return { ...fake, redraws, leftYears };
 }
 
 beforeEach(() => {
@@ -64,6 +66,19 @@ test("a page whose last showing was the current season loads the one the store n
 
   assert.deepEqual([session.year, session.currentYear], [2027, 2027]);
   assert.deepEqual(session.season, season2027);
+});
+
+test("the page leaves the season it shows only as another takes its place", async () => {
+  const season2027 = { ...SEASON_2026, season: 2027 };
+  const { deliver, leftYears } = startReading({}, { "seasons/2027": season2027 });
+  await loadSeason();
+  deliver("seasons/2026", { ...SEASON_2026, games: [] });
+  assert.deepEqual(leftYears, []);
+
+  deliver("live/current", { season: 2027 });
+  await settle();
+
+  assert.deepEqual([leftYears, session.year], [[2026], 2027]);
 });
 
 test("the restored pick stays selected while the first current read is pending", async () => {
