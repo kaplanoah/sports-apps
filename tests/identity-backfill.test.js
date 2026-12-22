@@ -1,3 +1,4 @@
+import { identityPolicy as mlbIdentityPolicy } from "../apps/mlb/worker/src/identity-policy.js";
 import test from "node:test";
 import assert from "node:assert/strict";
 import { SeasonStore as MlbStore } from "../apps/mlb/worker/src/store.js";
@@ -699,5 +700,83 @@ for (const [reason, problems, isBackfilled] of /** @type {const} */ ([
       harness.stored.get("seasons/2026").games.map((game) => game.id),
       ids,
     );
+  });
+}
+
+function createExistingIdentities(context, variant) {
+  return variant === "WNBA"
+    ? new WnbaStore(
+        context.ctx,
+        {},
+        { fetchImpl: async () => assert.fail("Unexpected provider request") },
+      ).identities
+    : createIdentityDocuments(context.ctx.storage, {
+        ...mlbIdentityPolicy,
+        league: "example",
+        vendor: "example",
+        auditVersionOffset: undefined,
+      });
+}
+
+for (const variant of ["shared", "WNBA"]) {
+  test(`${variant} shared-version coverage stays current without reservations or a replay`, async () => {
+    const context = createDurableObjectContext();
+    context.stored.set(nameIdentityModeKey("wnba"), "internal");
+    const progress = {
+      version: IDENTITY_AUDIT_VERSION,
+      complete: true,
+      checkedDocuments: 42,
+      phase: "vendors",
+      coverageRevision: null,
+    };
+    context.stored.set("identity:backfill", progress);
+    let identities = createExistingIdentities(context, variant);
+    assert.equal((await identities.readStatus()).backfill.checkpoint.current, true);
+    assert.equal((await identities.readStatus()).checks.verified, true);
+    const before = structuredClone([...context.stored]);
+    await identities.backfillWhenDue({});
+    identities = createExistingIdentities(context, variant);
+    await identities.backfillWhenDue({});
+    assert.deepEqual([...context.stored], before);
+    assert.equal((await identities.readStatus()).checks.verified, true);
+  });
+}
+
+test("a negative league epoch offset cannot accept coverage older than the shared audit", async () => {
+  const context = createDurableObjectContext();
+  context.stored.set("identity:backfill", {
+    version: IDENTITY_AUDIT_VERSION - 1,
+    complete: true,
+    checkedDocuments: 42,
+  });
+  const identities = createIdentityDocuments(context.ctx.storage, {
+    ...mlbIdentityPolicy,
+    league: "example",
+    vendor: "example",
+    auditVersionOffset: -1,
+  });
+  assert.equal((await identities.readStatus()).backfill.checkpoint.current, false);
+  await identities.backfillWhenDue({});
+  assert.equal(context.stored.get("identity:backfill").version, IDENTITY_AUDIT_VERSION);
+});
+
+for (const variant of ["shared", "WNBA"]) {
+  test(`${variant} resumes an unfinished shared-version checkpoint without resetting its scan`, async () => {
+    const context = createDurableObjectContext();
+    context.stored.set(nameIdentityModeKey("wnba"), "internal");
+    context.stored.set("identity:backfill", {
+      version: IDENTITY_AUDIT_VERSION,
+      complete: false,
+      checkedDocuments: 42,
+      phase: "facts",
+      cursor: "z",
+    });
+    const identities = createExistingIdentities(context, variant);
+    assert.equal((await identities.readStatus()).backfill.checkpoint.current, true);
+    await identities.backfillWhenDue({});
+    const progress = context.stored.get("identity:backfill");
+    assert.equal(progress.version, IDENTITY_AUDIT_VERSION);
+    assert.equal(progress.checkedDocuments, 42);
+    assert.equal(progress.phase, "vendors");
   });
 }
