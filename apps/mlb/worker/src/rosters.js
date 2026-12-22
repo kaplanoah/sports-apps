@@ -3,6 +3,7 @@ import {
   BaseballPlayer,
   validateSportsData,
 } from "../../../../shared/worker/sports-schema.js";
+import { isPlainObject } from "#shared/json-shape.js";
 import { readLeagueRows } from "./adapters/pitchers.js";
 
 // Each club's roster for its sheet's Roster section: its active players and who is on the injured
@@ -87,8 +88,7 @@ export function listSeasonStatsRequest(season, group, { gameType = "R", pool = "
  * @param {string[]} columns
  */
 export function trimStats(stat, columns) {
-  if (stat == null || typeof stat !== "object" || Array.isArray(stat))
-    throw new Error("Invalid sports statistics");
+  if (!isPlainObject(stat)) throw new Error("Invalid sports statistics");
   return Object.fromEntries(
     columns.filter((column) => column in stat).map((column) => [column, stat[column]]),
   );

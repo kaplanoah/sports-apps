@@ -300,7 +300,7 @@ export function createIdentityDocuments(storage, policy, now = Date.now) {
           expanded[field] = Object.fromEntries(
             Object.entries(part).map(([id, series]) => [
               id,
-              { ...policy.readSeriesFacts(id), .../** @type {object} */ (series) },
+              { ...policy.readSeriesFacts(id), ...series },
             ]),
           );
         } else {

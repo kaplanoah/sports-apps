@@ -2,7 +2,7 @@
 
 /**
  * @param {unknown} value
- * @returns {value is Record<string, unknown>}
+ * @returns {value is Record<string, any>}
  */
 export const isPlainObject = (value) =>
   !!value && typeof value === "object" && !Array.isArray(value);

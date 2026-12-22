@@ -4,6 +4,7 @@
 import { reloadWhenSignedOut } from "./access.js";
 import { UPDATING_WAIT_MS } from "./catch-up-note.js";
 import { noteStep } from "./diagnostics.js";
+import { isPlainObject } from "./json-shape.js";
 import { PAGE_REQUEST_TIMEOUT_MS } from "./release.js";
 import { isStoreDocumentPath } from "./store-path.js";
 import { readJsonBody, readWorkerError } from "./worker-error.js";
@@ -52,7 +53,7 @@ function readSocketMessage(data) {
   } catch {
     return null;
   }
-  if (!message || typeof message !== "object" || Array.isArray(message)) return null;
+  if (!isPlainObject(message)) return null;
   if ("updating" in message) {
     if (typeof message.updating !== "boolean" || "path" in message || "data" in message)
       return null;
