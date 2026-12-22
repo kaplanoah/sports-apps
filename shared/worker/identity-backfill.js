@@ -25,8 +25,8 @@ const MAX_RETRY_MS = 60 * 60 * 1000;
 export const AUDIT_PHASES = { documents: "documents", facts: "facts", vendors: "vendors" };
 const AUDIT_STAGES = { native: "native", done: "done" };
 
-const createProgress = (coverageRevision = null) => ({
-  version: IDENTITY_AUDIT_VERSION,
+const createProgress = (coverageRevision = null, version = IDENTITY_AUDIT_VERSION) => ({
+  version,
   cursor: "",
   checkedDocuments: 0,
   complete: false,
@@ -80,7 +80,7 @@ const countMissingNatives = (pending) => pending.nativeMissingEntries ?? 0;
 
 /**
  * @param {any} storage
- * @param {{ lookup: any, isInternalMode: (reader: any) => Promise<boolean>, describeSource: (key: string, value: any, phase: string, docs: any) => Promise<any>, hasFailedSources: () => Promise<boolean>, forgetSource: (key: string) => Promise<boolean>, registerObservations: (observations: any[], source: import("./identity.js").IdentitySource) => Promise<any[]> }} options
+ * @param {{ lookup: any, auditVersionOffset?: number, isInternalMode: (reader: any) => Promise<boolean>, describeSource: (key: string, value: any, phase: string, docs: any) => Promise<any>, hasFailedSources: () => Promise<boolean>, forgetSource: (key: string) => Promise<boolean>, registerObservations: (observations: any[], source: import("./identity.js").IdentitySource) => Promise<any[]> }} options
  * @param {() => number} now
  */
 export function createIdentityBackfill(storage, options, now) {
@@ -93,14 +93,15 @@ export function createIdentityBackfill(storage, options, now) {
     registerObservations,
   } = options;
 
+  const auditVersion = IDENTITY_AUDIT_VERSION + Math.max(0, options.auditVersionOffset ?? 0);
+
   async function readCurrentProgress() {
     const previous = await storage.get(IDENTITY_BACKFILL_KEY);
     const coverageRevision = (await storage.get(IDENTITY_COVERAGE_KEY)) ?? null;
     const progress =
-      previous?.version === IDENTITY_AUDIT_VERSION &&
-      (previous.coverageRevision ?? null) === coverageRevision
-        ? { ...createProgress(coverageRevision), ...structuredClone(previous) }
-        : createProgress(coverageRevision);
+      previous?.version === auditVersion && (previous.coverageRevision ?? null) === coverageRevision
+        ? { ...createProgress(coverageRevision, auditVersion), ...structuredClone(previous) }
+        : createProgress(coverageRevision, auditVersion);
     return { previous, progress };
   }
 
@@ -290,7 +291,7 @@ export function createIdentityBackfill(storage, options, now) {
     return {
       ...current,
       progress: {
-        ...createProgress(progress.coverageRevision),
+        ...createProgress(progress.coverageRevision, auditVersion),
         recoveryAttempt: (progress.recoveryAttempt ?? 0) + 1,
       },
     };
@@ -352,7 +353,7 @@ export function createIdentityBackfill(storage, options, now) {
     const progress = await storage.get(IDENTITY_BACKFILL_KEY);
     const coverageRevision = (await storage.get(IDENTITY_COVERAGE_KEY)) ?? null;
     const current =
-      progress?.version === IDENTITY_AUDIT_VERSION &&
+      progress?.version === auditVersion &&
       (progress?.coverageRevision ?? null) === coverageRevision;
     const complete = !!progress?.complete && current;
     const allowance = await storage.get(IDENTITY_WORK_KEY);

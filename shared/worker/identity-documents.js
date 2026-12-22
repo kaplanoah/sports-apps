@@ -60,6 +60,8 @@ const hasIdentifier = (value) =>
  *   once the ledger covers them, for a league whose stores began on the league's IDs
  * @property {string[]} [formerVendors] vendors the league once named its records by, whose
  *   associations still register the records from then, and whose IDs still resolve
+ * @property {(key: string, field: string) => "player" | "game" | null} [readChildType]
+ * @property {number} [auditVersionOffset] the league's nonnegative addition to the shared audit version
  * @property {string[]} gameFactFields
  * @property {(record: any, season: number | null) => object} readGameFacts
  * @property {(id: string) => object} readSeriesFacts
@@ -190,11 +192,9 @@ export function createIdentityDocuments(storage, policy, now = Date.now) {
             ]),
           );
         } else {
-          const childKind = PLAYER_FIELDS.has(field)
-            ? "player"
-            : GAME_FIELDS.has(field)
-              ? "game"
-              : null;
+          const childKind =
+            policy.readChildType?.(key, field) ??
+            (PLAYER_FIELDS.has(field) ? "player" : GAME_FIELDS.has(field) ? "game" : null);
           expanded[field] = expandRecord(
             part,
             childKind,
@@ -386,6 +386,7 @@ export function createIdentityDocuments(storage, policy, now = Date.now) {
     storage,
     {
       lookup,
+      auditVersionOffset: policy.auditVersionOffset,
       isInternalMode,
       describeSource: describeBackfillSource,
       hasFailedSources,

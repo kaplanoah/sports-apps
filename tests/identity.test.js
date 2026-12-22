@@ -1116,7 +1116,7 @@ test("a seasonless game arriving during an active audit invalidates its generati
   const { ctx, stored } = createDurableObjectContext();
   const store = new MlbStore(ctx, {});
   stored.set("identity:backfill", {
-    version: IDENTITY_AUDIT_VERSION,
+    version: IDENTITY_AUDIT_VERSION + identityPolicy.auditVersionOffset,
     complete: false,
     phase: "vendors",
     cursor: "",
@@ -1180,7 +1180,7 @@ test("a superseded coverage revision cannot verify when its in-flight pass finis
   const { ctx, stored } = createDurableObjectContext();
   const store = new MlbStore(ctx, {});
   stored.set("identity:backfill", {
-    version: IDENTITY_AUDIT_VERSION,
+    version: IDENTITY_AUDIT_VERSION + identityPolicy.auditVersionOffset,
     complete: false,
     phase: "vendors",
     cursor: "z",

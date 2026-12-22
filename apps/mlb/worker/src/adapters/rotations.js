@@ -13,6 +13,7 @@ const ROTATION_CACHE_SECONDS = 10 * 60;
 // Two weeks back reaches a full turn of the rotation, even across a bye before the postseason.
 export const LOOKBACK_DAYS = 14;
 const ROTATION_SIZE = 5;
+const ROTATION_KEY_PREFIX = "rotations/";
 const MS_PER_DAY = 86400000;
 
 const SCHEDULE_FIELDS = [
@@ -47,7 +48,10 @@ export const listScheduleRequest = (mlbTeamId, from, to) =>
  * @param {number} season
  * @param {string} club
  */
-export const nameRotationKey = (season, club) => `rotations/${season}-${club}`;
+export const nameRotationKey = (season, club) => `${ROTATION_KEY_PREFIX}${season}-${club}`;
+
+/** @param {string} key */
+export const isRotationKey = (key) => key.startsWith(ROTATION_KEY_PREFIX);
 
 /**
  * @param {any} game
