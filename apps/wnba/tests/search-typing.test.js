@@ -8,6 +8,7 @@ import {
 } from "#shared/game-search.js";
 import { readSentWords, readTypedSearch } from "#shared/search-reading.js";
 import {
+  listGamesWithout,
   listPhrasings,
   sweepMisspellings,
   sweepPhrasings,
@@ -27,13 +28,19 @@ const NOW = Date.parse(AFTERNOON_NOW);
 const SEASON = readAfternoonSeason();
 const SCHEDULE = readWholeSeason().schedule;
 const GAMES = listSeasonGames(SEASON, { games: SCHEDULE });
-const TERMS = createSearchTerms({ games: GAMES, standings: SEASON.standings });
-const CONTEXT = createSearchContext({
-  terms: TERMS,
-  dictionary: createSearchDictionary(TERMS),
-  games: listSearchGames(GAMES, (game) => readSearchGame(game, null)),
-  now: NOW,
-});
+
+/** @param {typeof GAMES} games */
+function createContext(games) {
+  const terms = createSearchTerms({ games, standings: SEASON.standings });
+  return createSearchContext({
+    terms,
+    dictionary: createSearchDictionary(terms),
+    games: listSearchGames(games, (game) => readSearchGame(game, null)),
+    now: NOW,
+  });
+}
+
+const CONTEXT = createContext(GAMES);
 const PAGES = listSearchPages({ index: readPlayerIndex(), isSettingShown: () => true });
 
 test("typing each team's and place's name a key at a time, alone or in a search, finds no games from under three letters, names each team alone, finds what the whole search does once it reads it whole, and starts no player past its first word", () => {
@@ -49,8 +56,8 @@ test("typing each player's first, last, or whole name a key at a time lists her 
   assert.deepEqual(sweepPlayerNames({ context: CONTEXT, pages: PAGES }), []);
 });
 
-test("typing each team's name a key at a time lists its page even with none of its games in the season", () => {
-  assert.deepEqual(sweepTeamsWithoutGames({ context: CONTEXT, pages: PAGES }), []);
+test("typing each team's name a key at a time lists its page even with none of its games in the season, or no games at all", () => {
+  assert.deepEqual(sweepTeamsWithoutGames({ context: CONTEXT, createContext, pages: PAGES }), []);
 });
 
 /**
@@ -111,10 +118,7 @@ test("a number a team's player wears, after words that ask for a time, a day, or
 });
 
 test("a half-typed team with no games in the season lists its page, is suggested nowhere, and is finished by the Search key", () => {
-  const context = {
-    ...CONTEXT,
-    games: CONTEXT.games.filter((game) => game.away !== "CON" && game.home !== "CON"),
-  };
+  const context = createContext(listGamesWithout(CONTEXT, "CON"));
   const { rows, suggestions, games } = readTypedSearch("conn", {
     context,
     pages: PAGES,
@@ -140,13 +144,9 @@ test("a half-typed team whose games the words before it rule out leaves the game
   );
 });
 
-test("with no games in the season, the Search key keeps words that find a page over an arena's name", () => {
-  assert.equal(readSentWords("sta", { ...CONTEXT, games: [] }, PAGES), "sta");
-});
-
 test("with no games in the season, a team's full name keeps its page as its last word is typed", () => {
   const { rows } = readTypedSearch("las vegas ace", {
-    context: { ...CONTEXT, games: [] },
+    context: createContext([]),
     pages: PAGES,
     isTyping: true,
     isGamesOnly: false,

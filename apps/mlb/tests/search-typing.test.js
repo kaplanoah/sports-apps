@@ -27,13 +27,19 @@ const FIXTURE = loadFixture("2026-10-09-season");
 const NOW = Date.parse(FIXTURE.now);
 const SNAPSHOT = buildSnapshot(FIXTURE.responses, { season: FIXTURE.season, now: NOW });
 const GAMES = listSeasonGames(SNAPSHOT.slate, Object.values(SNAPSHOT.schedule).flat());
-const TERMS = createSearchTerms({ games: GAMES, divisions: SNAPSHOT.standings.divisions });
-const CONTEXT = createSearchContext({
-  terms: TERMS,
-  dictionary: createSearchDictionary(TERMS),
-  games: readSearchGames(GAMES),
-  now: NOW,
-});
+
+/** @param {typeof GAMES} games */
+function createContext(games) {
+  const terms = createSearchTerms({ games, divisions: SNAPSHOT.standings.divisions });
+  return createSearchContext({
+    terms,
+    dictionary: createSearchDictionary(terms),
+    games: readSearchGames(games),
+    now: NOW,
+  });
+}
+
+const CONTEXT = createContext(GAMES);
 const PAGES = listSearchPages({
   index: loadFixture("2026-10-13-player-index").index,
   isSettingShown: () => true,
@@ -52,8 +58,8 @@ test("typing each player's first, last, or whole name a key at a time lists him 
   assert.deepEqual(sweepPlayerNames({ context: CONTEXT, pages: PAGES }), []);
 });
 
-test("typing each club's name a key at a time lists its page even with none of its games in the season", () => {
-  assert.deepEqual(sweepTeamsWithoutGames({ context: CONTEXT, pages: PAGES }), []);
+test("typing each club's name a key at a time lists its page even with none of its games in the season, or no games at all", () => {
+  assert.deepEqual(sweepTeamsWithoutGames({ context: CONTEXT, createContext, pages: PAGES }), []);
 });
 
 test("a half-typed name whose games the words before it rule out leaves the games found so far", () => {

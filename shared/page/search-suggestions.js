@@ -95,6 +95,23 @@ function findGames(text, context) {
   return { search, found: findSearchGames(search, context) };
 }
 
+/** @typedef {(text: string) => ReturnType<typeof findGames>} GameFinder */
+
+/**
+ * Finds each search's games once, however many times a key press asks for them.
+ * @param {SearchContext} context
+ * @returns {GameFinder}
+ */
+export function createGameFinder(context) {
+  /** @type {Map<string, ReturnType<typeof findGames>>} */
+  const results = new Map();
+  return (text) => {
+    const result = results.get(text) ?? findGames(text, context);
+    results.set(text, result);
+    return result;
+  };
+}
+
 /**
  * When a team next plays, or last did, against another team when one is named, for offering the
  * soonest first.
@@ -472,10 +489,10 @@ function describeDetail(meaning, { search, found }) {
  * Each candidate that finds a game and differs from what's typed, once, as a row.
  * @param {Candidate[]} candidates
  * @param {string} text
- * @param {SearchContext} context
+ * @param {GameFinder} findOnce
  * @returns {Suggestion[]}
  */
-function listUseful(candidates, text, context) {
+function listUseful(candidates, text, findOnce) {
   const seen = new Set([normalizeText(text)]);
   const useful = [];
   let wholeSearches = 0;
@@ -484,7 +501,7 @@ function listUseful(candidates, text, context) {
     const isWholeSearch = !candidate.meaning;
     if (seen.has(key) || (isWholeSearch && wholeSearches === WHOLE_SEARCH_COUNT)) continue;
     seen.add(key);
-    const result = findGames(candidate.text, context);
+    const result = findOnce(candidate.text);
     if (!result.found.games.length) continue;
     const finished = candidate.finished
       ? { finished: candidate.finished, isForgiven: !!candidate.isForgiven }
@@ -506,10 +523,10 @@ function listUseful(candidates, text, context) {
  * is, or the first of all when none does, since a team with no games in the season still has its
  * page. A team or a place gives way only to a name in `GIVES_WAY_TO`.
  * @param {Candidate[]} candidates
- * @param {SearchContext} context
+ * @param {GameFinder} findOnce
  * @returns {FinishedWord | null}
  */
-export function finishTypedWord(candidates, context) {
+export function finishTypedWord(candidates, findOnce) {
   const [first] = candidates;
   if (!first) return null;
   const rivalKinds = GIVES_WAY_TO[first.meaning?.kind ?? ""];
@@ -517,7 +534,7 @@ export function finishTypedWord(candidates, context) {
     candidates.find(
       (candidate) =>
         (!rivalKinds || rivalKinds.has(candidate.meaning?.kind ?? "")) &&
-        findGames(candidate.text, context).found.games.length > 0,
+        findOnce(candidate.text).found.games.length > 0,
     ) ?? first;
   const { meaning, finished, isForgiven } = chosen;
   return { text: chosen.text, mark: chooseMark(meaning), finished, isForgiven };
@@ -529,16 +546,22 @@ export function finishTypedWord(candidates, context) {
  * @param {string} text
  * @param {SearchContext} context
  * @param {Candidate[]} [finishing] what `listFinishingCandidates` lists for the words
+ * @param {GameFinder} [findOnce]
  * @returns {Suggestion[]}
  */
-export function listSuggestions(text, context, finishing = listFinishingCandidates(text, context)) {
+export function listSuggestions(
+  text,
+  context,
+  finishing = listFinishingCandidates(text, context),
+  findOnce = createGameFinder(context),
+) {
   if (!text.trim()) return [];
   const [first, ...others] = [...finishing, ...listFollowingCandidates(text, context)];
   const searches = [
     ...listTeamSearchCandidates(first?.text ?? text, context),
     ...listStarterSearchCandidates(first?.text ?? text, context),
   ];
-  return listUseful([first, ...searches, ...others].filter(Boolean), text, context);
+  return listUseful([first, ...searches, ...others].filter(Boolean), text, findOnce);
 }
 
 /**

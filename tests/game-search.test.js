@@ -21,6 +21,7 @@ import {
   listShownExamples,
   readTypedSearch,
 } from "../shared/page/search-reading.js";
+import { isPlayedBy } from "../shared/page/game-clubs.js";
 import { renderSearchShell } from "../shared/page/game-search-view.js";
 import { isOneEditApart, normalizeText, readTokens } from "../shared/page/search-words.js";
 import { addDays } from "../shared/page/days.js";
@@ -755,6 +756,40 @@ test("a search works out what it asks once, and reads each game of a whole seaso
     const whole = countReads(text, LONG_SEASON);
     assert.equal(whole.searchReads, short.searchReads, text);
     assert.ok(whole.gameReads < LONG_SEASON.length * 30, `${text}: ${whole.gameReads}`);
+  }
+});
+
+/**
+ * How many times some work goes through the season's games.
+ * @param {import("../shared/page/game-search.js").SearchGame[]} games
+ * @param {(context: ReturnType<typeof createContext>) => unknown} work
+ */
+function countPasses(games, work) {
+  let passes = 0;
+  const countedGames = new Proxy(games, {
+    get(target, key) {
+      if (key === "filter") passes += 1;
+      return Reflect.get(target, key);
+    },
+  });
+  work({ ...createContext(NOW, games), games: countedGames });
+  return passes;
+}
+
+test("a key press goes through the season's games for its suggestions, then only for the search it reads, whether or not the name it finishes has games", () => {
+  const withoutHawks = LONG_SEASON.filter((game) => !isPlayedBy(game, "HAW"));
+  for (const games of [LONG_SEASON, withoutHawks]) {
+    const suggesting = countPasses(games, (context) => listSuggestions("haw", context));
+    const [typing, reading] = [
+      { text: "haw", isTyping: true },
+      { text: "Hawks", isTyping: false },
+    ].map(({ text, isTyping }) =>
+      countPasses(games, (context) =>
+        readTypedSearch(text, { context, pages: null, isTyping, isGamesOnly: false }),
+      ),
+    );
+    assert.ok(suggesting > 0);
+    assert.ok(typing <= suggesting + reading, `${typing} > ${suggesting} + ${reading}`);
   }
 });
 

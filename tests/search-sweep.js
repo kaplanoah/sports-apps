@@ -23,8 +23,8 @@ import { FORGIVING_LENGTH, isOneEditApart, normalizeText } from "#shared/search-
 // each number it starts, over suggestions that each keep the number.
 // And it types each player's first, last, and whole name, and lists where a key from its third
 // letter on doesn't list the player.
-// And it types each team's names again with none of its games in the season, as before a season's
-// schedule is out, and lists where a key loses the team's page.
+// And it types each team's names again with the team's games taken out of the season, and with every
+// team's, as before a schedule is out, and lists where a key loses the team's page.
 
 const SHORTEST_GUESS = 3;
 // A phone's keyboard, a row at a time, for the key a thumb lands on beside the one it meant.
@@ -236,6 +236,16 @@ const listNumberPhrasings = ([name, ...others], number) => [
 ];
 
 /**
+ * Every name of a team, once each, in lowercase, its own first.
+ * @param {import("#shared/game-search.js").SearchTeam} team
+ */
+const listTeamNames = (team) => [
+  ...new Set(
+    [team.name, ...team.words, ...(team.shownNames ?? [])].map((name) => name.toLowerCase()),
+  ),
+];
+
+/**
  * A team's names that name it alone, its own first, as "Dodgers" does, but not "Los Angeles".
  * @param {import("#shared/game-search.js").SearchTeam} team
  * @param {SearchContext} context
@@ -247,10 +257,7 @@ function listOwnNames(team, { dictionary }) {
     );
     return meanings.length > 0 && meanings.every((meaning) => meaning.value === team.code);
   };
-  const names = [team.name, ...team.words, ...(team.shownNames ?? [])].map((name) =>
-    name.toLowerCase(),
-  );
-  return [...new Set(names)].filter(isOwn);
+  return listTeamNames(team).filter(isOwn);
 }
 
 /**
@@ -346,23 +353,55 @@ export function sweepPlayerNames({ context, pages }) {
 }
 
 /**
- * Each team's names typed a key at a time, as "typed (of name)" where the team's page lists while it
- * has games in the season and doesn't once it has none, unless the letters list another team's then,
- * as "san" does the Giants' without the Padres.
- * @param {{ context: SearchContext, pages: SearchPages }} search
+ * Whether every team some rows list has a name that starts as typed, and there's at least one, as
+ * "san" lists the Giants when the Padres have no games.
+ * @param {Shown["rows"]} rows
+ * @param {string} typed
+ * @param {SearchContext} context
  */
-export function sweepTeamsWithoutGames({ context, pages }) {
+function isOtherTeamListed(rows, typed, { terms }) {
+  const codes = rows.flatMap((row) => (row.kind === "team" ? [row.team.code] : []));
+  const isNamed = (/** @type {string} */ code) =>
+    terms.teams
+      .filter((team) => team.code === code)
+      .flatMap(listTeamNames)
+      .some((name) => normalizeText(name).startsWith(normalizeText(typed)));
+  return codes.length > 0 && codes.every(isNamed);
+}
+
+/**
+ * The league's own record of each game in the season that a team doesn't play.
+ * @param {SearchContext} context
+ * @param {string} code
+ */
+export const listGamesWithout = ({ games }, code) =>
+  games.filter((game) => !isPlayedBy(game, code)).map((game) => game.game);
+
+/**
+ * Each team's names typed a key at a time, as "typed (of name)" where the team's page lists while
+ * every team has its games and doesn't once its own are taken out of the season, or everyone's,
+ * unless the letters start the name of each team they list then.
+ * @param {{ context: SearchContext, createContext: (games: any[]) => SearchContext, pages: SearchPages }} search
+ */
+export function sweepTeamsWithoutGames({ context, createContext, pages }) {
   const show = createShow({ context, pages });
+  const showEmpty = createShow({ context: createContext([]), pages });
   return context.terms.teams.flatMap((team) => {
-    const games = context.games.filter((game) => !isPlayedBy(game, team.code));
-    const showWithout = createShow({ context: { ...context, games }, pages });
-    const names = [team.name, ...team.words, ...(team.shownNames ?? [])];
-    return [...new Set(names.map((name) => name.toLowerCase()))].flatMap((name) =>
+    const others = createContext(listGamesWithout(context, team.code));
+    const showOthers = createShow({ context: others, pages });
+    const isListed = (/** @type {Shown["rows"]} */ rows) =>
+      rows.some((row) => row.kind === "team" && row.team.code === team.code);
+    const isLost = (
+      /** @type {ReturnType<typeof createShow>} */ showLess,
+      /** @type {string} */ typed,
+    ) => {
+      const { rows } = showLess(typed, true);
+      return !isListed(rows) && !isOtherTeamListed(rows, typed, context);
+    };
+    return listTeamNames(team).flatMap((name) =>
       listTypedKeys(name)
-        .filter((typed) =>
-          show(typed, true).rows.some((row) => row.kind === "team" && row.team.code === team.code),
-        )
-        .filter((typed) => !showWithout(typed, true).rows.some((row) => row.kind === "team"))
+        .filter((typed) => isListed(show(typed, true).rows))
+        .filter((typed) => isLost(showOthers, typed) || isLost(showEmpty, typed))
         .map((typed) => `${typed} (of ${name})`),
     );
   });
