@@ -1,33 +1,54 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { readFileSync } from "node:fs";
 import { createDurableObjectContext } from "../../../tests/durable-object-context.js";
 import { createDeferred } from "../../../tests/deferred.js";
+import { createDocs } from "../../../tests/job-context.js";
 import { createBrowserKeys, readPushMessage } from "../../../tests/push-reader.js";
-import { readIdentityGames } from "../../../shared/worker/espn-adapter.js";
-import { buildSnapshot, listReminderGames } from "../worker/src/adapters/wnba.js";
-import { readEspnSeason } from "../worker/src/adapters/espn-season.js";
+import { listReminderGames, saveSnapshot } from "../worker/src/season-updater.js";
 import { SeasonStore } from "../worker/src/store.js";
 import { nameSchedulePath, nameSeasonPath } from "../../../shared/page/store-path.js";
-import { findTeamCodeByEspnId } from "../page/js/teams.js";
-import { ESPN } from "./espn-fixtures.js";
+import { buildSeason, nameGameId, rewindSeason } from "./espn-fake.js";
 
-const FIXTURE = JSON.parse(
-  readFileSync(new URL("./fixtures/2026-09-30-afternoon.json", import.meta.url), "utf8"),
-);
-const GAME_ID = "1042600132";
+// The Finals' Game 7, the morning of it, with the series tied.
+const EVENT_ID = "401918311";
+const LEAGUE_GAME_ID = "1042600132";
+const GAME_ID = nameGameId(EVENT_ID);
+const BEFORE_GAME = Date.parse("2026-10-31T12:00:00.000Z");
 const SEASON_KEY = nameSeasonPath(2026);
 const SCHEDULE_KEY = nameSchedulePath(2026);
 const PUSH_ENDPOINT = "https://web.push.apple.com/wnba-fixture";
 
+function listMonthsBeforeGame() {
+  const months = Object.values(rewindSeason(BEFORE_GAME));
+  const event = months.flatMap((month) => month.events).find((each) => each.id === EVENT_ID);
+  for (const team of event.competitions[0].series.competitors) team.wins = 3;
+  return months;
+}
+
+// The game as the store saves it once ESPN has it final.
+async function readFinalGame() {
+  const docs = createDocs();
+  await saveSnapshot(docs, buildSeason({}, { now: Date.parse("2026-11-01T03:00:00.000Z") }));
+  const season = await docs.read(SEASON_KEY);
+  return season.games.find((/** @type {any} */ game) => game.id === GAME_ID);
+}
+
+// The game's associations: ESPN's event, which names it, and the league's former ID.
+const describeAssociations = () =>
+  [
+    { vendor: "espn", vendorId: EVENT_ID },
+    { vendor: "wnba", vendorId: LEAGUE_GAME_ID },
+  ].map((association) => ({
+    type: "game",
+    internalId: GAME_ID,
+    ...association,
+    evidence: { method: "existing-id" },
+  }));
+
 async function createWnbaFixtureStore() {
   const { ctx } = createDurableObjectContext();
-  const clock = { now: Date.parse(FIXTURE.now) };
-  const answers = Object.values(ESPN.answers);
-  const snapshot = {
-    ...buildSnapshot(FIXTURE.responses, { season: 2026, now: clock.now }),
-    identityRecords: readIdentityGames(answers, findTeamCodeByEspnId),
-  };
+  const clock = { now: BEFORE_GAME };
+  const snapshot = buildSeason({ months: listMonthsBeforeGame() }, { now: clock.now });
   const sent = [];
   const upstream = { snapshot, failVerification: false, reads: [] };
   const createStore = () =>
@@ -52,36 +73,19 @@ async function createWnbaFixtureStore() {
       },
     );
   const store = createStore();
-  await store.saveSeason(snapshot);
   const lookup = store.identities.lookup;
-  const eventId = await lookup.readVendorId("game", "espn", GAME_ID);
-  assert.ok(eventId);
-  const guard = await lookup.readEligible("game", "espn", eventId);
+  const [association] = describeAssociations();
+  await lookup.save(describeAssociations());
+  await store.saveSeason(snapshot);
+  const guard = await lookup.readEligible("game", "espn", EVENT_ID);
   assert.ok(guard);
   const previous = await store.docs.read(SEASON_KEY);
-  const espn = await readEspnSeason(
-    {
-      months: [],
-      days: answers,
-      standings: null,
-      record: previous,
-      schedule: await store.docs.read(SCHEDULE_KEY),
-    },
-    lookup,
-  );
-  const updatedGame = espn.games.find((game) => game.id === GAME_ID);
+  const finalGame = await readFinalGame();
   assert.equal(previous.games.find((game) => game.id === GAME_ID).state, "pre");
-  assert.equal(updatedGame.state, "final");
+  assert.equal(finalGame.state, "final");
   const candidate = {
     ...previous,
-    games: previous.games.map((game) => (game.id === GAME_ID ? updatedGame : game)),
-  };
-  const association = {
-    type: "game",
-    vendor: "espn",
-    vendorId: eventId,
-    internalId: GAME_ID,
-    evidence: { method: "existing-id" },
+    games: previous.games.map((game) => (game.id === GAME_ID ? finalGame : game)),
   };
   return {
     clock,
@@ -192,9 +196,9 @@ async function readReceipt(store) {
 async function prepareGuardedReminders() {
   const fixture = await createWnbaFixtureStore();
   const { store, lookup, snapshot, guard, upstream } = fixture;
-  const native = await lookup.readEligible("game", "wnba", GAME_ID);
-  assert.ok(native);
-  const guards = [native, guard];
+  const former = await lookup.readEligible("game", "wnba", LEAGUE_GAME_ID);
+  assert.ok(former);
+  const guards = [guard, former];
   upstream.snapshot = addSourceGuards(snapshot, guards);
   await store.updateSeason();
   const keys = await subscribe(store);
@@ -224,7 +228,7 @@ test("the WNBA writer keeps source guards in reminder facts and out of page docu
   assert.ok(unguarded.every((game) => !Object.hasOwn(game, "identityGuards")));
 });
 
-for (const vendor of ["wnba", "espn"]) {
+for (const vendor of ["espn", "wnba"]) {
   test(`a disputed ${vendor.toUpperCase()} association blocks the WNBA claim until a fresh restored guard arrives`, async () => {
     const { createStore, store, lookup, upstream, snapshot, sent, keys, guards } =
       await prepareGuardedReminders();

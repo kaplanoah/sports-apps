@@ -96,13 +96,13 @@ test("a past season's header names its last game, and leaves out the current sea
   const app = await openApp(page, ONE_PAST_SEASON);
   await app.writeDocument("live/status", { error: "upstream_error" });
   const stamp = page.locator("#stamp");
-  await expect(stamp).toContainText("The WNBA isn't answering right now");
+  await expect(stamp).toContainText("ESPN isn't answering right now");
   expect(await listStrayPeriods(page)).toEqual([]);
 
   await chooseSeason(page, 2025);
 
   await expect(stamp).toContainText("Last game");
-  await expect(stamp).not.toContainText("The WNBA isn't answering");
+  await expect(stamp).not.toContainText("ESPN isn't answering");
   await expect(stamp).not.toContainText("Next tip-off");
 });
 

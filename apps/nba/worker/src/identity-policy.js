@@ -1,7 +1,6 @@
 import { readSeriesFacts } from "../../page/js/snapshot.js";
 import { ESPN_VENDOR } from "../../../../shared/worker/espn-adapter.js";
-
-const GAME_FACT_FIELDS = ["season", "isCupFinal", "round"];
+import { GAME_FACT_FIELDS, readGameFacts } from "../../../../shared/worker/basketball-season.js";
 
 // ESPN is the NBA's only source, so the store names each of its games by an id of its own, which
 // ESPN's game is tied to as it's first seen.
@@ -11,12 +10,6 @@ export const identityPolicy = {
   vendor: ESPN_VENDOR,
   nativeIdMode: "internal",
   gameFactFields: GAME_FACT_FIELDS,
-  readGameFacts: (game, season) =>
-    Object.fromEntries(
-      GAME_FACT_FIELDS.map((field) => [
-        field,
-        field === "season" ? (game.season ?? season) : game[field],
-      ]).filter(([, value]) => value !== undefined && value !== null),
-    ),
+  readGameFacts,
   readSeriesFacts,
 };

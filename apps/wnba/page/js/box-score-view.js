@@ -24,8 +24,8 @@ import { formatPercentage } from "./team-view.js";
 
 /** @typedef {{ id: string | number | null, firstName: string, lastName: string, minutes: number, points: number, rebounds: number, assists: number, fouls: number }} BoxPlayer */
 /** @typedef {{ fieldGoals: number[], threePointers: number[], freeThrows: number[], rebounds: number, assists: number, turnovers: number, paintPoints: number, benchPoints: number, biggestLead: number }} TeamStats */
-/** @typedef {{ team: string, score: number, periods: number[], timeouts: number | null, stats: TeamStats, players: BoxPlayer[] }} BoxTeam */
-/** @typedef {{ id: string, source?: "espn", state: string, period: number | null, leadChanges: number | null, timesTied: number | null, away: BoxTeam, home: BoxTeam }} BoxScore */
+/** @typedef {{ team: string, score: number, periods: number[], timeouts: number | null, isInBonus?: boolean, stats: TeamStats, players: BoxPlayer[] }} BoxTeam */
+/** @typedef {{ id: string, state: string, period: number | null, leadChanges: number | null, timesTied: number | null, away: BoxTeam, home: BoxTeam }} BoxScore */
 
 /** @type {("away" | "home")[]} */
 const SIDES = ["away", "home"];
@@ -155,7 +155,7 @@ function describeCount(box, { key, label, isLowerBetter }) {
 
 /**
  * The biggest lead each side had: as the lead chart marks them while the sheet has the lead, so
- * the two agree, and otherwise as the league counts them.
+ * the two agree, and otherwise as the box score counts them.
  * @param {BoxScore} box
  * @param {import("./lead-chart.js").Lead | null} lead
  */
@@ -222,8 +222,8 @@ function renderFouls({ fouls }, isLive) {
 }
 
 /**
- * A player's name, which opens her sheet when the season's list of players names her, as one ESPN
- * names while the league isn't answering may not be.
+ * A player's name, which opens her sheet but in a box score an earlier release kept without its
+ * players' ids.
  * @param {BoxPlayer} player
  * @param {string} team
  * @param {boolean} isPlayingNow

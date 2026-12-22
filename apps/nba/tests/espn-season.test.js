@@ -1,23 +1,18 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import {
-  isSeasonStandings,
-  listNbaGames,
-  listSeasonMonths,
-  nameDayRequest,
-  nameMonthRequest,
-  nameStandingsRequest,
-  readStandings,
-} from "../worker/src/adapters/espn-season.js";
+import { listSeasonMonths, nba } from "../worker/src/espn-season.js";
 import { findTeamCodeByEspnId } from "../page/js/teams.js";
-import { SEASON } from "./espn-fake.js";
+import { SEASON, readStandings } from "./espn-fake.js";
+
+const { isSeasonStandings, listGames, nameDayRequest, nameMonthRequest, nameStandingsRequest } =
+  nba;
 
 const MONTHS = Object.values(SEASON.months);
 const FINALS_OPENER = "401859963";
 
 /** @param {any[]} months @param {any[]} [days] */
 const readGamesById = (months, days = []) =>
-  new Map(listNbaGames(months, days).games.map((game) => [game.id, game]));
+  new Map(listGames(months, days).games.map((game) => [game.id, game]));
 
 /** @param {any} answer @param {string} id */
 const findEvent = (answer, id) => answer.events.find((/** @type {any} */ event) => event.id === id);
@@ -29,8 +24,8 @@ const isBetweenNbaTeams = (event) =>
   );
 
 test("ESPN's NBA season lists every game between two NBA teams, each in its phase", () => {
-  const { games, rejected } = listNbaGames(MONTHS, []);
-  assert.equal(rejected, 0);
+  const { games, rejected } = listGames(MONTHS, []);
+  assert.deepEqual(rejected, { months: 0, days: 0 });
   assert.equal(
     games.length,
     MONTHS.flatMap((month) => month.events).filter(isBetweenNbaTeams).length,
@@ -41,7 +36,7 @@ test("ESPN's NBA season lists every game between two NBA teams, each in its phas
   );
 });
 
-test("a playoff game reads its round, its number in the series, and each team's series wins", () => {
+test("a playoff game reads its round, its number in the series, each team's series wins, and its networks", () => {
   assert.deepEqual(readGamesById(MONTHS).get(FINALS_OPENER), {
     id: FINALS_OPENER,
     start: "2026-06-04T00:30Z",
@@ -54,23 +49,24 @@ test("a playoff game reads its round, its number in the series, and each team's 
     away: { team: "NYK", score: 105, seriesWins: 1 },
     arena: { name: "Frost Bank Center", city: "San Antonio", state: "TX" },
     isNeutral: false,
+    networks: ["ABC"],
     phase: "playoffs",
     isCupFinal: false,
     round: 4,
     number: 1,
   });
-  const playoffs = listNbaGames(MONTHS, []).games.filter((game) => game.phase === "playoffs");
+  const playoffs = listGames(MONTHS, []).games.filter((game) => game.phase === "playoffs");
   assert.deepEqual(new Set(playoffs.map((game) => game.round)), new Set([1, 2, 3, 4]));
   assert.ok(playoffs.every((game) => Number.isInteger(game.number) && game.number > 0));
 });
 
 test("a game outside the playoffs reads no round or game number", () => {
-  const games = listNbaGames(MONTHS, []).games.filter((game) => game.phase !== "playoffs");
+  const games = listGames(MONTHS, []).games.filter((game) => game.phase !== "playoffs");
   assert.ok(games.every((game) => game.round === null && game.number === null));
 });
 
 test("the NBA Cup's final reads as such, and the All-Star games, between ESPN's own teams, are left out", () => {
-  const { games } = listNbaGames(MONTHS, []);
+  const { games } = listGames(MONTHS, []);
   const [cupFinal, ...otherCupFinals] = games.filter((game) => game.isCupFinal);
   assert.deepEqual(otherCupFinals, []);
   assert.deepEqual(
@@ -118,8 +114,8 @@ test("a month's copy of a game under way stands as it was before it began until 
 test("a game in a part of the season the app doesn't know is counted and left out", () => {
   const month = structuredClone(SEASON.months["202606"]);
   findEvent(month, FINALS_OPENER).season.type = 4;
-  const { games, rejected } = listNbaGames([month], []);
-  assert.equal(rejected, 1);
+  const { games, rejected } = listGames([month], []);
+  assert.deepEqual(rejected, { months: 1, days: 0 });
   assert.equal(games.length, month.events.length - 1);
 });
 

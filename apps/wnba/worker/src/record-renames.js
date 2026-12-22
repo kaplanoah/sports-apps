@@ -19,10 +19,10 @@ import {
 import { nameOvertimesKey } from "../../page/js/search-pages.js";
 import { nameHighlightsKey } from "./adapters/highlights.js";
 import { nameNumbersKey, nameRanksKey } from "./adapters/player.js";
-import { nameMeetingsKey } from "./adapters/preview.js";
 import { nameRosterKey } from "./adapters/roster.js";
 import { GAME_ENDS_KEY, renameGameEnds } from "./game-ends.js";
 import { RETIRED_MATCHES } from "./game-details-updater.js";
+import { RETIRED_MEETINGS } from "./season-updater.js";
 import { ALL_FILLED_KEY, FILLED_PREFIX } from "./player-updater.js";
 import { nameAveragesKey } from "./season-averages.js";
 import { nameGameDetailsKey } from "./store-docs.js";
@@ -173,13 +173,10 @@ export const WNBA_RECORD_RENAMES = [
   { matches: matchesSeasonKey(nameNumbersKey), rename: renamePlayerNumbers },
   { matches: matchesSeasonKey(nameOvertimesKey), rename: renameOvertimes },
   { matches: matchesSeasonKey(nameRanksKey), rename: keep },
-  {
-    matches: matchesSeasonKey((season, teams) => nameMeetingsKey(season, teams.split("-"))),
-    rename: keep,
-  },
   { matches: matchesGameKey(nameGameDetailsKey), rename: renameGameDetails },
   { matches: matchesGameKey(nameHighlightsKey), rename: renameGameDocument(nameHighlightsKey) },
   { matches: (key) => key.startsWith(`${RETIRED_MATCHES}/`), rename: drop },
+  { matches: (key) => key.startsWith(`${RETIRED_MEETINGS}/`), rename: drop },
   { matches: (key) => key === nameStoredFeedKey(GAME_ENDS_KEY), rename: renameKeptGameEnds },
   {
     matches: (key) => {

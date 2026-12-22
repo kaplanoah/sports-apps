@@ -24,11 +24,12 @@ const CACHE_SECONDS = 60;
  * @typedef {import("./news-parse.js").FeedEntry & { source: string, outlet: string, teamFeed?: string }} NewsEntry
  */
 
-/** @param {string} userAgent */
-const createHeaders = (userAgent) => ({
+// Some outlets turn away a caller that doesn't read as a browser.
+const HEADERS = {
   accept: "application/rss+xml, application/atom+xml, application/json, text/xml;q=0.9, */*;q=0.8",
-  "user-agent": userAgent,
-});
+  "user-agent":
+    "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/140.0.0.0 Safari/537.36",
+};
 
 /**
  * @param {typeof fetch} fetchImpl
@@ -73,11 +74,9 @@ function mergeCopies(entries) {
  * Every feed's stories, and the feeds that didn't answer, which leave the rest to stand.
  * @param {typeof fetch} fetchImpl
  * @param {NewsFeed[]} feeds
- * @param {{ userAgent: string }} options
  */
-export async function readNewsFeeds(fetchImpl, feeds, { userAgent }) {
-  const headers = createHeaders(userAgent);
-  const answers = await Promise.allSettled(feeds.map((feed) => readFeed(fetchImpl, feed, headers)));
+export async function readNewsFeeds(fetchImpl, feeds) {
+  const answers = await Promise.allSettled(feeds.map((feed) => readFeed(fetchImpl, feed, HEADERS)));
   const missing = feeds
     .filter((_, index) => answers[index].status === "rejected")
     .map((feed) => feed.id);

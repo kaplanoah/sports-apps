@@ -2,14 +2,12 @@
 import { readNameLetters } from "./player-name.js";
 import {
   ReportedPlayers,
-  VendorGameIdentities,
   GameLead,
   Highlights,
   BasketballBoxScore,
-  EspnGameState,
   EspnSeasonGame,
   EspnRoster,
-  GameListing,
+  EspnPlayerStats,
   validateSportsData,
 } from "./sports-schema.js";
 import { fetchFeedJson } from "./upstream.js";
@@ -20,8 +18,14 @@ import { readClockSeconds } from "./basketball-season.js";
 
 export const ESPN_VENDOR = "espn";
 const ESPN_SITE = "https://site.api.espn.com/apis/site/v2/sports";
-// ESPN answers any caller, so it needs only to be asked for JSON.
+// ESPN answers any caller; an app names itself with `nameEspnHeaders`.
 const JSON_HEADERS = { accept: "application/json" };
+
+/**
+ * The headers an app asks ESPN with, naming the app as the caller.
+ * @param {string} userAgent
+ */
+export const nameEspnHeaders = (userAgent) => ({ ...JSON_HEADERS, "user-agent": userAgent });
 // ESPN's word for a detail it doesn't know.
 const NO_DETAIL = "Not Specified";
 // Where ESPN's word isn't the league's.
@@ -122,7 +126,7 @@ export function listReportedPlayers(report, { findTeam, isShown }) {
   return validateSportsData(ReportedPlayers, byTeam);
 }
 
-const BACKUP_STATES = { pre: "pre", in: "live", post: "final" };
+const ESPN_GAME_STATES = { pre: "pre", in: "live", post: "final" };
 
 /**
  * A game's state as ESPN's status names it. ESPN marks a postponed or canceled game "post" without
@@ -131,7 +135,7 @@ const BACKUP_STATES = { pre: "pre", in: "live", post: "final" };
  */
 function readEspnGameState(status) {
   if (status?.type?.state === "post" && status.type.completed === false) return "pre";
-  return BACKUP_STATES[status?.type?.state] ?? "pre";
+  return ESPN_GAME_STATES[status?.type?.state] ?? "pre";
 }
 
 // ESPN's scoreboard gives each score as text, and a game takes one only as a number.
@@ -172,17 +176,6 @@ function readEspnStatus(status) {
     period: state === "pre" ? null : (status?.period ?? null),
     clock: state === "live" ? (status?.displayClock ?? null) : null,
   };
-}
-
-/** @param {any} event */
-function readBackupGame(event, findTeam) {
-  const { competition, start, home, away } = readEspnEvent(event, readSeriesSides(event), findTeam);
-  return validateSportsData(EspnGameState, {
-    start,
-    ...readEspnStatus(competition.status ?? event.status),
-    home,
-    away,
-  });
 }
 
 const ESPN_PLAYOFFS = 3;
@@ -230,6 +223,7 @@ function readEspnSeasonGame(event, findTeam) {
     away,
     arena: readEspnArena(competition.venue),
     isNeutral: competition.neutralSite === true,
+    networks: listEspnNetworks(competition),
   });
 }
 
@@ -240,6 +234,8 @@ function readEspnSeasonGame(event, findTeam) {
  * @property {string | null} competitionType ESPN's abbreviation for the kind of game, like a round
  *   or a final
  * @property {number | null} gameNumber a series game's number, which only its note's headline gives
+ * @property {{ home: string | null, away: string | null }} teamNames each side's name as ESPN
+ *   writes it, which only a game between teams of no club, like an All-Star Game's, needs
  */
 
 /**
@@ -251,10 +247,16 @@ function readEspnCompetitionFacts(event) {
   const competition = event.competitions?.[0] ?? {};
   const [, gameNumber] =
     String(competition.notes?.[0]?.headline ?? "").match(/ - Game (\d+)$/) ?? [];
+  /** @param {string} homeAway */
+  const readTeamName = (homeAway) =>
+    (competition.competitors ?? [])
+      .find((/** @type {any} */ competitor) => competitor.homeAway === homeAway)
+      ?.team?.location?.trim() || null;
   return {
     seasonType: event.season?.type ?? null,
     competitionType: competition.type?.abbreviation ?? null,
     gameNumber: gameNumber === undefined ? null : Number(gameNumber),
+    teamNames: { home: readTeamName("home"), away: readTeamName("away") },
   };
 }
 
@@ -302,9 +304,14 @@ const readMonthGame = (game) =>
       }
     : game;
 
+// An All-Star Game is between teams of no club, which the league reads by their names.
+/** @param {any} game */
+const isListedGame = (game) => !!game.allStar || hasBothTeams(game);
+
 /**
- * A season's games between two known teams from ESPN's month scoreboards, each as a day scoreboard
- * read now has it where one lists it, counting once each game that either read couldn't read.
+ * A season's games between two known teams, and its All-Star Game, from ESPN's month scoreboards,
+ * each as a day scoreboard read now has it where one lists it, and how many games each kind of
+ * scoreboard listed that it couldn't read.
  * @param {any[]} months
  * @param {any[]} days
  * @param {(id: string) => string | null} findTeam
@@ -316,80 +323,24 @@ export function listEspnSeasonGames(months, days, findTeam, readLeagueGame) {
   const byId = mapById(monthly.records.map(readMonthGame));
   for (const game of daily.records) byId.set(game.id, game);
   return {
-    games: [...byId.values()].filter(hasBothTeams),
-    rejected: new Set([...monthly.rejected, ...daily.rejected]).size,
+    games: [...byId.values()].filter(isListedGame),
+    rejected: { months: monthly.rejected.size, days: daily.rejected.size },
   };
 }
 
-/** @param {{ answers: any[] } | null | undefined} backup */
-export const readBackupGames = (backup, findTeam) =>
-  (backup?.answers ?? [])
-    .flatMap((answer) => answer.events ?? [])
-    .map((event) => readBackupGame(event, findTeam));
-
 const readGameNumberFacts = (gameNumber) =>
   Number.isInteger(gameNumber) && gameNumber > 0 ? { gameNumber } : {};
-
-function* listIdentityEvents(answers) {
-  for (const answer of answers) {
-    const events = answer?.events ?? [];
-    if (Array.isArray(events)) yield* events;
-    else yield events;
-  }
-}
-
-/** @param {any[]} answers @param {(id: string) => string | null} findTeam @param {number} [limit] */
-export function readIdentityGames(answers, findTeam, limit) {
-  const records = [];
-  let rejected = 0;
-  let examined = 0;
-  let truncated = false;
-  for (const event of listIdentityEvents(answers)) {
-    if (limit !== undefined && examined >= limit) {
-      truncated = true;
-      break;
-    }
-    examined += 1;
-    try {
-      const { competition, start, home, away } = readEspnEvent(event, () => ({}), findTeam);
-      records.push(
-        ...validateSportsData(VendorGameIdentities, [
-          {
-            id: event.id == null ? "" : String(event.id),
-            start,
-            home: home?.team ?? null,
-            away: away?.team ?? null,
-            ...readGameNumberFacts(competition.gameNumber),
-          },
-        ]),
-      );
-    } catch {
-      rejected += 1;
-    }
-  }
-  return { records, rejected, ...(limit !== undefined && { truncated }) };
-}
 
 const isNational = (broadcast) => broadcast.market === "national";
 const isLocal = (broadcast) => !isNational(broadcast);
 
 // What an ESPN scoreboard game is on, its national channels first.
-export function readNetworkGame(event, findTeam) {
-  const { competition, start, home, away } = readEspnEvent(event, () => ({}), findTeam);
+/** @param {any} competition */
+function listEspnNetworks(competition) {
   const broadcasts = competition.broadcasts ?? [];
   const ordered = [...broadcasts.filter(isNational), ...broadcasts.filter(isLocal)];
-  return validateSportsData(GameListing, {
-    start,
-    isTimeSet: competition.timeValid === true,
-    home,
-    away,
-    networks: [...new Set(ordered.flatMap((broadcast) => broadcast.names ?? []))],
-  });
+  return [...new Set(ordered.flatMap((broadcast) => broadcast.names ?? []))];
 }
-
-/** @param {any[]} answers @param {(id: string) => string | null} findTeam */
-export const readNetworkGames = (answers, findTeam) =>
-  answers.flatMap((answer) => answer.events ?? []).map((event) => readNetworkGame(event, findTeam));
 
 // A stored month keeps what its games' listings, scores, series, arenas and competitions read,
 // without team profiles, leaders, links or media.
@@ -418,10 +369,11 @@ export function trimNetworkAnswer(answer) {
         series: competition.series && {
           competitors: (competition.series.competitors ?? []).map(({ id, wins }) => ({ id, wins })),
         },
-        competitors: (competition.competitors ?? []).map(({ id, homeAway, score }) => ({
+        competitors: (competition.competitors ?? []).map(({ id, homeAway, score, team }) => ({
           id,
           homeAway,
           score,
+          team: team && { location: team.location },
         })),
         broadcasts: (competition.broadcasts ?? []).map(({ market, names }) => ({ market, names })),
       })),
@@ -511,18 +463,110 @@ const describeEspnRosterPlayer = (athlete) => ({
   position: athlete.position?.abbreviation || null,
   inches: athlete.height || null,
   birthday: athlete.dateOfBirth?.slice(0, 10) ?? null,
+  college: athlete.college?.name || null,
+  country: athlete.birthPlace?.country || athlete.citizenship || null,
+  seasonsPlayed: athlete.experience?.years ?? null,
 });
 
 /**
- * A team's roster as ESPN answers it, trimmed to its head coach and each player's ESPN id, names,
- * number, position, height in inches, and birthday. An answer that lists no one holds no roster.
+ * A team's roster as ESPN answers it, trimmed to the season it lists, its head coach, and each
+ * player's ESPN id, names, number, position, height in inches, birthday, college, country, and
+ * how many seasons she has played. An answer that lists no one holds no roster.
  * @param {any} answer
  */
 export const readEspnRoster = (answer) =>
   validateSportsData(EspnRoster, {
+    season: answer?.season?.year ?? null,
     coach: nameEspnCoach(answer?.coach?.[0]),
     players: Array.isArray(answer?.athletes) ? answer.athletes.map(describeEspnRosterPlayer) : null,
   });
+
+const ESPN_STATISTICS = "https://site.web.api.espn.com/apis/common/v3/sports";
+const STATISTICS_PAGE_SIZE = 500;
+
+/**
+ * The address of a page of every player's regular-season averages in a season.
+ * @param {string} sport
+ * @param {number} season
+ * @param {number} page counted from 1
+ */
+export const nameEspnPlayerStatsRequest = (sport, season, page) =>
+  `${ESPN_STATISTICS}/${sport}/statistics/byathlete?isqualified=false&limit=${STATISTICS_PAGE_SIZE}&page=${page}&season=${season}&seasontype=2`;
+
+/**
+ * Reads one of a player's values by its category and name, as the answer's own list of each
+ * category's names orders them. A value the answer doesn't name reads as NaN, which no count takes.
+ * @param {any} entry one of the answer's athletes
+ * @param {Map<string, string[]>} names
+ */
+const createStatReader = (entry, names) => (category, name) => {
+  const values = entry.categories?.find(
+    (/** @type {any} */ each) => each.name === category,
+  )?.values;
+  const place = names.get(category)?.indexOf(name) ?? -1;
+  return place < 0 ? NaN : Number(values?.[place] ?? 0);
+};
+
+/**
+ * A player's season from ESPN's averages: her games and points as ESPN counts them, and every other
+ * count as her average times her games. ESPN's values carry its averages unrounded, unlike the
+ * one-decimal figures it shows, so each product is her whole count.
+ * @param {any} entry
+ * @param {Map<string, string[]>} names
+ */
+function describeEspnPlayerStats(entry, names) {
+  const read = createStatReader(entry, names);
+  const games = read("general", "gamesPlayed");
+  /** @param {string} category @param {string} name */
+  const count = (category, name) => Math.round(read(category, name) * games);
+  return {
+    id: String(entry.athlete?.id),
+    ...readStatsName(entry.athlete),
+    displayName: entry.athlete?.displayName,
+    team: entry.athlete?.teamId == null ? null : String(entry.athlete.teamId),
+    games,
+    minutes: Math.round(read("general", "avgMinutes") * games * 10) / 10,
+    points: read("offensive", "points"),
+    rebounds: count("general", "avgRebounds"),
+    assists: count("offensive", "avgAssists"),
+    steals: count("defensive", "avgSteals"),
+    blocks: count("defensive", "avgBlocks"),
+    turnovers: count("offensive", "avgTurnovers"),
+    fieldGoals: [
+      count("offensive", "avgFieldGoalsMade"),
+      count("offensive", "avgFieldGoalsAttempted"),
+    ],
+    threePointers: [
+      count("offensive", "avgThreePointFieldGoalsMade"),
+      count("offensive", "avgThreePointFieldGoalsAttempted"),
+    ],
+    freeThrows: [
+      count("offensive", "avgFreeThrowsMade"),
+      count("offensive", "avgFreeThrowsAttempted"),
+    ],
+  };
+}
+
+/**
+ * A page of ESPN's statistics: the season it lists, how many pages list it, and each player's
+ * season on this one.
+ * @param {any} answer
+ */
+export function readEspnPlayerStats(answer) {
+  const names = new Map(
+    (answer?.categories ?? []).map((/** @type {any} */ category) => [
+      category.name,
+      category.names,
+    ]),
+  );
+  return validateSportsData(EspnPlayerStats, {
+    season: answer?.requestedSeason?.year ?? null,
+    pages: answer?.pagination?.pages,
+    players: (answer?.athletes ?? []).map((/** @type {any} */ entry) =>
+      describeEspnPlayerStats(entry, names),
+    ),
+  });
+}
 
 /** @param {number} period */
 const measurePeriod = (period, rules) =>
@@ -664,29 +708,6 @@ export function describeHighlights(id, summary) {
 }
 
 /**
- * Whether a box score is ESPN's, standing in for the league's.
- * @param {any} boxScore
- */
-export const isFromEspn = (boxScore) => boxScore?.source === ESPN_VENDOR;
-
-// ESPN numbers players differently; match the league's season list by name and team.
-// A player absent from that list keeps no league ID.
-/**
- * A team's players on the season's list, by name.
- * @param {any} index the season's list of players (`player-index.js`), or null
- * @param {string | null} team
- */
-const mapPlayersByName = (index, team) =>
-  new Map(
-    (index?.players ?? [])
-      .filter((/** @type {any} */ player) => player.team === team)
-      .map((/** @type {any} */ player) => [
-        readNameLetters(`${player.firstName} ${player.lastName}`),
-        player,
-      ]),
-  );
-
-/**
  * @param {any[]} statistics a team's stats in ESPN's box score
  * @param {string} name
  */
@@ -699,17 +720,19 @@ const readStat = (statistics, name) => statistics.find((stat) => stat.name === n
 const readCount = (statistics, name) => Number(readStat(statistics, name) ?? 0);
 
 // ESPN writes shooting as made-attempted, like 22-70.
+/** @param {unknown} text */
+const readMadeAttempted = (text) =>
+  String(text ?? "0-0")
+    .split("-")
+    .map(Number);
+
 /**
  * @param {any[]} statistics
  * @param {string} name
  */
-const readShooting = (statistics, name) =>
-  String(readStat(statistics, name) ?? "0-0")
-    .split("-")
-    .map(Number);
+const readShooting = (statistics, name) => readMadeAttempted(readStat(statistics, name));
 
-// ESPN's team stats count only its players' rebounds, where the league's count the team's too, as
-// ESPN's plays do.
+// ESPN's team stats count only its players' rebounds, where its plays count the team's too.
 /**
  * @param {any} summary ESPN's game summary
  * @param {string} espnId ESPN's id of the team
@@ -721,66 +744,172 @@ const countRebounds = (summary, espnId) =>
   ).length;
 
 /**
+ * A team's players who played, with their stats in `keys`' order.
+ * @param {any} summary ESPN's game summary
+ * @param {string} espnId ESPN's id of the team
+ */
+function readTeamAthletes(summary, espnId) {
+  const [group] =
+    summary.boxscore.players?.find((/** @type {any} */ entry) => String(entry.team?.id) === espnId)
+      ?.statistics ?? [];
+  const athletes = (group?.athletes ?? []).filter(
+    (/** @type {any} */ entry) => !entry.didNotPlay && entry.stats?.length,
+  );
+  return { keys: group?.keys ?? [], athletes };
+}
+
+/**
+ * A player's first and last names from ESPN's one name for her. Throws when ESPN gives none.
+ * @param {any} athlete one of ESPN's players
+ */
+function readAthleteName(athlete) {
+  const name = splitDisplayName(athlete.displayName);
+  if (!name) throw new Error("ESPN's box score names a player with no name");
+  return name;
+}
+
+/**
+ * First and last names from one name, or null for none.
+ * @param {unknown} displayName
+ */
+function splitDisplayName(displayName) {
+  const name = typeof displayName === "string" ? displayName.trim() : "";
+  if (!name) return null;
+  const [firstName, ...lastNames] = name.split(/\s+/);
+  return { firstName, lastName: lastNames.join(" ") };
+}
+
+/**
+ * A player's first and last names as ESPN's statistics give them, or from its one name for her
+ * when it gives neither.
+ * @param {any} athlete
+ */
+function readStatsName(athlete) {
+  const firstName = athlete?.firstName ?? "";
+  const lastName = athlete?.lastName ?? "";
+  if (firstName.trim() || lastName.trim()) return { firstName, lastName };
+  return splitDisplayName(athlete?.displayName) ?? { firstName, lastName };
+}
+
+/**
+ * The game's two sides in ESPN's summary, by home or away.
+ * @param {any} summary ESPN's game summary
+ */
+function readCompetitors(summary) {
+  const competition = summary?.header?.competitions?.[0];
+  return {
+    competition,
+    sides: Object.fromEntries(
+      (competition?.competitors ?? []).map((/** @type {any} */ competitor) => [
+        competitor.homeAway,
+        competitor,
+      ]),
+    ),
+  };
+}
+
+/**
+ * Every player ESPN's box score says played, by ESPN's id, with her name, team and number.
+ * @param {any} summary ESPN's game summary
+ * @param {(espnId: string) => string | null} findTeam
+ */
+export function listEspnBoxScorePlayers(summary, findTeam) {
+  const { competition, sides } = readCompetitors(summary);
+  if (readEspnGameState(competition?.status) === "pre" || !summary.boxscore) return [];
+  return [sides.away, sides.home].filter(Boolean).flatMap((/** @type {any} */ competitor) => {
+    const espnId = String(competitor.team.id);
+    return readTeamAthletes(summary, espnId).athletes.map((/** @type {any} */ { athlete }) => ({
+      espnId: String(athlete.id),
+      ...readAthleteName(athlete),
+      team: findTeam(espnId),
+      number: athlete.jersey ?? null,
+    }));
+  });
+}
+
+/**
  * @param {any} entry one of ESPN's players in its box score, with her stats in `keys`' order
  * @param {string[]} keys
- * @param {Map<string, any>} named the team's players on the season's list, by name
+ * @param {Map<string, string>} playerIds the store's id of each player, by ESPN's
  */
-function describeEspnPlayer({ athlete, stats }, keys, named) {
+function describeEspnPlayer({ athlete, stats }, keys, playerIds) {
   /** @param {string} key */
   const read = (key) => Number(stats[keys.indexOf(key)] ?? 0);
-  const listed = named.get(readNameLetters(athlete.displayName));
-  const [firstName, ...lastNames] = athlete.displayName.split(" ");
+  /** @param {string} name what ESPN calls the made count, the attempted's name following */
+  const readPair = (name) => readMadeAttempted(stats[keys.indexOf(`${name}Made-${name}Attempted`)]);
   return {
-    id: listed ? String(listed.id) : null,
-    ...(athlete.id != null && {
-      espnIdentity: {
-        id: String(athlete.id),
-        facts: {
-          firstName,
-          lastName: lastNames.join(" "),
-          number: athlete.jersey ?? null,
-          birthdate: athlete.dateOfBirth?.slice(0, 10) ?? null,
-        },
-      },
-    }),
-    firstName: listed?.firstName ?? firstName,
-    lastName: listed?.lastName ?? lastNames.join(" "),
+    id: playerIds.get(String(athlete.id)) ?? null,
+    ...readAthleteName(athlete),
     minutes: read("minutes"),
     points: read("points"),
     rebounds: read("rebounds"),
     assists: read("assists"),
     fouls: read("fouls"),
+    stats: {
+      fieldGoals: readPair("fieldGoals"),
+      threePointers: readPair("threePointFieldGoals"),
+      freeThrows: readPair("freeThrows"),
+      steals: read("steals"),
+      blocks: read("blocks"),
+      turnovers: read("turnovers"),
+    },
   };
 }
 
 /**
- * @param {any} summary ESPN's game summary
- * @param {any} competitor
- * @param {any} index
+ * Whether ESPN follows a game live, counting each team's timeouts and fouls, which it otherwise sends
+ * as placeholders or leaves out.
+ * @param {any} competition the summary's competition
  */
-function describeEspnTeam(summary, competitor, index, findTeam) {
+const isFollowedLive = (competition) => competition.timeoutsAvailable === true;
+
+/**
+ * @param {any} competition the summary's competition
+ * @param {any} competitor
+ */
+const readTimeouts = (competition, competitor) =>
+  isFollowedLive(competition) && Number.isInteger(competitor.timeoutsRemaining)
+    ? competitor.timeoutsRemaining
+    : null;
+
+/**
+ * Whether a team shoots free throws on each foul the other team commits, which ESPN marks on the
+ * team that shoots.
+ * @param {any} competition the summary's competition
+ * @param {any} competitor
+ */
+const isInBonus = (competition, competitor) => {
+  const state = competitor.fouls?.bonusState;
+  return isFollowedLive(competition) && typeof state === "string" && state !== "NONE";
+};
+
+/**
+ * @param {any} summary ESPN's game summary
+ * @param {any} competition the summary's competition
+ * @param {any} competitor
+ * @param {Map<string, string>} playerIds
+ * @param {(espnId: string) => string | null} findTeam
+ */
+function describeEspnTeam(summary, competition, competitor, playerIds, findTeam) {
   const espnId = String(competitor.team.id);
-  const team = findTeam(espnId);
-  const isTeam = (/** @type {any} */ entry) => String(entry.team?.id) === espnId;
-  const statistics = summary.boxscore.teams?.find(isTeam)?.statistics ?? [];
-  const [group] = summary.boxscore.players?.find(isTeam)?.statistics ?? [];
-  const athletes = (group?.athletes ?? []).filter(
-    (/** @type {any} */ entry) => !entry.didNotPlay && entry.stats?.length,
-  );
-  const named = mapPlayersByName(index, team);
+  const statistics =
+    summary.boxscore.teams?.find((/** @type {any} */ entry) => String(entry.team?.id) === espnId)
+      ?.statistics ?? [];
+  const { keys, athletes } = readTeamAthletes(summary, espnId);
   const players = athletes.map((/** @type {any} */ entry) =>
-    describeEspnPlayer(entry, group.keys, named),
+    describeEspnPlayer(entry, keys, playerIds),
   );
   const benchPoints = players
     .filter((_, place) => !athletes[place].starter)
     .reduce((sum, player) => sum + player.points, 0);
   return {
-    team,
+    team: findTeam(espnId),
     score: Number(competitor.score),
     periods: (competitor.linescores ?? []).map((/** @type {any} */ period) =>
       Number(period.displayValue),
     ),
-    timeouts: null,
+    timeouts: readTimeouts(competition, competitor),
+    isInBonus: isInBonus(competition, competitor),
     stats: {
       fieldGoals: readShooting(statistics, "fieldGoalsMade-fieldGoalsAttempted"),
       threePointers: readShooting(
@@ -810,27 +939,22 @@ const countTimesTied = (summary) =>
   ).length;
 
 /**
- * ESPN's summary of a game as the league's box score of it, or null before ESPN has one.
+ * ESPN's summary of a game as its box score, or null before ESPN has one.
  * @param {any} summary ESPN's game summary
- * @param {string} id the store's id for the game
- * @param {any} index the season's list of players (`player-index.js`), or null
+ * @param {{ id: string, season?: number, isCupFinal?: boolean, round?: number | null }} game the
+ *   store's id for the game, with the facts its box score carries
+ * @param {Map<string, string>} playerIds the store's id of each player, by ESPN's
+ * @param {(espnId: string) => string | null} findTeam
  */
-export function describeEspnBoxScore(summary, id, index, findTeam) {
-  const competition = summary?.header?.competitions?.[0];
+export function describeEspnBoxScore(summary, game, playerIds, findTeam) {
+  const { competition, sides } = readCompetitors(summary);
   const state = readEspnGameState(competition?.status);
-  const sides = Object.fromEntries(
-    (competition?.competitors ?? []).map((/** @type {any} */ competitor) => [
-      competitor.homeAway,
-      competitor,
-    ]),
-  );
   if (state === "pre" || !sides.away || !sides.home || !summary.boxscore) return null;
-  const away = describeEspnTeam(summary, sides.away, index, findTeam);
-  const home = describeEspnTeam(summary, sides.home, index, findTeam);
+  const away = describeEspnTeam(summary, competition, sides.away, playerIds, findTeam);
+  const home = describeEspnTeam(summary, competition, sides.home, playerIds, findTeam);
   const leadChanges = readStat(summary.boxscore.teams?.[0]?.statistics ?? [], "leadChanges");
   return validateSportsData(BasketballBoxScore, {
-    id,
-    source: ESPN_VENDOR,
+    ...game,
     state,
     period: Math.max(away.periods.length, home.periods.length) || null,
     leadChanges: leadChanges === undefined ? null : Number(leadChanges),

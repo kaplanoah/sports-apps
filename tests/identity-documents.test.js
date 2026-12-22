@@ -8,16 +8,18 @@ import {
   IDENTITY_BACKFILL_KEY,
   IDENTITY_ERROR_PREFIX,
   IDENTITY_UNREGISTERED_PREFIX,
+  nameIdentityErrorKey,
   nameIdentityModeKey,
-  readIdentitySourceRejections,
 } from "../shared/worker/identity.js";
 import { IDENTITY_WORK_PER_RUN } from "../shared/worker/identity-backfill.js";
 import { createDurableObjectContext } from "./durable-object-context.js";
 import { createDeferred } from "./deferred.js";
 import { mintId } from "./mint-id.js";
+import { LEAGUE } from "./league-store.js";
 import { SeasonStore as MlbStore } from "../apps/mlb/worker/src/store.js";
 import { SeasonStore as WnbaStore } from "../apps/wnba/worker/src/store.js";
-import { createIdentityDocuments } from "../shared/worker/identity-documents.js";
+import { identityPolicy as mlbPolicy } from "../apps/mlb/worker/src/identity-policy.js";
+import { identityPolicy as wnbaPolicy } from "../apps/wnba/worker/src/identity-policy.js";
 
 /** @type {import("../shared/worker/identity-documents.js").IdentityPolicy} */
 const POLICY = {
@@ -32,15 +34,6 @@ const POLICY = {
   readSeriesFacts: () => ({}),
 };
 
-const LEAGUE = {
-  createLoadSnapshot: () => async () => ({ season: 2026 }),
-  loadCurrentSnapshot: async () => ({ season: 2026 }),
-  readUpdates: async () => null,
-  saveSnapshot: async () => {},
-  describeSnapshotStatus: () => ({}),
-  choosePollDelay: () => 60_000,
-  listNotifications: () => [],
-};
 const Store = createSeasonStore({ identity: POLICY, ...LEAGUE });
 const HeldModeStore = createSeasonStore({
   identity: { ...POLICY, nativeIdMode: undefined },
@@ -62,9 +55,27 @@ const INTERNAL_STORES = [
   },
 ];
 const LEAGUE_STORES = [
-  { name: "internal", league: "nba", team: "NYK", create: (ctx) => createStore(ctx) },
-  { name: "MLB", league: "mlb", team: "LAD", create: (ctx) => new MlbStore(ctx, {}, OPTIONS) },
-  { name: "WNBA", league: "wnba", team: "NYL", create: (ctx) => new WnbaStore(ctx, {}, OPTIONS) },
+  {
+    name: "internal",
+    league: "nba",
+    vendor: POLICY.vendor,
+    team: "NYK",
+    create: (ctx) => createStore(ctx),
+  },
+  {
+    name: "MLB",
+    league: "mlb",
+    vendor: mlbPolicy.vendor,
+    team: "LAD",
+    create: (ctx) => new MlbStore(ctx, {}, OPTIONS),
+  },
+  {
+    name: "WNBA",
+    league: "wnba",
+    vendor: wnbaPolicy.vendor,
+    team: "NYL",
+    create: (ctx) => new WnbaStore(ctx, {}, OPTIONS),
+  },
 ];
 
 const createGame = (id) => ({
@@ -612,12 +623,12 @@ test("native registration invalidates completed and pending missing-entry covera
   }
 });
 
-test("unrelated vendor rejection and vendor-only missing coverage do not restart native audits", async () => {
+test("an unrelated source failure and vendor-only missing coverage do not restart native audits", async () => {
   const { ctx, stored } = createDurableObjectContext();
   const store = createStore(ctx);
   stored.set(IDENTITY_COVERAGE_KEY, "vendor-uncertainty");
   await finishBackfill(store);
-  await store.identities.saveVendorGames([], 1);
+  stored.set(nameIdentityErrorKey("games/elsewhere", "failed"), 1);
   const progress = stored.get(IDENTITY_BACKFILL_KEY);
   progress.missingEntries = 2;
   const before = structuredClone(progress);
@@ -1002,119 +1013,6 @@ for (const replacement of ["delete", "empty", "missing"]) {
   });
 }
 
-test("superseded repair preserves a newer writer's vendor rejection through audits", async () => {
-  const { ctx, stored } = createDurableObjectContext();
-  const store = createStore(ctx);
-  const id = await mintId(store.identities.lookup, "player", "native-current");
-  stored.set(IDENTITY_COVERAGE_KEY, "healthy-generation");
-  await finishBackfill(store);
-  const key = "seasons/2025";
-  const original = {
-    season: 2025,
-    players: [{ id: "p_abandoned", firstName: "Old", lastName: "Player" }],
-  };
-  await store.docs.write(key, original);
-  const update = store.identities.lookup.updateRegisteredFacts;
-  const entered = createDeferred();
-  const release = createDeferred();
-  let paused = false;
-  store.identities.lookup.updateRegisteredFacts = async (...args) => {
-    if (!paused && args[1]?.partial) {
-      paused = true;
-      entered.resolve(undefined);
-      await release.promise;
-    }
-    return update(...args);
-  };
-  const writing = store.docs.write(key, original);
-  assert.equal(
-    await Promise.race([entered.promise.then(() => true), writing.then(() => false)]),
-    true,
-  );
-  const player = { id, firstName: "Current", lastName: "Player" };
-  await store.docs.write(key, {
-    season: 2025,
-    players: [{ ...player, espnIdentity: { id: null } }],
-  });
-  const current = structuredClone(stored.get(key));
-  assert.equal((await store.identities.readStatus()).errors, 1);
-  release.resolve(undefined);
-  await writing;
-  assert.deepEqual(stored.get(key), current);
-  assert.equal((await store.identities.readStatus()).errors, 1);
-  assert.equal(stored.has(`${IDENTITY_UNREGISTERED_PREFIX}${encodeURIComponent(key)}`), false);
-  await mintId(store.identities.lookup, "player", "unrelated-native");
-  assert.equal(stored.get(IDENTITY_COVERAGE_KEY), "healthy-generation");
-  stored.set(IDENTITY_COVERAGE_KEY, "audit-retained-rejection");
-  await finishBackfill(store);
-  assert.equal((await store.identities.readStatus()).errors, 1);
-  assert.equal((await store.identities.readStatus()).checks.verified, false);
-  await store.docs.write(key, { season: 2025, players: [player] });
-  assert.equal((await store.identities.readStatus()).errors, 0);
-  assert.equal((await store.identities.readStatus()).checks.verified, true);
-  assert.equal(await readIdentitySourceRejections(ctx.storage, key), 0);
-  await store.docs.write(key, {
-    season: 2025,
-    players: [{ ...player, espnIdentity: { id: null } }],
-  });
-  assert.equal(await readIdentitySourceRejections(ctx.storage, key), 1);
-  await store.docs.remove(key);
-  assert.equal(await readIdentitySourceRejections(ctx.storage, key), 0);
-  assert.equal((await store.identities.readStatus()).errors, 0);
-});
-
-test("opaque backfill retains vendor rejections while sanitizing older stored sources", async () => {
-  const { ctx, stored } = createDurableObjectContext();
-  const store = createStore(ctx);
-  const id = await mintId(store.identities.lookup, "player", "native-current");
-  const key = "seasons/2025";
-  stored.set(key, {
-    season: 2025,
-    players: [{ id, firstName: "Current", lastName: "Player", espnIdentity: { id: null } }],
-  });
-  await finishBackfill(store);
-  assert.equal(stored.get(key).players[0].espnIdentity, undefined);
-  assert.equal(await readIdentitySourceRejections(ctx.storage, key), 1);
-  assert.equal((await store.identities.readStatus()).errors, 1);
-  stored.set(IDENTITY_COVERAGE_KEY, "recheck-sanitized-source");
-  await finishBackfill(store);
-  assert.equal((await store.identities.readStatus()).errors, 1);
-  assert.equal((await store.identities.readStatus()).checks.verified, false);
-});
-
-for (const rejectedBefore of [false, true]) {
-  test(`audit finalization preserves a newer ${rejectedBefore ? "valid" : "rejected"} observation of unchanged content`, async () => {
-    const { ctx, stored } = createDurableObjectContext();
-    const store = createStore(ctx);
-    const id = await mintId(store.identities.lookup, "player", "native-current");
-    const key = "seasons/2025";
-    const player = { id, firstName: "Current", lastName: "Player" };
-    const source = (rejected) => ({
-      season: 2025,
-      players: [{ ...player, ...(rejected && { espnIdentity: { id: null } }) }],
-    });
-    await store.docs.write(key, source(rejectedBefore));
-    const before = structuredClone(stored.get(key));
-    const check = store.identities.lookup.recordRegistrationCheck;
-    let replaced = false;
-    store.identities.lookup.recordRegistrationCheck = async (...args) => {
-      const result = await check(...args);
-      if (!replaced) {
-        replaced = true;
-        await store.docs.write(key, source(!rejectedBefore));
-        assert.deepEqual(stored.get(key), before);
-      }
-      return result;
-    };
-    await finishBackfill(store);
-    assert.equal(replaced, true);
-    const expected = rejectedBefore ? 0 : 1;
-    assert.equal(await readIdentitySourceRejections(ctx.storage, key), expected);
-    assert.equal((await store.identities.readStatus()).errors, expected);
-    assert.equal((await store.identities.readStatus()).checks.verified, !expected);
-  });
-}
-
 test("failed superseded repair preserves the newer source and schedules normal recovery", async () => {
   const { ctx, stored } = createDurableObjectContext();
   const store = createStore(ctx);
@@ -1123,9 +1021,7 @@ test("failed superseded repair preserves the newer source and schedules normal r
   const key = "seasons/2025";
   const original = {
     season: 2025,
-    players: [
-      { id: "p_abandoned", firstName: "Old", lastName: "Player", espnIdentity: { id: null } },
-    ],
+    players: [{ id: "p_abandoned", firstName: "Old", lastName: "Player" }],
   };
   await store.docs.write(key, original);
   const update = store.identities.lookup.updateRegisteredFacts;
@@ -1164,7 +1060,6 @@ test("failed superseded repair preserves the newer source and schedules normal r
   await writing;
   assert.deepEqual(stored.get(key), current);
   assert.equal(stored.get(`${IDENTITY_ERROR_PREFIX}failed:${encodeURIComponent(key)}`), 1);
-  assert.equal(await readIdentitySourceRejections(ctx.storage, key), 0);
   assert.equal((await store.identities.readStatus()).checks.verified, false);
   unavailable = false;
   for (let step = 0; step < 100; step++) {
@@ -1333,18 +1228,7 @@ test("deletion cleanup preserves a recreated source's failed-publication evidenc
             }),
           );
         try {
-          await write({
-            ...current,
-            players: [
-              {
-                ...current.players[0],
-                espnIdentity: {
-                  id: "espn-recreated",
-                  facts: { firstName: "Current", lastName: "Player", number: "7" },
-                },
-              },
-            ],
-          });
+          await write(current);
         } finally {
           ctx.storage.transaction = transaction;
         }
@@ -1357,10 +1241,6 @@ test("deletion cleanup preserves a recreated source's failed-publication evidenc
     assert.deepEqual(cached ? stored.get(key).body : stored.get(key), current);
     assert.equal(stored.get(`${IDENTITY_ERROR_PREFIX}failed:${encodeURIComponent(key)}`), 1);
     assert.equal((await store.identities.readStatus()).checks.verified, false);
-    const retryKey = `identity:retry:${encodeURIComponent(key)}`;
-    assert.equal(stored.get(retryKey).records.length, 1);
-    assert.equal(stored.get(retryKey).records[0].id, "espn-recreated");
-    assert.equal(stored.get(retryKey).records[0].team, "NYK");
     await store.identities.lookup.save([
       {
         type: "player",
@@ -1374,11 +1254,6 @@ test("deletion cleanup preserves a recreated source's failed-publication evidenc
     await finishBackfill(store);
     assert.equal((await store.identities.readStatus()).checks.verified, true);
     assert.equal((await store.identities.readStatus()).errors, 0);
-    assert.equal(
-      (await store.identities.lookup.readEligible("player", "espn", "espn-recreated"))?.internalId,
-      "p_recreated",
-    );
-    assert.equal(stored.has(retryKey), false);
   }
 });
 
@@ -1411,7 +1286,7 @@ for (const variant of LEAGUE_STORES) {
         const answerKey = "detail-answer:/players?season=2025";
         const document = {
           season: 2025,
-          players: [{ ...player, number: "9", espnIdentity: { id: null } }],
+          players: [{ ...player, number: "9" }],
         };
         stored.set(key, cached ? { body: document } : document);
         let deleted = false;
@@ -1421,7 +1296,7 @@ for (const variant of LEAGUE_STORES) {
             !observations.some(
               (entry) =>
                 entry.internalId === id &&
-                entry.vendor === variant.league &&
+                entry.vendor === variant.vendor &&
                 entry.facts?.number === "9",
             )
           )
@@ -1450,13 +1325,14 @@ for (const variant of LEAGUE_STORES) {
         await finishBackfill(store);
         assert.equal(deleted, true);
         assert.equal(stored.has(key), false);
-        assert.equal(await readIdentitySourceRejections(ctx.storage, key), 0);
         assert.equal((await store.identities.readStatus()).errors, 0);
         assert.equal((await store.identities.readStatus()).checks.verified, true);
       }
     }
   });
+}
 
+for (const variant of LEAGUE_STORES) {
   test(`${variant.name} publication carries failed preparation evidence across deletion`, async () => {
     for (const cached of [false, true]) {
       const { ctx, stored } = createDurableObjectContext();
@@ -1508,30 +1384,15 @@ for (const variant of LEAGUE_STORES) {
         await release.promise;
         return publish(...args);
       };
-      const document = {
-        season: 2025,
-        players: [
-          {
-            ...player,
-            espnIdentity: {
-              id: "espn-current",
-              facts: { firstName: "Current", lastName: "Player", number: "7" },
-            },
-          },
-        ],
-      };
-      const writing = write(document);
+      const writing = write({ season: 2025, players: [player] });
       assert.equal(
         await Promise.race([entered.promise.then(() => true), writing.then(() => false)]),
         true,
       );
-      const retryKey = `identity:retry:${encodeURIComponent(key)}`;
       const failedKey = `${IDENTITY_ERROR_PREFIX}failed:${encodeURIComponent(key)}`;
-      assert.equal(stored.get(retryKey).records[0].id, "espn-current");
       assert.equal(stored.get(failedKey), 1);
       if (cached) await job.delete(answerKey);
       else await store.docs.remove(key);
-      assert.equal(stored.has(retryKey), false);
       assert.equal(stored.has(failedKey), false);
       unavailable = false;
       release.resolve(undefined);
@@ -1540,132 +1401,35 @@ for (const variant of LEAGUE_STORES) {
         season: 2025,
         players: [player],
       });
-      assert.equal(stored.get(retryKey).records[0].id, "espn-current");
       assert.equal(stored.get(failedKey), 1);
       assert.equal((await store.identities.readStatus()).checks.verified, false);
       await store.identities.backfill(store.docs);
       await finishBackfill(store);
-      assert.equal(stored.has(retryKey), false);
+      assert.equal(stored.has(failedKey), false);
       assert.equal((await store.identities.readStatus()).checks.verified, true);
-      assert.equal(
-        (await store.identities.lookup.readEligible("player", "espn", "espn-current"))?.internalId,
-        id,
-      );
     }
   });
 }
 
-for (const replacement of [false, true]) {
-  test(`feed rejection accounting ignores an answer ${replacement ? "replaced" : "deleted"} before accounting`, async () => {
-    const { ctx, stored } = createDurableObjectContext();
-    const key = "feed:fixture";
-    const policy = {
-      ...POLICY,
-      readSavedVendorGames: (asked, value) =>
-        asked === key ? { records: [], rejected: value.rejected } : null,
-    };
-    const identities = createIdentityDocuments(ctx.storage, policy);
-    const answer = { rejected: 1 };
-    stored.set(key, answer);
-    await identities.noteFeedAnswer(key, answer);
-    const transaction = ctx.storage.transaction;
-    let changed = false;
-    ctx.storage.transaction = async (change) => {
-      if (!changed) {
-        changed = true;
-        if (replacement) {
-          stored.set(key, { rejected: 0 });
-          await identities.noteFeedAnswer(key, stored.get(key));
-        } else {
-          await ctx.storage.delete(key);
-          await identities.forgetSource(key);
-        }
-      }
-      return transaction(change);
-    };
-    await identities.noteFeedAnswer(key, answer);
-    assert.equal(changed, true);
-    assert.equal((await identities.readStatus()).errors, 0);
-  });
-}
-
-test("fallback publication retains fresh and earlier vendor rejections through recovery", async () => {
-  for (const variant of LEAGUE_STORES) {
-    for (const cached of [false, true]) {
-      for (const rejectedBefore of [false, true]) {
-        const { ctx, stored } = createDurableObjectContext();
-        const store = variant.create(ctx);
-        const id = "p_fallback";
-        if (variant.name === "internal")
-          await store.identities.lookup.save([
-            {
-              type: "player",
-              vendor: variant.league,
-              vendorId: "native-player",
-              internalId: id,
-              evidence: { method: "discovery" },
-            },
-          ]);
-        const key = cached ? "job:details:detail-answer:/players?season=2025" : "seasons/2025";
-        const player = { id, firstName: "Example", lastName: "Player" };
-        const document = (rejected) => ({
-          season: 2025,
-          players: [{ ...player, ...(rejected && { espnIdentity: { id: null } }) }],
-        });
-        const write = (source) =>
-          cached
-            ? store
-                .createJobStorage("details")
-                .put("detail-answer:/players?season=2025", { body: source })
-            : store.docs.write(key, source);
-        await write(document(rejectedBefore));
-        await finishBackfill(store);
-        const before = structuredClone(stored.get(key));
-        const transaction = ctx.storage.transaction;
-        let failed = false;
-        ctx.storage.transaction = (change) =>
-          transaction((inner) =>
-            change({
-              ...inner,
-              get: async (asked) => {
-                if (asked === key && !failed) {
-                  failed = true;
-                  throw new Error("Primary publication unavailable");
-                }
-                return inner.get(asked);
-              },
-            }),
-          );
-        await write(document(!rejectedBefore));
-        assert.equal(failed, true);
-        assert.deepEqual(stored.get(key), before);
-        if (rejectedBefore)
-          assert.equal(
-            stored.get(`${IDENTITY_ERROR_PREFIX}rejected:${encodeURIComponent(key)}`),
-            1,
-          );
-        assert.equal(await readIdentitySourceRejections(ctx.storage, key), 1);
-        assert.equal(stored.get(`${IDENTITY_ERROR_PREFIX}failed:${encodeURIComponent(key)}`), 1);
-        await store.identities.backfill(store.docs);
-        await finishBackfill(store);
-        const status = await store.identities.readStatus();
-        assert.equal(status.backfill.complete, true);
-        assert.equal(status.errors, 1);
-        assert.equal(status.checks.verified, false);
-        assert.equal(
-          stored.has(`${IDENTITY_ERROR_PREFIX}failed:${encodeURIComponent(key)}`),
-          false,
-        );
-        await write(document(false));
-        assert.equal(await readIdentitySourceRejections(ctx.storage, key), 0);
-        assert.equal((await store.identities.readStatus()).checks.verified, true);
-      }
-    }
-  }
+test("an audit clears identity counts kept on a key that is no identity source", async () => {
+  const { ctx, stored } = createDurableObjectContext();
+  const key = "feed:networks:202606";
+  stored.set(key, { data: { events: [] } });
+  stored.set(nameIdentityErrorKey(key, "rejected"), 2);
+  stored.set(nameIdentityErrorKey(key, "failed"), 1);
+  const store = new (createSeasonStore({ identity: POLICY, ...LEAGUE }))(ctx, {}, OPTIONS);
+  await finishBackfill(store);
+  assert.deepEqual(
+    [...stored.keys()].filter((counted) => counted.includes(encodeURIComponent(key))),
+    [],
+  );
+  const status = await store.identities.readStatus();
+  assert.equal(status.errors, 0);
+  assert.equal(status.checks.verified, true);
 });
 
 for (const variant of LEAGUE_STORES.filter((variant) => variant.name !== "internal")) {
-  test(`${variant.name} unavailable storage transactions preserve published documents and their rejection counts`, async () => {
+  test(`${variant.name} unavailable storage transactions preserve published documents`, async () => {
     for (const cached of [false, true]) {
       const { ctx, stored } = createDurableObjectContext();
       const store = variant.create(ctx);
@@ -1677,7 +1441,7 @@ for (const variant of LEAGUE_STORES.filter((variant) => variant.name !== "intern
               .put("detail-answer:/players?season=2025", { body: document })
           : store.docs.write(key, document);
       const player = { id: "p_saved", firstName: "Saved", lastName: "Player", team: variant.team };
-      await write({ season: 2025, players: [{ ...player, espnIdentity: { id: null } }] });
+      await write({ season: 2025, players: [player] });
       const previous = structuredClone(stored.get(key));
       const transaction = ctx.storage.transaction;
       ctx.storage.transaction = async () => {
@@ -1688,7 +1452,6 @@ for (const variant of LEAGUE_STORES.filter((variant) => variant.name !== "intern
       const next = { season: 2025, players: [{ ...player, number: "8" }] };
       await assert.rejects(write(next), /Storage transactions unavailable/);
       assert.deepEqual(stored.get(key), previous);
-      assert.equal(stored.get(`${IDENTITY_ERROR_PREFIX}rejected:${encodeURIComponent(key)}`), 1);
       assert.deepEqual(announced, []);
       ctx.storage.transaction = transaction;
       await write(next);
@@ -1958,7 +1721,6 @@ test("opaque nested backfill stays sliced and resumes across store restarts with
     games.push(createGame(id));
   }
   stored.set("seasons/2026", { season: 2026, games });
-  const revision = await lookup.readFactsRevision();
   const transaction = ctx.storage.transaction;
   let reads = 0;
   ctx.storage.transaction = (change) =>
@@ -1981,7 +1743,7 @@ test("opaque nested backfill stays sliced and resumes across store restarts with
   assert.ok(largestBatch > 0 && largestBatch < games.length);
   assert.ok(largestBatch <= IDENTITY_WORK_PER_RUN);
   assert.ok(reads < IDENTITY_WORK_PER_RUN * 12 + 30);
-  assert.notEqual(await lookup.readFactsRevision(), revision);
+  assert.equal((await lookup.readEntry("game", games[0].id)).facts.season, 2026);
   for (let step = 0; step < 500; step++) {
     store = createStore(ctx);
     if ((await store.identities.readStatus()).backfill.complete) break;
@@ -2000,4 +1762,34 @@ test("opaque nested backfill stays sliced and resumes across store restarts with
     assert.equal(await lookup.read("game", "nba", game.id), null);
     assert.equal((await lookup.readEntry("game", game.id)).facts.season, 2026);
   }
+});
+
+test("the audit drops the records and counts an earlier release kept, and verifies coverage", async () => {
+  const { ctx, stored } = createDurableObjectContext();
+  const store = createStore(ctx);
+  const lookup = store.identities.lookup;
+  const facts = { firstName: "Example", lastName: "Player", team: "NYK", season: 2025 };
+  const playerId = await mintId(lookup, "player", "native-player", facts);
+  const key = "seasons/2025";
+  await store.docs.write(key, { season: 2025, players: [{ id: playerId, ...facts }] });
+  const source = encodeURIComponent(key);
+  const stale = [
+    `identity:retry:${source}`,
+    `identity:source-rejected:${source}`,
+    `identity:facts-revision:${source}`,
+    nameIdentityErrorKey("snapshot", "rejected"),
+    nameIdentityErrorKey("snapshot", "failed"),
+  ];
+  for (const staleKey of stale) stored.set(staleKey, 1);
+  stored.set(nameIdentityErrorKey(key, "failed"), 1);
+  assert.equal((await store.identities.readStatus()).errors, 3);
+  await finishBackfill(store);
+  assert.deepEqual(
+    stale.filter((staleKey) => stored.has(staleKey)),
+    [],
+  );
+  assert.equal(stored.has(nameIdentityErrorKey(key, "failed")), false);
+  const status = await store.identities.readStatus();
+  assert.equal(status.errors, 0);
+  assert.equal(status.checks.verified, true);
 });

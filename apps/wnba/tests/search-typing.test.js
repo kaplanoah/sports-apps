@@ -1,7 +1,6 @@
 import "../../../tests/eastern-time-zone.js";
 import test from "node:test";
 import assert from "node:assert/strict";
-import { readFileSync } from "node:fs";
 import {
   createSearchContext,
   createSearchDictionary,
@@ -18,22 +17,14 @@ import {
 import { listSeasonGames } from "../page/js/snapshot.js";
 import { listSearchPages } from "../page/js/search-pages.js";
 import { createSearchTerms, readSearchGame } from "../page/js/search-terms.js";
-import { buildSnapshot } from "../worker/src/adapters/wnba.js";
+import { AFTERNOON_NOW, readAfternoonSeason, readWholeSeason } from "./season-fixtures.js";
 import { readPlayerIndex } from "./player-fixtures.js";
-
-/** @param {string} name */
-const loadFixture = (name) =>
-  JSON.parse(readFileSync(`${import.meta.dirname}/fixtures/${name}.json`, "utf8"));
 
 // The season on the afternoon of September 30, with its whole schedule from the next day's
 // recording, and every team's roster on October 13.
-const AFTERNOON = loadFixture("2026-09-30-afternoon");
-const NOW = Date.parse(AFTERNOON.now);
-const SEASON = buildSnapshot(AFTERNOON.responses, { season: 2026, now: NOW });
-const SCHEDULE = buildSnapshot(
-  { ...AFTERNOON.responses, schedule: loadFixture("2026-10-01-games").preview.schedule },
-  { season: 2026, now: NOW },
-).schedule;
+const NOW = Date.parse(AFTERNOON_NOW);
+const SEASON = readAfternoonSeason();
+const SCHEDULE = readWholeSeason().schedule;
 const GAMES = listSeasonGames(SEASON, { games: SCHEDULE });
 const TERMS = createSearchTerms({ games: GAMES, standings: SEASON.standings });
 const CONTEXT = createSearchContext({

@@ -4,10 +4,18 @@ import { readFileSync } from "node:fs";
 import { describeClubStarts, listClubStarterIds } from "../worker/src/adapters/rotations.js";
 import { SeasonStore } from "../worker/src/store.js";
 import { SeasonStore as WnbaStore } from "../../wnba/worker/src/store.js";
-import { IDENTITY_AUDIT_VERSION } from "../../../shared/worker/identity-backfill.js";
+import {
+  IDENTITY_AUDIT_VERSION,
+  IDENTITY_WORK_PER_DAY,
+  IDENTITY_WORK_INTERVAL_MS,
+} from "../../../shared/worker/identity-backfill.js";
 import { createIdentityDocuments } from "../../../shared/worker/identity-documents.js";
 import { identityPolicy } from "../worker/src/identity-policy.js";
-import { nameIdentityModeKey } from "../../../shared/worker/identity.js";
+import {
+  nameIdentityModeKey,
+  IDENTITY_WORK_KEY,
+  IDENTITY_MIGRATION_KEY,
+} from "../../../shared/worker/identity.js";
 import { createDurableObjectContext } from "../../../tests/durable-object-context.js";
 
 // Reduced from the public schedule response in 2026-10-09-season.json.
@@ -74,6 +82,8 @@ test("rotation ingestion preserves a legitimate same-number game and genuine gam
   assert.deepEqual(await store.identities.lookup.readEntry("game", id), before);
   assert.equal(await store.identities.lookup.read("game", "mlb", id), id);
   assert.equal(await store.identities.lookup.read("player", "mlb", id), id);
+  assert.equal(await store.recordIds.resolve("game", id), id);
+  assert.equal(await store.recordIds.resolve("player", id), id);
 });
 
 test("rotation audit resumes nested slices and interruption without inventing games or changing saved links", async () => {
@@ -129,7 +139,7 @@ test("rotation re-audit invalidates old coverage while preserving a preexisting 
   const association = await store.identities.lookup.readEntry("game", id);
   context.stored.set(KEY, rotation);
   context.stored.set("identity:backfill", {
-    version: 3,
+    version: 5,
     complete: true,
     checkedDocuments: 999,
     phase: "vendors",
@@ -158,65 +168,69 @@ test("rotation-specific classification leaves other game-bearing fields as games
   assert.equal(await store.identities.lookup.read("player", "mlb", "example-game"), null);
 });
 
+function createExistingIdentities(context, variant) {
+  return variant === "WNBA"
+    ? new WnbaStore(context.ctx, {}, OPTIONS).identities
+    : createIdentityDocuments(context.ctx.storage, {
+        ...identityPolicy,
+        league: "example",
+        vendor: "example",
+        auditVersionOffset: undefined,
+      });
+}
+
 for (const variant of ["shared", "WNBA"]) {
-  test(`${variant} existing version-three coverage stays current without reservations or a replay`, async () => {
+  test(`${variant} v5 coverage stays current without reservations or a replay`, async () => {
     const context = createDurableObjectContext();
     context.stored.set(nameIdentityModeKey("wnba"), "internal");
     const progress = {
-      version: 3,
+      version: 5,
       complete: true,
       checkedDocuments: 42,
       phase: "vendors",
       coverageRevision: null,
     };
     context.stored.set("identity:backfill", progress);
-    const createIdentities = () =>
-      variant === "WNBA"
-        ? new WnbaStore(context.ctx, {}, OPTIONS).identities
-        : createIdentityDocuments(context.ctx.storage, {
-            ...identityPolicy,
-            league: "example",
-            vendor: "example",
-            auditVersionOffset: undefined,
-          });
-    let identities = createIdentities();
+    let identities = createExistingIdentities(context, variant);
     assert.equal((await identities.readStatus()).backfill.checkpoint.current, true);
     assert.equal((await identities.readStatus()).checks.verified, true);
     const before = structuredClone([...context.stored]);
     await identities.backfillWhenDue({});
-    identities = createIdentities();
+    identities = createExistingIdentities(context, variant);
     await identities.backfillWhenDue({});
     assert.deepEqual([...context.stored], before);
     assert.equal((await identities.readStatus()).checks.verified, true);
   });
 }
 
-test("MLB compatibility epoch restarts an old pass once and survives subsequent store starts", async () => {
-  const context = createDurableObjectContext();
-  context.stored.set(KEY, createRotation(30));
-  context.stored.set("identity:backfill", {
-    version: 3,
-    complete: true,
-    phase: "vendors",
-    checkedDocuments: 999,
+for (const version of [3, 5]) {
+  test(`MLB compatibility epoch restarts v${version} once and survives subsequent store starts`, async () => {
+    const context = createDurableObjectContext();
+    context.stored.set(KEY, createRotation(30));
+    context.stored.set("identity:backfill", {
+      version,
+      complete: true,
+      phase: "vendors",
+      checkedDocuments: 999,
+    });
+    let store = new SeasonStore(context.ctx, {}, OPTIONS);
+    assert.equal((await store.identities.readStatus()).backfill.checkpoint.current, false);
+    await store.identities.backfill(store.docs);
+    const pending = structuredClone(context.stored.get("identity:backfill"));
+    assert.equal(pending.version, IDENTITY_AUDIT_VERSION + identityPolicy.auditVersionOffset);
+    assert.ok(pending.pending.offset > 0);
+    store = new SeasonStore(context.ctx, {}, OPTIONS);
+    assert.equal((await store.identities.readStatus()).backfill.checkpoint.current, true);
+    await store.identities.backfill(store.docs);
+    assert.notDeepEqual(context.stored.get("identity:backfill"), pending);
+    store = await finishAudit(context);
+    assert.equal((await store.identities.readStatus()).checks.verified, true);
+    const completed = structuredClone([...context.stored]);
+    store = new SeasonStore(context.ctx, {}, OPTIONS);
+    await store.identities.backfillWhenDue(store.docs);
+    assert.deepEqual([...context.stored], completed);
   });
-  let store = new SeasonStore(context.ctx, {}, OPTIONS);
-  assert.equal((await store.identities.readStatus()).backfill.checkpoint.current, false);
-  await store.identities.backfill(store.docs);
-  const pending = structuredClone(context.stored.get("identity:backfill"));
-  assert.equal(pending.version, IDENTITY_AUDIT_VERSION + identityPolicy.auditVersionOffset);
-  assert.ok(pending.pending.offset > 0);
-  store = new SeasonStore(context.ctx, {}, OPTIONS);
-  assert.equal((await store.identities.readStatus()).backfill.checkpoint.current, true);
-  await store.identities.backfill(store.docs);
-  assert.notDeepEqual(context.stored.get("identity:backfill"), pending);
-  store = await finishAudit(context);
-  assert.equal((await store.identities.readStatus()).checks.verified, true);
-  const completed = structuredClone([...context.stored]);
-  store = new SeasonStore(context.ctx, {}, OPTIONS);
-  await store.identities.backfillWhenDue(store.docs);
-  assert.deepEqual([...context.stored], completed);
-});
+}
 
 test("MLB failed-source recovery retains its compatibility epoch", async () => {
   const context = createDurableObjectContext();
@@ -242,7 +256,11 @@ test("MLB failed-source recovery retains its compatibility epoch", async () => {
 
 test("a negative league epoch offset cannot accept coverage older than the shared audit", async () => {
   const context = createDurableObjectContext();
-  context.stored.set("identity:backfill", { version: 2, complete: true, checkedDocuments: 42 });
+  context.stored.set("identity:backfill", {
+    version: IDENTITY_AUDIT_VERSION - 1,
+    complete: true,
+    checkedDocuments: 42,
+  });
   const identities = createIdentityDocuments(context.ctx.storage, {
     ...identityPolicy,
     league: "example",
@@ -251,24 +269,71 @@ test("a negative league epoch offset cannot accept coverage older than the share
   });
   assert.equal((await identities.readStatus()).backfill.checkpoint.current, false);
   await identities.backfillWhenDue({});
-  assert.equal(context.stored.get("identity:backfill").version, 3);
+  assert.equal(context.stored.get("identity:backfill").version, IDENTITY_AUDIT_VERSION);
 });
 
-test("WNBA resumes an unfinished shared-version checkpoint without resetting its scan", async () => {
-  const context = createDurableObjectContext();
-  context.stored.set(nameIdentityModeKey("wnba"), "internal");
-  context.stored.set("identity:backfill", {
-    version: 3,
-    complete: false,
-    checkedDocuments: 42,
-    phase: "facts",
-    cursor: "z",
+for (const variant of ["shared", "WNBA"]) {
+  test(`${variant} resumes an unfinished v5 checkpoint without resetting its scan`, async () => {
+    const context = createDurableObjectContext();
+    context.stored.set(nameIdentityModeKey("wnba"), "internal");
+    context.stored.set("identity:backfill", {
+      version: 5,
+      complete: false,
+      checkedDocuments: 42,
+      phase: "facts",
+      cursor: "z",
+    });
+    const identities = createExistingIdentities(context, variant);
+    assert.equal((await identities.readStatus()).backfill.checkpoint.current, true);
+    await identities.backfillWhenDue({});
+    const progress = context.stored.get("identity:backfill");
+    assert.equal(progress.version, 5);
+    assert.equal(progress.checkedDocuments, 42);
+    assert.equal(progress.phase, "vendors");
   });
-  const store = new WnbaStore(context.ctx, {}, OPTIONS);
-  assert.equal((await store.identities.readStatus()).backfill.checkpoint.current, true);
+}
+
+test("MLB replay respects retained allowance and pacing without switching IDs or saved targets", async () => {
+  const context = createDurableObjectContext();
+  let now = 2 * 86_400_000;
+  let moves = 0;
+  const block = context.ctx.blockConcurrencyWhile;
+  context.ctx.blockConcurrencyWhile = (callback) => {
+    moves += 1;
+    return block(callback);
+  };
+  const options = { ...OPTIONS, now: () => now };
+  const rotation = createRotation(30);
+  const targets = { games: [{ id: "example-game", season: 2026 }], verifiedAt: 1234 };
+  context.stored.set(KEY, rotation);
+  context.stored.set(nameIdentityModeKey("mlb"), "vendor");
+  context.stored.set("push:reminder-games", structuredClone(targets));
+  context.stored.set("identity:backfill", { version: 5, complete: true, checkedDocuments: 999 });
+  const exhausted = { day: 2, used: IDENTITY_WORK_PER_DAY, nextAt: now };
+  context.stored.set(IDENTITY_WORK_KEY, exhausted);
+  let store = new SeasonStore(context.ctx, {}, options);
   await store.identities.backfillWhenDue(store.docs);
-  const progress = context.stored.get("identity:backfill");
-  assert.equal(progress.version, 3);
-  assert.equal(progress.checkedDocuments, 42);
-  assert.equal(progress.phase, "vendors");
+  assert.deepEqual(context.stored.get(IDENTITY_WORK_KEY), exhausted);
+  assert.equal(context.stored.get("identity:backfill").checkedDocuments, 999);
+  now += 86_400_000;
+  await store.identities.backfillWhenDue(store.docs);
+  assert.equal(context.stored.get(IDENTITY_WORK_KEY).used, 20);
+  assert.equal(context.stored.get("identity:backfill").version, 6);
+  const first = structuredClone([...context.stored]);
+  store = new SeasonStore(context.ctx, {}, options);
+  await store.identities.backfillWhenDue(store.docs);
+  assert.deepEqual([...context.stored], first);
+  for (let step = 0; step < 500; step += 1) {
+    if ((await store.identities.readStatus()).backfill.complete) break;
+    now += IDENTITY_WORK_INTERVAL_MS;
+    store = new SeasonStore(context.ctx, {}, options);
+    await store.identities.backfillWhenDue(store.docs);
+  }
+  assert.equal((await store.identities.readStatus()).checks.verified, true);
+  assert.ok(context.stored.get(IDENTITY_WORK_KEY).used <= IDENTITY_WORK_PER_DAY);
+  assert.equal(context.stored.get(nameIdentityModeKey("mlb")), "vendor");
+  assert.equal(context.stored.has(IDENTITY_MIGRATION_KEY), false);
+  assert.equal(moves, 0);
+  assert.deepEqual(await store.docs.read(KEY), rotation);
+  assert.deepEqual(context.stored.get("push:reminder-games"), targets);
 });

@@ -198,6 +198,7 @@ The Worker serves every file here, its `networks/` logos too, under `shared/`, b
 - `poll-schedule.js`: how long a league's next update waits
 - `kept-read.js`: a read worked out again only once what it reads changes
 - `compare.js`: comparing documents whatever their key order
+- `json-shape.js`: what counts as an object in parsed JSON, and the one sorted-key order
 - `team-finder.js`: a team's code by an id a source names it by, like ESPN's
 
 ### News
@@ -269,13 +270,14 @@ Pages link these before their own stylesheet, and theme them with the tokens the
 - `espn-months.js`: a league's ESPN scoreboard for each month, kept, read every few hours, and final a day after it ends
 - `espn-standings.js`: ESPN's standings tables read into a league's, placed by conference and, where the league seeds league-wide, in the league
 - `basketball-season.js`: a basketball season's parts, series from its games, if-needed games, when to read again, and reuse of reads
+- `espn-basketball.js`: a basketball league's season, current season, and updates from ESPN, given its months, rounds, seeding, and tables
 - `basketball-documents.js`: a basketball season's record and schedule saved part by part from each source, and which feeds answered fresh
 - `player-name.js`: normalized player-name letters shared by matching and injury reports
 - `identity.js`: atomic vendor mappings, candidate-group indexes, discovery, reconciliation, quarantine, eligibility guards, and the IDs readers and vendors take
 - `identity-matching.js`: confident game and player matches with explicit doubleheader evidence
-- `identity-diagnostics.js`: bounded aggregate diagnosis from retained identity evidence without writes or vendor reads
+- `identity-diagnostics.js`: bounded aggregate diagnosis of stored identity problems without writes or vendor reads
 - `identity-documents.js`: additive facts and identity registration for stored sports documents
-- `identity-backfill.js`: versioned coverage checks, nested checkpoints, candidate-group indexes and persisted optional-work pacing
+- `identity-backfill.js`: versioned coverage checks, nested checkpoints, candidate-group index refreshes, dropping records no release reads, and persisted optional-work pacing
 - `identity-migration.js`: moving a store's records and ledger to another ID mode in one transaction, or none and saying why
 - `store-record-renames.js`: how each record every store keeps, whatever its league, takes another ID mode's IDs
 - `sports-schema.js`: shared sports contracts and detail records, validated only in Workers with Zod configured without runtime compilation
@@ -284,7 +286,7 @@ Pages link these before their own stylesheet, and theme them with the tokens the
 - `source-merge.js`: which source each part of a stored document takes, in the league, ESPN, Balldontlie order
 - `detail-merge.js`: saving a game's read details onto the latest, a part a newer write changed keeping the latest
 - `detail-reads.js`: sharing store-owned detail reads, resolving the records they name through the ledger, and retaining usable answers across restarts
-- `request-budget.js`: the alarm's request allowance, and capping a run's requests, like history's or ESPN rosters'
+- `request-budget.js`: the alarm's request allowance, and capping a run's requests, like history's
 - `story-lead.js`: a story's first lines as plain text
 - `news-updater.js`: keeping a league's news from its outlets' feeds
 - `news-feeds.js`: reading a league's news outlets

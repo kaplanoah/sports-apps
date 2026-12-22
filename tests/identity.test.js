@@ -1,32 +1,41 @@
 import { identityPolicy as wnbaIdentityPolicy } from "../apps/wnba/worker/src/identity-policy.js";
-import { trimNetworkAnswer, readIdentityGames } from "../shared/worker/espn-adapter.js";
+import { trimNetworkAnswer } from "../shared/worker/espn-adapter.js";
 import { normalizeGame as normalizeMlbGame } from "../apps/mlb/worker/src/adapters/feed-games.js";
-import { describeEspnBoxScore } from "../apps/wnba/worker/src/adapters/espn-box-score.js";
-import { readPlayerIndex } from "../apps/wnba/tests/player-fixtures.js";
-import { saveGameAssociations } from "../apps/wnba/tests/game-ledger.js";
 import { RequestBudgetExhausted } from "../shared/worker/request-budget.js";
 import test from "node:test";
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import { IDENTITY_AUDIT_VERSION } from "../shared/worker/identity-backfill.js";
-import {
-  createIdentityLookup,
-  createRecordIds,
-  LEAGUE_RECORD_IDS,
-} from "../shared/worker/identity.js";
-import { reconcileIdentities } from "../shared/worker/identity-matching.js";
+import { createIdentityLookup, createRecordIds } from "../shared/worker/identity.js";
+import { findConfidentMatch } from "../shared/worker/identity-matching.js";
 import { isMintedId, isRecordId } from "../shared/page/store-path.js";
 import { createDurableObjectContext } from "./durable-object-context.js";
 import { mintId } from "./mint-id.js";
 import { SeasonStore as MlbStore } from "../apps/mlb/worker/src/store.js";
 import { SeasonStore as WnbaStore } from "../apps/wnba/worker/src/store.js";
 import { buildSnapshot as buildMlb } from "../apps/mlb/worker/src/adapters/mlb.js";
-import { buildSnapshot as buildWnba } from "../apps/wnba/worker/src/adapters/wnba.js";
+import { createSnapshotLoader as createWnbaLoader } from "../apps/wnba/worker/src/snapshot.js";
+import { createFakeEspn as createWnbaEspn } from "../apps/wnba/tests/espn-fake.js";
 import { createSeasonStore } from "../shared/worker/season-store.js";
+import { LEAGUE, LeagueStore } from "./league-store.js";
 import { identityPolicy } from "../apps/mlb/worker/src/identity-policy.js";
 
 const createNativeLookup = (storage, league) =>
   createIdentityLookup(storage, league, { readNativeVendor: async () => "espn" });
+const AFTER_WNBA_SEASON = Date.parse("2026-12-20T12:00Z");
+
+/**
+ * The WNBA's 2026 season as its store reads it from ESPN's, recorded after the Finals.
+ * @param {any} storage
+ */
+const loadWnbaSeason = (storage) =>
+  createWnbaLoader({
+    fetchImpl: createWnbaEspn().fetchImpl,
+    now: () => AFTER_WNBA_SEASON,
+    storage,
+    identityLookup: createNativeLookup(storage, "wnba"),
+  }).loadSnapshot(2026);
+
 const createNative = (type, id, facts = {}) => ({
   type,
   vendor: "league",
@@ -116,115 +125,31 @@ test("identity consistency checks detect broken forward and reverse references",
   assert.equal(await lookup.countMappingConflicts(key), 1);
 });
 
-test("postponement and resume keep a game association even when its date and time move", async () => {
-  const { ctx } = createDurableObjectContext();
-  const lookup = createIdentityLookup(ctx.storage, "wnba");
-  const native = createGame("old-id");
-  await lookup.save([createNative("game", native.id, native)]);
-  await reconcileIdentities(lookup, {
-    type: "game",
-    vendor: "espn",
-    natives: [native],
-    records: [createGame("event")],
-  });
-  for (const start of ["2026-06-05T18:30:00Z", "2026-06-09T21:00:00Z"]) {
-    await reconcileIdentities(lookup, {
-      type: "game",
-      vendor: "espn",
-      natives: [{ ...native, start }],
-      records: [createGame("event")],
-    });
-    assert.equal(await lookup.read("game", "espn", "event"), "old-id");
-  }
-  assert.equal((await lookup.readStatus()).disputed, 0);
-  assert.equal((await lookup.readEntry("game", "old-id")).evidence.espn.method, "teams-day");
-});
-
-test("doubleheaders need explicit game numbers and corroborating teams and day; equal counts prove nothing", async () => {
-  const { ctx } = createDurableObjectContext();
-  const lookup = createIdentityLookup(ctx.storage, "mlb");
+test("doubleheaders need explicit game numbers and corroborating teams and day; equal counts prove nothing", () => {
   const natives = [createGame("one", { gameNumber: 1 }), createGame("two", { gameNumber: 2 })];
-  await lookup.save(natives.map((game) => createNative("game", game.id, game)));
-  await reconcileIdentities(lookup, {
-    type: "game",
-    vendor: "espn",
-    natives,
-    records: [createGame("e1"), createGame("e2")],
-  });
-  assert.equal(await lookup.read("game", "espn", "e1"), null);
-  assert.equal((await lookup.readStatus()).unmatched, 2);
+  const unnumbered = [createGame("e1"), createGame("e2")];
+  assert.equal(findConfidentMatch("game", unnumbered[0], natives, unnumbered), null);
   const records = [
     createGame("e2", { gameNumber: 2, start: "2026-06-01T17:00:00Z" }),
     createGame("e1", { gameNumber: 1, start: "2026-06-01T22:00:00Z" }),
   ];
-  await reconcileIdentities(lookup, { type: "game", vendor: "espn", natives, records });
-  assert.equal(await lookup.read("game", "espn", "e1"), "one");
-  assert.equal(await lookup.read("game", "espn", "e2"), "two");
-  assert.equal((await lookup.readStatus()).unmatched, 0);
-  await reconcileIdentities(lookup, {
-    type: "game",
-    vendor: "balldontlie",
-    natives,
-    records: [createGame("wrong", { gameNumber: 1, home: "C" })],
-  });
-  assert.equal(await lookup.read("game", "balldontlie", "wrong"), null);
+  assert.equal(findConfidentMatch("game", records[0], natives, records)?.candidate.id, "two");
+  assert.equal(findConfidentMatch("game", records[1], natives, records)?.candidate.id, "one");
+  const wrongHome = createGame("wrong", { gameNumber: 1, home: "C" });
+  assert.equal(findConfidentMatch("game", wrongHome, natives, [wrongHome]), null);
 });
 
-test("decisive doubleheader evidence repairs a wrong swap atomically and uncertain evidence retains a dispute", async () => {
-  const { ctx } = createDurableObjectContext();
-  const lookup = createIdentityLookup(ctx.storage, "mlb");
-  const natives = [createGame("one", { gameNumber: 1 }), createGame("two", { gameNumber: 2 })];
-  await lookup.save(natives.map((game) => createNative("game", game.id, game)));
-  await lookup.save([
-    { ...createNative("game", "one"), vendor: "espn", vendorId: "e2" },
-    { ...createNative("game", "two"), vendor: "espn", vendorId: "e1" },
-  ]);
-  await lookup.save([
-    {
-      type: "game",
-      vendor: "espn",
-      vendorId: "e1",
-      internalId: "one",
-      evidence: { method: "teams-day" },
-    },
-  ]);
-  assert.equal(await lookup.read("game", "espn", "e1"), "two");
-  assert.equal((await lookup.readStatus()).disputed, 1);
-  await reconcileIdentities(lookup, {
-    type: "game",
-    vendor: "espn",
-    natives,
-    records: [createGame("e1", { gameNumber: 1 }), createGame("e2", { gameNumber: 2 })],
-  });
-  assert.equal(await lookup.read("game", "espn", "e1"), "one");
-  assert.equal(await lookup.read("game", "espn", "e2"), "two");
-  assert.deepEqual((await lookup.readEntry("game", "one")).vendors, { league: "one", espn: "e1" });
-  assert.equal((await lookup.readStatus()).disputed, 0);
-  assert.equal((await lookup.readStatus()).unmatched, 0);
-});
-
-test("player matches need corroboration and survive trades, with unmatched and disputed counted separately", async () => {
-  const { ctx } = createDurableObjectContext();
-  const lookup = createIdentityLookup(ctx.storage, "wnba");
+test("player matches need a name with team and number, or a birthdate", () => {
   const native = { id: "native", firstName: "Alex", lastName: "Jones", team: "A", number: "12" };
-  await lookup.save([createNative("player", "native", native)]);
-  const match = (natives, records) =>
-    reconcileIdentities(lookup, { type: "player", vendor: "espn", natives, records });
-  await match([native], [{ ...native, id: "event", number: undefined }]);
-  assert.equal(await lookup.read("player", "espn", "event"), null);
-  await match([native], [{ ...native, id: "event" }]);
-  await match([{ ...native, team: "B", number: "20" }], [{ ...native, id: "event" }]);
-  assert.equal(await lookup.read("player", "espn", "event"), "native");
-  await match(
-    [{ ...native, id: "other" }],
-    [
-      { ...native, id: "event" },
-      { id: "unknown", firstName: "Other", lastName: "Player" },
-    ],
-  );
-  const status = await lookup.readStatus();
-  assert.equal(status.unmatched, 1);
-  assert.equal(status.disputed, 1);
+  const match = (record) => findConfidentMatch("player", record, [native], [record]);
+  assert.equal(match({ ...native, id: "event", number: undefined }), null);
+  assert.equal(match({ ...native, id: "event", team: "B" }), null);
+  assert.equal(match({ ...native, id: "event" })?.candidate.id, "native");
+  const born = { ...native, birthdate: "2000-01-01" };
+  const traded = { ...born, id: "event", team: "B", number: "20" };
+  assert.equal(findConfidentMatch("player", traded, [born], [traded])?.candidate.id, "native");
+  const other = { ...traded, birthdate: "2001-01-01" };
+  assert.equal(findConfidentMatch("player", other, [born], [other]), null);
 });
 
 /** @type {[string, typeof MlbStore | typeof WnbaStore][]} */
@@ -232,6 +157,7 @@ const STORES = [
   ["mlb", MlbStore],
   ["wnba", WnbaStore],
 ];
+const STORE_VENDORS = { mlb: identityPolicy.vendor, wnba: wnbaIdentityPolicy.vendor };
 for (const [app, Store] of STORES) {
   test(`${app}: actual document writers add facts and register game and player identities on repeated concurrent writes`, async () => {
     const { ctx, stored } = createDurableObjectContext();
@@ -251,6 +177,7 @@ for (const [app, Store] of STORES) {
       start: "2026-06-01T18:00:00Z",
       away: app === "wnba" ? { team: "A" } : "A",
       home: app === "wnba" ? { team: "B" } : "B",
+      ...(app === "wnba" && { isCupFinal: true }),
       ...(app === "mlb" && { doubleheader: 2, series: "AL_DS1" }),
     };
     await Promise.all([
@@ -270,8 +197,8 @@ for (const [app, Store] of STORES) {
       assert.equal(saved.doubleheader, 2);
       assert.equal((await store.identities.lookup.readEntry("game", id)).facts.gameNumber, 2);
     }
-    assert.equal(await store.identities.lookup.read("game", app, id), id);
-    assert.equal(await store.identities.lookup.read("player", app, "44"), "44");
+    assert.equal(await store.identities.lookup.read("game", STORE_VENDORS[app], id), id);
+    assert.equal(await store.identities.lookup.read("player", STORE_VENDORS[app], "44"), "44");
     assert.equal((await store.identities.lookup.readStatus()).games, 1);
     assert.equal((await store.identities.lookup.readStatus()).players, 1);
   });
@@ -327,11 +254,11 @@ test("actual backfill resumes across restarts, fills all seasons and cached deta
   assert.equal((await store.identities.readStatus()).backfill.complete, true);
   for (const year of [2024, 2025, 2026]) {
     const id = `105${String(year).slice(2)}00001`;
-    assert.equal(stored.get(`seasons/${year}`).games[0].isCupFinal, true);
+    assert.equal(stored.get(`seasons/${year}`).games[0].season, year);
     assert.equal(stored.get(`games/${id}`).boxScore.season, year);
-    assert.equal(await store.identities.lookup.read("game", "wnba", id), id);
+    assert.equal(await store.identities.lookup.read("game", wnbaIdentityPolicy.vendor, id), id);
   }
-  assert.equal(stored.get(cachedKey).body.lastGame.isCupFinal, true);
+  assert.equal(stored.get(cachedKey).body.lastGame.season, 2025);
   assert.deepEqual(stored.get("push:subscription:example"), privateBefore);
   assert.equal(stored.get("push:reminder-games").verifiedAt, 111);
   const before = structuredClone([...stored]);
@@ -340,7 +267,7 @@ test("actual backfill resumes across restarts, fills all seasons and cached deta
   assert.equal(requests, 0);
 });
 
-test("recorded adapters populate explicit facts without changing IDs", () => {
+test("recorded adapters populate explicit facts without changing IDs", async () => {
   const readFixture = (path) => JSON.parse(readFileSync(new URL(path, import.meta.url), "utf8"));
   const mlb = readFixture("../apps/mlb/tests/fixtures/2026-10-09-season.json");
   const baseball = buildMlb(mlb.responses, { season: mlb.season, now: Date.parse(mlb.now) });
@@ -357,13 +284,7 @@ test("recorded adapters populate explicit facts without changing IDs", () => {
   const doubleheader = games.find((game) => game.doubleheader === 2);
   assert.ok(doubleheader);
   assert.equal(Object.hasOwn(doubleheader, "gameNumber"), false);
-  const wnba = readFixture("../apps/wnba/tests/fixtures/2026-09-30-afternoon.json");
-  const wholeSchedule = readFixture("../apps/wnba/tests/fixtures/2026-10-01-games.json").preview
-    .schedule;
-  const basketball = buildWnba(
-    { ...wnba.responses, schedule: wholeSchedule },
-    { season: wnba.season, now: Date.parse(wnba.now) },
-  );
+  const basketball = await loadWnbaSeason(createDurableObjectContext().ctx.storage);
   assert.ok(basketball.schedule.some((game) => game.isCupFinal));
   assert.ok(
     basketball.schedule.every(
@@ -445,17 +366,12 @@ test("live work and reminders precede storage-only backfill, and a superseding a
   const order = [];
   const { ctx, stored } = createDurableObjectContext();
   const Store = createSeasonStore({
+    ...LEAGUE,
     identity: identityPolicy,
-    createLoadSnapshot: () => async () => ({ season: 2026 }),
     loadCurrentSnapshot: async () => {
       order.push("live");
       return { season: 2026 };
     },
-    readUpdates: async () => null,
-    saveSnapshot: async () => {},
-    describeSnapshotStatus: () => ({}),
-    choosePollDelay: () => 60_000,
-    listNotifications: () => [],
     backgroundJobs: {
       example: {
         chooseDelay: () => 60_000,
@@ -506,8 +422,11 @@ test("a temporary detail writer registers a newly seen player even after backfil
     at: 123,
     body: { id: "44", firstName: "Alex", lastName: "Jones", lastGame: { gameId: "1052600001" } },
   });
-  assert.equal(await store.identities.lookup.read("player", "wnba", "44"), "44");
-  assert.equal(await store.identities.lookup.read("game", "wnba", "1052600001"), "1052600001");
+  assert.equal(await store.identities.lookup.read("player", wnbaIdentityPolicy.vendor, "44"), "44");
+  assert.equal(
+    await store.identities.lookup.read("game", wnbaIdentityPolicy.vendor, "1052600001"),
+    "1052600001",
+  );
   const cached = await store
     .createJobStorage("details")
     .get("detail-answer:/player?id=44&season=2026");
@@ -548,33 +467,6 @@ test("box scores and highlights cannot replace an established MLB doubleheader n
     stored.get("schedules-2026/2026-06").games.find((game) => game.id === "8").gameNumber,
     undefined,
   );
-});
-
-test("contradictory evidence marks an established association disputed even without a replacement, and omission cannot clear it", async () => {
-  const { ctx } = createDurableObjectContext();
-  const lookup = createIdentityLookup(ctx.storage, "mlb");
-  const native = createGame("one", { gameNumber: 1 });
-  await lookup.save([createNative("game", "one", native)]);
-  const match = (record) =>
-    reconcileIdentities(lookup, {
-      type: "game",
-      vendor: "espn",
-      natives: [native],
-      records: [record],
-    });
-  await match(createGame("event", { gameNumber: 1 }));
-  for (const contradictory of [
-    createGame("event", { gameNumber: 2 }),
-    createGame("event", { away: "C" }),
-  ]) {
-    await match(contradictory);
-    assert.equal(await lookup.read("game", "espn", "event"), "one");
-    assert.equal((await lookup.readStatus()).disputed, 1);
-    await match(createGame("event", { start: "2026-06-09T20:00:00Z" }));
-    assert.equal((await lookup.readStatus()).disputed, 1);
-    await match(createGame("event", { gameNumber: 1 }));
-    assert.equal((await lookup.readStatus()).disputed, 0);
-  }
 });
 
 test("an older audit version invalidates completed coverage and rechecks preserved historical progress", async () => {
@@ -619,15 +511,9 @@ test("an alarm restarts incomplete coverage from an older audit version", async 
   });
   stored.set("games/7", { id: "7", state: "final", innings: [] });
   const Store = createSeasonStore({
+    ...LEAGUE,
     release: "current-writer",
     identity: identityPolicy,
-    createLoadSnapshot: () => async () => ({ season: 2026 }),
-    loadCurrentSnapshot: async () => ({ season: 2026 }),
-    readUpdates: async () => null,
-    saveSnapshot: async () => {},
-    describeSnapshotStatus: () => ({}),
-    choosePollDelay: () => 60_000,
-    listNotifications: () => [],
   });
   const store = new Store(ctx, {}, { now: () => 0 });
   await store.alarm();
@@ -642,10 +528,6 @@ test("an alarm restarts incomplete coverage from an older audit version", async 
   assert.equal((await store.identities.readStatus()).checks.verified, true);
 });
 
-const readIdentityFixture = (app, file) =>
-  JSON.parse(
-    readFileSync(new URL(`../apps/${app}/tests/fixtures/${file}.json`, import.meta.url), "utf8"),
-  );
 const createEspnEvent = (id, gameNumber = undefined) => ({
   id,
   date: "2026-06-01T18:00:00Z",
@@ -660,98 +542,10 @@ const createEspnEvent = (id, gameNumber = undefined) => ({
   ],
 });
 
-const findIdentityTeam = (id) => ({ 1: "A", 2: "B" })[id] ?? null;
-
-test("WNBA snapshot identityRecords register ESPN mappings and unchanged batches reuse native discovery", async () => {
-  const fixture = readIdentityFixture("wnba", "2026-09-30-afternoon");
-  const snapshot = buildWnba(fixture.responses, {
-    season: fixture.season,
-    now: Date.parse(fixture.now),
-  });
-  const context = createDurableObjectContext();
-  const store = new WnbaStore(context.ctx, {}, { now: () => Date.parse(fixture.now) });
-  const game = {
-    id: "1022600001",
-    state: "pre",
-    start: "2026-06-01T18:00:00Z",
-    away: { team: "A" },
-    home: { team: "B" },
-  };
-  await store.docs.write("seasons/2026", { year: 2026, games: [game] });
-  const identityRecords = readIdentityGames(
-    [{ events: [createEspnEvent("event")] }],
-    findIdentityTeam,
-  );
-  const update = { ...snapshot, identityRecords };
-  const saved = await store.saveSeason(update);
-  assert.ok(saved.snapshot);
-  assert.equal(await store.identities.lookup.read("game", "espn", "event"), game.id);
-  const original = context.ctx.storage.list;
-  let nativeLists = 0;
-  let vendorReads = 0;
-  const read = store.identities.lookup.read;
-  store.identities.lookup.read = (...args) => {
-    vendorReads += 1;
-    return read(...args);
-  };
-  context.ctx.storage.list = async (options) => {
-    if (options.prefix === "identity:entity:wnba:game:") nativeLists += 1;
-    return original(options);
-  };
-  await store.saveSeason(update);
-  assert.equal(nativeLists, 0);
-  assert.equal(vendorReads, 0);
-});
-
-test("saved feed:networks months backfill ESPN mappings through restarts and reject bad events independently", async () => {
-  const { ctx, stored } = createDurableObjectContext();
-  stored.set("seasons/2026", {
-    year: 2026,
-    games: [
-      {
-        id: "1022600001",
-        state: "pre",
-        start: "2026-06-01T18:00:00Z",
-        away: { team: "ATL" },
-        home: { team: "NYL" },
-      },
-    ],
-  });
-  const event = createEspnEvent("event");
-  event.competitions[0].competitors = [
-    { id: "20", homeAway: "away" },
-    { id: "9", homeAway: "home" },
-  ];
-  stored.set("feed:networks:202606", {
-    edition: 1,
-    data: trimNetworkAnswer({
-      events: [
-        event,
-        { ...event, id: "", competitions: [{ ...event.competitions[0], gameNumber: 0 }] },
-      ],
-    }),
-  });
-  for (let iteration = 0; iteration < 40; iteration += 1) {
-    const store = new WnbaStore(ctx, {});
-    if ((await store.identities.readStatus()).backfill.complete) break;
-    await store.identities.backfill(store.docs);
-  }
-  const store = new WnbaStore(ctx, {});
-  assert.equal(await store.identities.lookup.read("game", "espn", "event"), "1022600001");
-  const status = await store.identities.readStatus();
-  assert.equal(status.backfill.complete, true);
-  assert.equal(status.errors, 1);
-  assert.equal(status.checks.verified, false);
-});
-
 test("identity failure preserves sports writes, season notifications and reminder verification", async () => {
-  const fixture = readIdentityFixture("wnba", "2026-09-30-afternoon");
-  const snapshot = buildWnba(fixture.responses, {
-    season: fixture.season,
-    now: Date.parse(fixture.now),
-  });
   const { ctx, stored } = createDurableObjectContext();
-  const store = new WnbaStore(ctx, {}, { now: () => Date.parse(fixture.now) });
+  const snapshot = await loadWnbaSeason(ctx.storage);
+  const store = new WnbaStore(ctx, {}, { now: () => AFTER_WNBA_SEASON });
   const notified = [];
   const reminders = [];
   store.notifyUpdates = async (before, after) => {
@@ -761,16 +555,9 @@ test("identity failure preserves sports writes, season notifications and reminde
     reminders.push(games);
   };
   const restore = interruptIdentityReads(ctx.storage);
-  const update = {
-    ...snapshot,
-    identityRecords: readIdentityGames(
-      [{ events: [createEspnEvent(""), createEspnEvent("bad-number", 0)] }],
-      findIdentityTeam,
-    ),
-  };
   let result;
   await assert.doesNotReject(async () => {
-    result = await store.saveSeason(update);
+    result = await store.saveSeason(snapshot);
   });
   assert.ok(result.snapshot);
   assert.ok(stored.get("seasons/2026"));
@@ -783,7 +570,7 @@ test("identity failure preserves sports writes, season notifications and reminde
 
 test("backfill records a failed document, advances past it, and never labels incomplete coverage verified", async () => {
   const { ctx, stored } = createDurableObjectContext();
-  stored.set("games/1022600001", { id: "1022600001", state: "final", period: 4 });
+  stored.set("games/1022600001", { id: "1022600001", season: 2026, state: "final", period: 4 });
   stored.set("seasons/2026", {
     year: 2026,
     games: [{ id: "1022600002", state: "pre", start: "2026-06-01T18:00:00Z" }],
@@ -812,7 +599,10 @@ test("backfill records a failed document, advances past it, and never labels inc
   assert.equal(status.backfill.complete, true);
   assert.ok(status.errors > 0);
   assert.equal(status.checks.verified, false);
-  assert.equal(await store.identities.lookup.read("game", "wnba", "1022600002"), "1022600002");
+  assert.equal(
+    await store.identities.lookup.read("game", wnbaIdentityPolicy.vendor, "1022600002"),
+    "1022600002",
+  );
   ctx.storage.transaction = transaction;
   await store.identities.backfill(store.docs);
   for (
@@ -823,45 +613,6 @@ test("backfill records a failed document, advances past it, and never labels inc
     await store.identities.backfill(store.docs);
   assert.equal((await store.identities.readStatus()).errors, 0);
   assert.equal((await store.identities.readStatus()).checks.verified, true);
-});
-
-test("ESPN fallback identities reach the ledger but never stored or served box scores or detail answers", async () => {
-  const { ctx, stored } = createDurableObjectContext();
-  const store = new WnbaStore(ctx, {});
-  const index = readPlayerIndex();
-  const fixture = readIdentityFixture("wnba", "2026-10-29-espn-box-scores");
-  const [id, { summary: original }] = Object.entries(fixture.games)[0];
-  const summary = structuredClone(original);
-  const athlete = summary.boxscore.players[0].statistics[0].athletes[0].athlete;
-  athlete.id = "espn-player";
-  athlete.jersey = "12";
-  athlete.dateOfBirth = "1995-01-02T00:00Z";
-  const box = describeEspnBoxScore(summary, { id, season: 2026, isCupFinal: false }, index);
-  const player =
-    box.away.players.find((row) => row.espnIdentity?.id === athlete.id) ??
-    box.home.players.find((row) => row.espnIdentity?.id === athlete.id);
-  assert.ok(player.id);
-  await store.docs.write("rosters/2026-" + box.away.team, {
-    season: 2026,
-    team: box.away.team,
-    players: [{ ...player, espnIdentity: undefined, number: "12", birthdate: "1995-01-02" }],
-  });
-  await store.docs.write("games/" + id, { boxScore: box });
-  await store
-    .createJobStorage("details")
-    .put("detail-answer:/box-score?id=" + id, { body: box, at: 1 });
-  assert.equal(await store.identities.lookup.read("player", "espn", athlete.id), String(player.id));
-  assert.ok(!JSON.stringify(stored.get("games/" + id)).includes("espnIdentity"));
-  assert.ok(
-    !JSON.stringify(stored.get("job:details:detail-answer:/box-score?id=" + id)).includes(
-      "espnIdentity",
-    ),
-  );
-  assert.ok(!(await (await store.readDoc("games/" + id)).text()).includes("espnIdentity"));
-  const restore = interruptIdentityReads(ctx.storage);
-  await store.docs.write("games/" + id, { boxScore: box });
-  assert.ok(!JSON.stringify(stored.get("games/" + id)).includes("espnIdentity"));
-  restore();
 });
 
 test("unchanged raw documents publish nothing after stored fact expansion for both actual stores", async () => {
@@ -888,7 +639,6 @@ test("unchanged raw documents publish nothing after stored fact expansion for bo
 test("network trimming retains real doubleheader evidence and MLB missing dates omit season", () => {
   const trimmed = trimNetworkAnswer({ events: [createEspnEvent("event", 2)] });
   assert.equal(trimmed.events[0].competitions[0].gameNumber, 2);
-  assert.equal(readIdentityGames([trimmed], findIdentityTeam).records[0].gameNumber, 2);
   assert.ok(!Object.hasOwn(normalizeMlbGame({ gamePk: 1 }), "season"));
   assert.ok(!Object.hasOwn(normalizeMlbGame({ gamePk: 1, officialDate: "" }), "season"));
 });
@@ -913,30 +663,9 @@ test("completed coverage requires zero missing entries, facts and competing mapp
   assert.equal((await store.identities.readStatus()).checks.verified, true);
 });
 
-test("narrowing candidate games still checks contradictory facts on an established association", async () => {
-  const { ctx } = createDurableObjectContext();
-  const store = new WnbaStore(ctx, {});
-  await store.docs.write("seasons/2026", {
-    year: 2026,
-    games: [
-      {
-        id: "1022600001",
-        state: "pre",
-        start: "2026-06-01T18:00:00Z",
-        away: { team: "A" },
-        home: { team: "B" },
-      },
-    ],
-  });
-  await store.identities.saveVendorGames([createGame("event")]);
-  await store.identities.saveVendorGames([createGame("event", { home: "C" })]);
-  assert.equal(await store.identities.lookup.read("game", "espn", "event"), "1022600001");
-  assert.equal((await store.identities.readStatus()).disputed, 1);
-});
-
 test("a recovered cached-detail identity write clears only its failure and permits coverage verification", async () => {
-  const { ctx, stored } = createDurableObjectContext();
-  const store = new WnbaStore(ctx, {});
+  const { ctx } = createDurableObjectContext();
+  const store = new LeagueStore(ctx, {});
   const key = "detail-answer:/player?id=44&season=2026";
   const value = { at: 1, body: { id: "44", firstName: "Alex", lastName: "Jones", season: 2026 } };
   const restore = interruptIdentityReads(ctx.storage);
@@ -952,30 +681,6 @@ test("a recovered cached-detail identity write clears only its failure and permi
   )
     await store.identities.backfill(store.docs);
   assert.equal((await store.identities.readStatus()).checks.verified, true);
-  stored.set("identity:backfill", { version: IDENTITY_AUDIT_VERSION, complete: true });
-  await store.docs.write("games/1022600001", {
-    boxScore: { id: "1022600001", away: { players: [{ id: 44, espnIdentity: { id: "" } }] } },
-  });
-  assert.equal((await store.identities.readStatus()).errors, 1);
-  assert.equal((await store.identities.readStatus()).checks.verified, false);
-});
-
-test("rejected cached records keep health uncertain without restarting completed backfill", async () => {
-  const { ctx, stored } = createDurableObjectContext();
-  stored.set("feed:networks:202606", { data: { events: [createEspnEvent("")] } });
-  const store = new WnbaStore(ctx, {});
-  for (
-    let iteration = 0;
-    iteration < 40 && !(await store.identities.readStatus()).backfill.complete;
-    iteration += 1
-  )
-    await store.identities.backfill(store.docs);
-  const progress = structuredClone(stored.get("identity:backfill"));
-  assert.equal((await store.identities.readStatus()).errors, 1);
-  for (let iteration = 0; iteration < 3; iteration += 1)
-    await store.identities.backfill(store.docs);
-  assert.deepEqual(stored.get("identity:backfill"), progress);
-  assert.equal((await store.identities.readStatus()).checks.verified, false);
 });
 
 test("backfill recovers a live cached-detail failure under the same physical source key", async () => {
@@ -998,18 +703,25 @@ test("backfill recovers a live cached-detail failure under the same physical sou
   assert.equal((await store.identities.readStatus()).checks.verified, true);
 });
 
-test("cached-detail rejections are per answer and eviction or document deletion clears only its errors", async () => {
+test("cached-detail failures are per answer and eviction or document deletion clears only its errors", async () => {
   const { ctx } = createDurableObjectContext();
-  const store = new WnbaStore(ctx, {});
+  const store = new LeagueStore(ctx, {});
   const answers = store.createJobStorage("details");
-  const bad = { at: 1, body: { season: 2026, players: [{ id: 44, espnIdentity: { id: "" } }] } };
-  await answers.put("detail-answer:/roster?season=2026&team=ATL", bad);
+  const players = [{ id: "44", firstName: "Alex", lastName: "Jones" }];
+  const failAnswer = interruptIdentityReads(ctx.storage);
+  await answers.put("detail-answer:/roster?season=2026&team=ATL", {
+    at: 1,
+    body: { season: 2026, players },
+  });
+  failAnswer();
   await answers.put("detail-answer:/roster?season=2026&team=NYL", {
     at: 1,
     body: { season: 2026, players: [] },
   });
   assert.equal((await store.identities.readStatus()).errors, 1);
-  await store.docs.write("games/1022600001", { id: "1022600001", players: bad.body.players });
+  const failGame = interruptIdentityReads(ctx.storage);
+  await store.docs.write("games/1022600001", { id: "1022600001", players });
+  failGame();
   assert.equal((await store.identities.readStatus()).errors, 2);
   await answers.delete("detail-answer:/roster?season=2026&team=ATL");
   assert.equal((await store.identities.readStatus()).errors, 1);
@@ -1059,59 +771,7 @@ test("successful unchanged writes never put or delete identity-error keys", asyn
     return remove(key);
   };
   await store.docs.write("games/1022600001", document);
-  await store.identities.saveVendorGames([], 0);
   assert.deepEqual(mutations, []);
-});
-
-test("raw and retained ESPN game numbers normalize identically and WNBA unique games still link", async () => {
-  const game = {
-    id: "1022600001",
-    start: "2026-06-01T18:00:00Z",
-    state: "pre",
-    away: { team: "A" },
-    home: { team: "B" },
-  };
-  for (const gameNumber of [null, "2", 0, -1, 1.5, 2]) {
-    const { ctx } = createDurableObjectContext();
-    const store = new WnbaStore(ctx, {});
-    await store.docs.write("seasons/2026", { year: 2026, games: [game] });
-    const answer = { events: [createEspnEvent("event", gameNumber)] };
-    const live = readIdentityGames([answer], findIdentityTeam);
-    assert.equal(live.rejected, 0);
-    assert.equal(live.records.length, 1);
-    assert.deepEqual(live, readIdentityGames([trimNetworkAnswer(answer)], findIdentityTeam));
-    await store.identities.saveVendorGames(live.records, live.rejected);
-    assert.equal(await store.identities.lookup.read("game", "espn", "event"), game.id);
-    assert.equal(await store.identities.lookup.readVendorId("game", "espn", game.id), "event");
-  }
-});
-
-test("one stored candidate set keeps postponed identities, ledger mappings and ESPN events consistent", async () => {
-  const { ctx } = createDurableObjectContext();
-  const store = new WnbaStore(ctx, {});
-  const game = {
-    id: "1022600001",
-    start: "2026-06-01T18:00:00Z",
-    state: "pre",
-    away: { team: "A" },
-    home: { team: "B" },
-  };
-  const postponed = { ...game, id: "1022600002" };
-  await store.docs.write("seasons/2025", { year: 2025, games: [postponed] });
-  await store.docs.write("seasons/2026", { year: 2026, games: [game] });
-  const records = readIdentityGames([{ events: [createEspnEvent("event", 2)] }], findIdentityTeam);
-  await store.identities.saveVendorGames(records.records);
-  assert.equal(await store.identities.lookup.read("game", "espn", "event"), null);
-  assert.equal(await store.identities.lookup.readVendorId("game", "espn", game.id), null);
-  assert.equal((await store.identities.readStatus()).unmatched, 1);
-  await store.docs.write("seasons/2025", {
-    year: 2025,
-    games: [{ ...postponed, start: "2026-06-05T18:00:00Z" }],
-  });
-  await store.identities.saveVendorGames(records.records);
-  assert.equal(await store.identities.lookup.read("game", "espn", "event"), game.id);
-  assert.equal(await store.identities.lookup.readVendorId("game", "espn", game.id), "event");
-  assert.equal((await store.identities.readStatus()).unmatched, 0);
 });
 
 test("bounded recovery passes advance past persistent failures instead of starving later sources", async () => {
@@ -1155,12 +815,13 @@ test("bounded recovery passes advance past persistent failures instead of starvi
     );
   for (
     let iteration = 0;
-    iteration < 60 && !(await store.identities.lookup.read("player", "wnba", "25"));
+    iteration < 60 &&
+    !(await store.identities.lookup.read("player", wnbaIdentityPolicy.vendor, "25"));
     iteration += 1
   )
     await store.identities.backfill(store.docs);
-  assert.equal(await store.identities.lookup.read("player", "wnba", "25"), "25");
-  assert.equal(await store.identities.lookup.read("player", "wnba", "01"), null);
+  assert.equal(await store.identities.lookup.read("player", wnbaIdentityPolicy.vendor, "25"), "25");
+  assert.equal(await store.identities.lookup.read("player", wnbaIdentityPolicy.vendor, "01"), null);
   assert.equal((await store.identities.readStatus()).errors, 20);
 });
 
@@ -1266,70 +927,6 @@ test("WNBA legacy series facts use the page-safe series contract during storage 
     games: [{ id: "1042600201", state: "pre", start: "2026-10-01T18:00:00Z", series: "2-0" }],
   });
   assert.equal((await store.docs.read("schedules/2026")).games[0].round, 2);
-});
-
-test("actual feed-cache updates refresh their own rejection signal without reconciling before sports writes", async () => {
-  const { ctx } = createDurableObjectContext();
-  let feedStorage;
-  const Store = createSeasonStore({
-    identity: wnbaIdentityPolicy,
-    createLoadSnapshot: (storage) => {
-      feedStorage = storage;
-      return async () => ({ season: 2026 });
-    },
-    loadCurrentSnapshot: async () => ({ season: 2026 }),
-    readUpdates: async () => null,
-    saveSnapshot: async () => {},
-    describeSnapshotStatus: () => ({}),
-    choosePollDelay: () => 60000,
-    listNotifications: () => [],
-  });
-  const store = new Store(ctx, {});
-  store.createLoadSnapshot(async () => Response.error());
-  await feedStorage.put("networks:202606", { data: { events: [createEspnEvent("")] } });
-  assert.equal((await store.identities.readStatus()).errors, 1);
-  await feedStorage.put("networks:202606", { data: { events: [createEspnEvent("event")] } });
-  assert.equal((await store.identities.readStatus()).errors, 0);
-  assert.equal(await store.identities.lookup.read("game", "espn", "event"), null);
-  await feedStorage.put("networks:202606", { data: { events: [createEspnEvent("")] } });
-  await feedStorage.delete("networks:202606");
-  assert.equal((await store.identities.readStatus()).errors, 0);
-});
-
-test("live-only vendor failures await a fresh observation instead of restarting or being cleared by backfill", async () => {
-  const { ctx, stored } = createDurableObjectContext();
-  const store = new WnbaStore(ctx, {});
-  await store.docs.write("seasons/2026", {
-    year: 2026,
-    games: [
-      {
-        id: "1022600001",
-        start: "2026-06-01T18:00:00Z",
-        state: "pre",
-        away: { team: "A" },
-        home: { team: "B" },
-      },
-    ],
-  });
-  for (
-    let iteration = 0;
-    iteration < 40 && !(await store.identities.readStatus()).backfill.complete;
-    iteration += 1
-  )
-    await store.identities.backfill(store.docs);
-  const read = store.identities.lookup.read;
-  store.identities.lookup.read = async () => {
-    throw new Error("transient vendor lookup failure");
-  };
-  await store.identities.saveVendorGames([createGame("event")]);
-  assert.equal((await store.identities.readStatus()).errors, 1);
-  const progress = structuredClone(stored.get("identity:backfill"));
-  await store.identities.backfill(store.docs);
-  assert.deepEqual(stored.get("identity:backfill"), progress);
-  assert.equal((await store.identities.readStatus()).errors, 1);
-  store.identities.lookup.read = read;
-  await store.identities.saveVendorGames([createGame("event")]);
-  assert.equal((await store.identities.readStatus()).errors, 0);
 });
 
 test("a new game without season facts cannot inherit an older completed coverage result", async () => {
@@ -1440,17 +1037,42 @@ test("persistent physical-source failures back off full recovery scans up to one
   assert.equal((await store.identities.readStatus()).checks.verified, true);
 });
 
+test("a failed key that can't be cleared stays counted, and recovery backs off rather than stopping", async () => {
+  const { ctx, stored } = createDurableObjectContext();
+  const now = 0;
+  const store = new WnbaStore(ctx, {}, { now: () => now });
+  const source = "identity:entity:wnba:player:p_000000000044";
+  const failed = "identity:error:failed:" + encodeURIComponent(source);
+  stored.set(failed, 1);
+  stored.set("identity:backfill", { version: IDENTITY_AUDIT_VERSION, complete: true });
+  const transaction = ctx.storage.transaction;
+  ctx.storage.transaction = (callback) =>
+    transaction((inner) =>
+      callback({
+        ...inner,
+        get: async (key) => {
+          if (key === source) throw new Error("storage failure");
+          return inner.get(key);
+        },
+      }),
+    );
+  await store.identities.backfill(store.docs);
+  for (
+    let iteration = 0;
+    iteration < 40 && !(await store.identities.readStatus()).backfill.complete;
+    iteration += 1
+  )
+    await store.identities.backfill(store.docs);
+  ctx.storage.transaction = transaction;
+  assert.equal(stored.get(failed), 1);
+  assert.equal(stored.get("identity:backfill").retryAfter, now + 60_000);
+});
+
 test("policy-defined saved game facts survive writes during ledger outages", async () => {
   const { ctx } = createDurableObjectContext();
   const Store = createSeasonStore({
+    ...LEAGUE,
     identity: { ...identityPolicy, gameFactFields: [...identityPolicy.gameFactFields, "format"] },
-    createLoadSnapshot: () => async () => ({ season: 2026 }),
-    loadCurrentSnapshot: async () => ({ season: 2026 }),
-    readUpdates: async () => null,
-    saveSnapshot: async () => {},
-    describeSnapshotStatus: () => ({}),
-    choosePollDelay: () => 60000,
-    listNotifications: () => [],
   });
   const store = new Store(ctx, {});
   await store.docs.write("games/7", { id: "7", season: 2026, format: "extra", state: "final" });
@@ -1488,46 +1110,6 @@ test("mapping audit counts forward and reverse breaks once without a growing che
     assert.equal((await store.identities.readStatus()).checks.competingMappings, 1, breakage);
     assert.equal(Object.hasOwn(stored.get("identity:backfill"), "conflictKeys"), false);
   }
-});
-
-test("WNBA new ESPN links wait for ledger recovery while established ESPN associations survive", async () => {
-  const fixture = readIdentityFixture("wnba", "2026-09-30-afternoon");
-  const snapshot = buildWnba(fixture.responses, {
-    season: fixture.season,
-    now: Date.parse(fixture.now),
-  });
-  const game = snapshot.games[0];
-  const { ctx } = createDurableObjectContext();
-  const store = new WnbaStore(ctx, {});
-  const previousId = "1022500001";
-  const previousGame = { season: 2025, away: "A", home: "B", start: "2025-06-01T18:00:00Z" };
-  await saveGameAssociations(
-    store.identities.lookup,
-    ["wnba", "espn"].map((vendor) => ({
-      internalId: previousId,
-      vendor,
-      vendorId: vendor === "espn" ? "old-event" : previousId,
-      game: previousGame,
-    })),
-  );
-  const readEspnEvent = (/** @type {string} */ id) =>
-    store.identities.lookup.readVendorId("game", "espn", id);
-  const update = {
-    ...snapshot,
-    identityRecords: {
-      records: [{ id: "new-event", away: game.away.team, home: game.home.team, start: game.start }],
-      rejected: 0,
-    },
-  };
-  const restore = interruptIdentityReads(ctx.storage);
-  assert.ok((await store.saveSeason(update)).snapshot);
-  assert.ok(await store.docs.read("seasons/2026"));
-  restore();
-  assert.equal(await readEspnEvent(game.id), undefined);
-  assert.equal(await readEspnEvent(previousId), "old-event");
-  assert.ok((await store.saveSeason(update)).snapshot);
-  assert.equal(await readEspnEvent(game.id), "new-event");
-  assert.equal(await readEspnEvent(previousId), "old-event");
 });
 
 test("a seasonless game arriving during an active audit invalidates its generation through completion", async () => {
@@ -1640,7 +1222,7 @@ test("a superseded coverage revision cannot verify when its in-flight pass finis
   assert.ok((await store.identities.readStatus()).checks.missingFacts > 0);
 });
 
-test("a reader's ID resolves through an eligible association, and a vendor is asked only by the ID it names the record by", async () => {
+test("a reader's ID resolves through an eligible association, and a vendor's ID for a record only through an eligible one", async () => {
   const { ctx } = createDurableObjectContext();
   const lookup = createIdentityLookup(ctx.storage, "mlb");
   const facts = createGame("g_5f2a9c41d07e", { gameNumber: 1 });
@@ -1656,21 +1238,21 @@ test("a reader's ID resolves through an eligible association, and a vendor is as
   assert.equal(await ids.resolve("game", "777"), "g_5f2a9c41d07e");
   assert.equal(await ids.resolve("game", "g_5f2a9c41d07e"), "g_5f2a9c41d07e");
   assert.equal(await ids.resolve("game", "unknown"), "unknown");
-  assert.equal(await ids.nameLeagueId("game", "g_5f2a9c41d07e"), "777");
-  assert.equal(await ids.nameLeagueId("game", "unknown"), "unknown");
-  assert.equal(await ids.nameLeagueId("game", "g_7c3e9b2a4f18"), null);
 
-  const match = (record) =>
-    reconcileIdentities(lookup, {
-      type: "game",
-      vendor: "espn",
-      natives: [{ ...facts, id: "g_5f2a9c41d07e" }],
-      records: [record],
-    });
-  await match(createGame("event", { gameNumber: 1 }));
+  const match = (internalId) =>
+    lookup.save([
+      {
+        type: "game",
+        vendor: "espn",
+        vendorId: "event",
+        internalId,
+        evidence: { method: "game-number" },
+      },
+    ]);
+  await match("g_5f2a9c41d07e");
   assert.equal(await lookup.resolve("game", "espn", "event"), "g_5f2a9c41d07e");
   assert.equal(await lookup.readVendorId("game", "espn", "g_5f2a9c41d07e"), "event");
-  await match(createGame("event", { gameNumber: 2 }));
+  await match("g_7c3e9b2a4f18");
   assert.equal((await lookup.readStatus()).disputed, 1);
   assert.equal(await lookup.resolve("game", "espn", "event"), null);
   assert.equal(await lookup.readVendorId("game", "espn", "g_5f2a9c41d07e"), null);
@@ -1692,27 +1274,6 @@ test("a record's ID is a vendor's number or a minted ID of its type, never a sto
   assert.ok(!isMintedId("game", "1022600001"));
 });
 
-test("no league is asked by a minted ID, with or without a ledger", async () => {
-  const { ctx } = createDurableObjectContext();
-  const ids = createRecordIds(createIdentityLookup(ctx.storage, "mlb"), "league");
-  for (const recordIds of [ids, LEAGUE_RECORD_IDS]) {
-    assert.equal(await recordIds.nameLeagueId("game", "g_0123456789ab"), null);
-    assert.equal(await recordIds.nameLeagueId("player", "p_0123456789ab"), null);
-    assert.equal(await recordIds.nameLeagueId("game", "777"), "777");
-  }
-});
-
-test("a store on the league's IDs asks the league by a record's own ID, whatever its association's state", async () => {
-  const { ctx } = createDurableObjectContext();
-  const lookup = createIdentityLookup(ctx.storage, "mlb");
-  await lookup.save([createNative("game", "777", createGame("777"))]);
-  await ctx.storage.put("identity:problem:identity:vendor:league:mlb:game:777", {
-    state: "disputed",
-  });
-  assert.equal(await lookup.readEligible("game", "league", "777"), null);
-  assert.equal(await createRecordIds(lookup, "league").nameLeagueId("game", "777"), "777");
-});
-
 /**
  * A WNBA store whose ledger keeps a game under a minted ID, beside the league's ID for it.
  * @param {string} leagueId
@@ -1721,14 +1282,8 @@ test("a store on the league's IDs asks the league by a record's own ID, whatever
 async function createMintedStore(leagueId, mintedId) {
   const { ctx } = createDurableObjectContext();
   const Store = createSeasonStore({
+    ...LEAGUE,
     identity: wnbaIdentityPolicy,
-    createLoadSnapshot: () => async () => ({ season: 2026 }),
-    loadCurrentSnapshot: async () => ({ season: 2026 }),
-    readUpdates: async () => null,
-    saveSnapshot: async () => {},
-    describeSnapshotStatus: () => ({}),
-    choosePollDelay: () => 60000,
-    listNotifications: () => [],
   });
   const store = new Store(ctx, {});
   await store.identities.lookup.save([

@@ -1,46 +1,24 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { buildSnapshot, choosePollDelay, readEspnSeason } from "../worker/src/adapters/nba.js";
-import { readStandings } from "../worker/src/adapters/espn-season.js";
-import { SEASON } from "./espn-fake.js";
+import { nba } from "../worker/src/espn-season.js";
+import {
+  GAME_IDS,
+  SEASON,
+  buildSeason,
+  nameGameId,
+  readStandings,
+  rewindSeason,
+} from "./espn-fake.js";
+
+const { choosePollDelay } = nba;
 
 const MONTHS = Object.values(SEASON.months);
 const EVENTS = MONTHS.flatMap((month) => month.events);
 const FINALS = ["401859963", "401859964", "401859965", "401859966", "401859967"];
 const AFTER_FINALS_OPENER = Date.parse("2026-06-05T12:00Z");
 
-/** @param {string} espnId */
-const nameGameId = (espnId) => `game-${espnId}`;
-const GAME_IDS = new Map(EVENTS.map((event) => [event.id, nameGameId(event.id)]));
-
-/** @param {any} event */
-function rewindEvent(event) {
-  const competition = event.competitions[0];
-  competition.status = { period: 0, type: { state: "pre", completed: false, shortDetail: "" } };
-  for (const side of competition.competitors) delete side.score;
-}
-
-// The season as ESPN's months had it at `now`, each game after it yet to start.
 /** @param {number} now */
-function rewindMonths(now) {
-  const months = structuredClone(MONTHS);
-  for (const event of months.flatMap((month) => month.events))
-    if (Date.parse(event.date) > now) rewindEvent(event);
-  return months;
-}
-
-/**
- * @param {{ months?: any[], days?: any[], standings?: { conferences: any } | null }} [reads]
- * @param {Partial<Parameters<typeof buildSnapshot>[1]>} [options]
- */
-const buildSeason = (
-  { months = MONTHS, days = [], standings = SEASON.standings } = {},
-  options = {},
-) =>
-  buildSnapshot(
-    { espn: readEspnSeason(months, days), standings },
-    { season: 2025, gameIds: GAME_IDS, now: Date.parse("2026-12-16T12:00Z"), ...options },
-  );
+const rewindMonths = (now) => Object.values(rewindSeason(now));
 
 /** @param {any[]} series */
 const describeSeries = (series) =>

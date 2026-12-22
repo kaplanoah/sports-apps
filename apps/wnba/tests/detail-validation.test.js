@@ -1,194 +1,203 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { readFileSync } from "node:fs";
-import { LEAGUE_STORE_IDS } from "../../../shared/worker/basketball-season.js";
+import { readEspnPlayerStats, readEspnRoster } from "../../../shared/worker/espn-adapter.js";
 import { describeRoster } from "../worker/src/adapters/roster.js";
 import {
-  describeSeasonPlayers,
+  describeGameLogs,
+  describePlayerNumbers,
   describeRanks,
-  validatePlayerFeed,
   describeRegularSeason,
+  describeTotals,
 } from "../worker/src/adapters/player.js";
 import { readPerGame } from "../worker/src/season-averages.js";
-import { joinGameLogs } from "./player-fixtures.js";
+import { ESPN_ROSTERS, ESPN_TOTALS, describeStoredFinal } from "./player-fixtures.js";
 
-const PLAYERS = JSON.parse(
-  readFileSync(`${import.meta.dirname}/fixtures/2026-10-06-players.json`, "utf8"),
-);
-const ROSTERS = JSON.parse(
-  readFileSync(`${import.meta.dirname}/fixtures/2026-10-13-every-roster.json`, "utf8"),
-);
-const NOW = Date.parse(ROSTERS.recordedAt);
-const readAnswers = () => ({
-  totals: structuredClone(PLAYERS.totals[2026]),
-  regularGames: structuredClone(joinGameLogs(PLAYERS.gameLogs, 2026, "Regular Season")),
-  playoffGames: structuredClone(joinGameLogs(PLAYERS.gameLogs, 2026, "Playoffs")),
-  teamRegularGames: structuredClone(PLAYERS.teamGames["2026:Regular Season"]),
-  teamPlayoffGames: structuredClone(PLAYERS.teamGames["2026:Playoffs"]),
-});
+const NOW = Date.parse(ESPN_ROSTERS.recordedAt);
+const OPTIONAL_COLUMNS = ["STL", "BLK", "TOV", "FGM", "FGA", "FG3M", "FG3A", "FTM", "FTA"];
 
-function corruptColumn(answer, column, value) {
-  const table = answer.resultSets[0];
-  table.rowSet[0][table.headers.indexOf(column)] = value;
+/** @param {unknown} error */
+const rethrow = (error) => {
+  throw error;
+};
+
+/**
+ * A team's roster read as the store reads it, each player under her ESPN id.
+ * @param {string} team
+ * @param {any} answer ESPN's roster
+ * @param {Partial<Parameters<typeof describeRoster>[0]>} [changes]
+ */
+function readRoster(team, answer, changes = {}) {
+  const espnRoster = readEspnRoster(answer);
+  return describeRoster({
+    team,
+    season: 2026,
+    espnRoster,
+    ids: new Map(espnRoster.players.map((player) => [player.id, player.id])),
+    debuts: new Map(),
+    played: new Set(),
+    outPlayers: [],
+    now: NOW,
+    kept: null,
+    onPlayerFailure: rethrow,
+    ...changes,
+  });
 }
 
-test("all recorded WNBA rosters validate and malformed identities and nested facts fail", () => {
-  for (const [key, leagueRoster] of Object.entries(ROSTERS.rosters)) {
+/** @param {string} team */
+const copyRoster = (team) => structuredClone(ESPN_ROSTERS.rosters[`${team}:2026`]);
+
+const copyTotals = () => structuredClone(ESPN_TOTALS.totals[2026]);
+
+/**
+ * Sets one of the first player's values in a copy of ESPN's statistics.
+ * @param {any} answer
+ * @param {string} category
+ * @param {string} name
+ * @param {unknown} value
+ */
+function setStat(answer, category, name, value) {
+  const place = answer.categories.find((each) => each.name === category).names.indexOf(name);
+  answer.athletes[0].categories.find((each) => each.name === category).values[place] = value;
+}
+
+/** Every 2026 player's totals as the store keeps them. */
+const listTotals = () => readEspnPlayerStats(copyTotals()).players.map(describeTotals);
+
+test("every recorded ESPN roster validates, and malformed identities and nested facts fail", () => {
+  let players = 0;
+  for (const [key, answer] of Object.entries(ESPN_ROSTERS.rosters)) {
     const team = key.split(":")[0];
-    assert.ok(
-      describeRoster({
-        ids: LEAGUE_STORE_IDS,
-        onPlayerFailure: (error) => {
-          throw error;
-        },
-        team,
-        season: 2026,
-        leagueRoster,
-        playerList: ROSTERS.playerList,
-        outPlayers: [],
-        now: NOW,
-      }).players.length,
-    );
+    const roster = readRoster(team, answer);
+    assert.equal(roster.players.length, answer.athletes.length);
+    players += roster.players.length;
   }
-  const leagueRoster = structuredClone(ROSTERS.rosters["NYL:2026"]);
-  corruptColumn(leagueRoster, "PLAYER_ID", "invalid");
-  const parts = {
-    ids: LEAGUE_STORE_IDS,
-    onPlayerFailure: (error) => {
-      throw error;
-    },
-    team: "NYL",
-    season: 2026,
-    leagueRoster,
-    playerList: ROSTERS.playerList,
-    outPlayers: [],
-    now: NOW,
-  };
-  assert.throws(() => describeRoster(parts), /Invalid sports data/);
-  const valid = { ...parts, leagueRoster: ROSTERS.rosters["NYL:2026"] };
+  assert.ok(players > 150);
 
-  assert.throws(() => describeRoster({ ...valid, leagueRoster: {} }), /Invalid sports table/);
-  const empty = structuredClone(valid.leagueRoster);
-  empty.resultSets[0].rowSet = [];
+  for (const [field, value] of /** @type {[string, unknown][]} */ ([
+    ["id", "invalid"],
+    ["firstName", ""],
+    ["height", -70],
+    ["dateOfBirth", "someday"],
+    ["experience", { years: -1 }],
+  ])) {
+    const answer = copyRoster("NYL");
+    answer.athletes[0][field] = value;
+    assert.throws(() => readRoster("NYL", answer), /Invalid sports data/, field);
+  }
+  assert.throws(() => readRoster("NYL", {}), /Invalid sports data/);
   assert.throws(
-    () => describeRoster({ ...valid, leagueRoster: empty, season: Infinity }),
+    () => readRoster("NYL", copyRoster("NYL"), { ids: new Map([["2998928", "invalid"]]) }),
     /Invalid sports data/,
   );
-  assert.deepEqual(describeRoster({ ...valid, leagueRoster: empty }).players, []);
-});
-
-test("recorded WNBA player numbers reject malformed counts, identities and nested games", () => {
-  assert.ok(describeSeasonPlayers(readAnswers(), LEAGUE_STORE_IDS).players.size > 200);
-  for (const [feed, column, value] of [
-    ["totals", "GP", -1],
-    ["totals", "PTS", Infinity],
-    ["totals", "PLAYER_ID", null],
-    ["regularGames", "REB", 1.5],
-    ["playoffGames", "GAME_ID", ""],
-    ["teamPlayoffGames", "PTS", -1],
-    ["teamRegularGames", "TEAM_ID", 0],
-  ]) {
-    const answers = readAnswers();
-    corruptColumn(answers[feed], column, value);
-    assert.throws(() => describeSeasonPlayers(answers, LEAGUE_STORE_IDS), /Invalid sports data/);
-  }
-  const nameless = readAnswers();
-  for (const answer of [nameless.regularGames, nameless.playoffGames])
-    answer.resultSets[0].rowSet = [];
-  corruptColumn(nameless.totals, "PLAYER_NAME", " ");
-  assert.throws(() => describeSeasonPlayers(nameless, LEAGUE_STORE_IDS), /Invalid sports data/);
-  const malformed = readAnswers();
-  malformed.totals.resultSets[0].rowSet[0].pop();
-  assert.throws(() => describeSeasonPlayers(malformed, LEAGUE_STORE_IDS), /Invalid sports/);
-});
-
-test("rank construction validates every row before qualification can hide a malformed value", () => {
-  const answers = readAnswers();
-  assert.ok(describeRanks(answers.totals, answers.teamRegularGames).values.points.length);
-  corruptColumn(answers.totals, "FGM", -1);
   assert.throws(
-    () => describeRanks(answers.totals, answers.teamRegularGames),
+    () => readRoster("NYL", copyRoster("NYL"), { season: Infinity }),
     /Invalid sports data/,
   );
-  const empty = readAnswers();
-  for (const answer of Object.values(empty))
-    for (const table of answer.resultSets) table.rowSet = [];
-  assert.equal(describeSeasonPlayers(empty, LEAGUE_STORE_IDS).players.size, 0);
-  assert.equal(describeRanks(empty.totals, empty.teamRegularGames).seasonGames, 0);
-  assert.throws(() => validatePlayerFeed({}, "PlayerGameLogs"), /Invalid sports table/);
+  const empty = { ...copyRoster("NYL"), athletes: [] };
+  assert.deepEqual(readRoster("NYL", empty).players, []);
 });
 
-test("WNBA records allow mononyms and null optional columns without checking unused all-time names", () => {
-  const answers = readAnswers();
-  corruptColumn(answers.totals, "PLAYER_NAME", "Mononym");
-  for (const column of ["STL", "BLK", "FGM", "FGA", "FG3M", "FG3A", "FTM", "FTA"])
-    corruptColumn(answers.totals, column, null);
-  const totalsTable = answers.totals.resultSets[0];
-  const playerId = totalsTable.rowSet[0][totalsTable.headers.indexOf("PLAYER_ID")];
-  for (const feed of [answers.regularGames, answers.playoffGames]) {
-    const table = feed.resultSets[0];
-    const idColumn = table.headers.indexOf("PLAYER_ID");
-    table.rowSet = table.rowSet.filter((row) => row[idColumn] !== playerId);
+test("recorded ESPN statistics reject malformed counts and identities", () => {
+  assert.ok(listTotals().length > 200);
+  for (const [category, name, value] of /** @type {[string, string, unknown][]} */ ([
+    ["general", "gamesPlayed", -1],
+    ["offensive", "points", Infinity],
+    ["offensive", "avgFieldGoalsMade", 99],
+    ["defensive", "avgSteals", "many"],
+  ])) {
+    const answer = copyTotals();
+    setStat(answer, category, name, value);
+    assert.throws(() => readEspnPlayerStats(answer), /Invalid sports data/, name);
   }
-  const seasonPlayers = describeSeasonPlayers(answers, LEAGUE_STORE_IDS);
-  const numbers = seasonPlayers.players.get(String(playerId));
+  const unnamed = copyTotals();
+  delete unnamed.athletes[0].athlete.id;
+  assert.throws(() => readEspnPlayerStats(unnamed), /Invalid sports data/);
+  const unlisted = copyTotals();
+  unlisted.categories = unlisted.categories.filter((each) => each.name !== "defensive");
+  assert.throws(() => readEspnPlayerStats(unlisted), /Invalid sports data/);
+  assert.throws(() => readEspnPlayerStats({}), /Invalid sports data/);
+});
+
+test("a malformed player fails the statistics before the rule for ranks can leave her out", () => {
+  assert.ok(describeRanks(listTotals(), 44).values.points.length);
+  const answer = copyTotals();
+  const benched = answer.athletes.findIndex((entry) => entry.categories[0].values[0] < 5);
+  answer.athletes.unshift(...answer.athletes.splice(benched, 1));
+  setStat(answer, "offensive", "avgFieldGoalsMade", -1);
+  assert.throws(() => readEspnPlayerStats(answer), /Invalid sports data/);
+  const none = describeRanks([], 0);
+  assert.equal(none.seasonGames, 0);
+  assert.ok(Object.values(none.values).every((values) => values.length === 0));
+});
+
+test("a player ESPN's statistics give no first or last name takes them from her one name, so her numbers save", () => {
+  const answer = copyTotals();
+  Object.assign(answer.athletes[0].athlete, { firstName: "", displayName: "  Breanna  Stewart " });
+  delete answer.athletes[0].athlete.lastName;
+  const [player] = readEspnPlayerStats(answer).players;
+  assert.deepEqual([player.firstName, player.lastName], ["Breanna", "Stewart"]);
+  const numbers = describePlayerNumbers({
+    name: { firstName: player.firstName, lastName: player.lastName },
+    totals: describeTotals(player),
+    log: null,
+  });
+  assert.deepEqual(numbers.name, { firstName: "Breanna", lastName: "Stewart" });
+
+  const nameless = copyTotals();
+  Object.assign(nameless.athletes[0].athlete, { firstName: " ", lastName: "", displayName: " " });
+  assert.throws(() => readEspnPlayerStats(nameless), /Invalid sports data/);
+});
+
+test("WNBA records allow mononyms and totals kept without optional columns", () => {
+  const answer = copyTotals();
+  Object.assign(answer.athletes[0].athlete, { firstName: "Mononym", displayName: "Mononym" });
+  delete answer.athletes[0].athlete.lastName;
+  const [player] = readEspnPlayerStats(answer).players;
+  assert.deepEqual([player.firstName, player.lastName], ["Mononym", ""]);
+  const numbers = describePlayerNumbers({
+    name: { firstName: player.firstName, lastName: player.lastName },
+    totals: describeTotals(player),
+    log: null,
+  });
   assert.deepEqual(numbers.name, { firstName: "Mononym", lastName: "" });
-  for (const key of ["STL", "BLK", "FGM", "FGA", "FG3M", "FG3A", "FTM", "FTA"])
-    assert.equal(numbers.totals[key], null);
-  const regular = describeRegularSeason(
-    numbers.totals,
-    describeRanks(answers.totals, answers.teamRegularGames),
-  );
-  assert.equal(readPerGame("STL")({ GP: numbers.totals.GP, STL: numbers.totals.STL }), null);
-  assert.equal(readPerGame("BLK")({ GP: numbers.totals.GP, BLK: numbers.totals.BLK }), null);
+
+  const kept = {
+    ...numbers.totals,
+    ...Object.fromEntries(OPTIONAL_COLUMNS.map((key) => [key, null])),
+  };
+  const totals = describePlayerNumbers({ name: numbers.name, totals: kept, log: null }).totals;
+  for (const key of OPTIONAL_COLUMNS) assert.equal(totals[key], null);
+  assert.equal(readPerGame("STL")({ GP: totals.GP, STL: totals.STL }), null);
+  assert.equal(readPerGame("BLK")({ GP: totals.GP, BLK: totals.BLK }), null);
+  const regular = describeRegularSeason(totals, describeRanks(listTotals(), 44));
   assert.equal(
-    regular.stats.some((stat) => stat.key === "steals" || stat.key === "blocks"),
+    regular?.stats.some((stat) => ["steals", "blocks", "turnovers"].includes(stat.key)),
     false,
   );
-  const leagueRoster = structuredClone(ROSTERS.rosters["NYL:2026"]);
-  const playerList = structuredClone(ROSTERS.playerList);
-  const table = playerList.resultSets[0];
-  const id =
-    leagueRoster.resultSets[0].rowSet[0][leagueRoster.resultSets[0].headers.indexOf("PLAYER_ID")];
-  const used = table.rowSet.find((row) => row[table.headers.indexOf("PERSON_ID")] === id);
-  used[table.headers.indexOf("PLAYER_FIRST_NAME")] = "Mononym";
-  used[table.headers.indexOf("PLAYER_LAST_NAME")] = "";
-  used[table.headers.indexOf("FROM_YEAR")] = "0";
-  corruptColumn(leagueRoster, "PLAYER", null);
-  const unused = [...used];
-  unused[table.headers.indexOf("PERSON_ID")] = 999999999;
-  unused[table.headers.indexOf("PLAYER_FIRST_NAME")] = null;
-  unused[table.headers.indexOf("FROM_YEAR")] = "bad";
-  table.rowSet.push(unused);
-  const roster = describeRoster({
-    ids: LEAGUE_STORE_IDS,
-    onPlayerFailure: (error) => {
-      throw error;
-    },
-    team: "NYL",
-    season: 2026,
-    leagueRoster,
-    playerList,
-    outPlayers: [],
-    now: NOW,
+});
+
+test("game logs leave out a malformed box score and reject a malformed line", () => {
+  const { game, boxScore } = describeStoredFinal({
+    id: "1022600101",
+    start: "2026-06-10T23:30:00Z",
+    away: { team: "NYL", score: 80, players: [{ id: "2998928", points: 25 }] },
+    home: { team: "IND", score: 77 },
   });
-  assert.equal(roster.players[0].firstName, "Mononym");
-  assert.equal(roster.players[0].lastName, "");
-  assert.equal(roster.players[0].debut, null);
-  used[table.headers.indexOf("PLAYER_FIRST_NAME")] = "";
-  used[table.headers.indexOf("PLAYER_LAST_NAME")] = "Mononym";
-  const reversed = describeRoster({
-    ids: LEAGUE_STORE_IDS,
-    onPlayerFailure: (error) => {
-      throw error;
-    },
-    team: "NYL",
-    season: 2026,
-    leagueRoster,
-    playerList,
-    outPlayers: [],
-    now: NOW,
-  });
-  assert.equal(reversed.players[0].firstName, "");
-  assert.equal(reversed.players[0].lastName, "Mononym");
+  const whole = describeGameLogs([game], new Map([[game.id, boxScore]]));
+  assert.equal(whole.isWhole, true);
+  assert.equal(whole.logs.get("2998928")?.regularGames[0].points, 25);
+
+  const garbled = structuredClone(boxScore);
+  garbled.away.players[0].rebounds = -1;
+  const partial = describeGameLogs([game], new Map([[game.id, garbled]]));
+  assert.equal(partial.isWhole, false);
+  assert.equal(partial.logs.size, 0);
+
+  const log = structuredClone(/** @type {any} */ (whole.logs.get("2998928")));
+  log.regularGames[0].points = 2.5;
+  const totals = listTotals()[0];
+  assert.throws(
+    () => describePlayerNumbers({ name: log.name, totals, log }),
+    /Invalid sports data/,
+  );
 });

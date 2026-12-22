@@ -1,7 +1,7 @@
 import { GAME_ID } from "./adapters/mlb.js";
 import { fetchHighlights, nameHighlightsKey } from "./adapters/highlights.js";
 import { describeError, respondError, respondJson } from "../../../../shared/worker/responses.js";
-import { readSeasonDocs } from "../../../../shared/worker/store-reads.js";
+import { readAskedSeason, readSeasonDocs } from "../../../../shared/worker/store-reads.js";
 import { SEASON_PARAM } from "./mlb.js";
 /** @typedef {import("../../../../shared/worker/store-reads.js").ReadDoc} ReadDoc */
 
@@ -15,12 +15,12 @@ export function createHighlightsServer({ fetchImpl = (input, init) => fetch(inpu
     if (!GAME_ID.test(id))
       return respondError(400, "invalid_argument", "id must be an MLB game id");
     try {
-      const season = SEASON_PARAM.readNamedSeason(url.searchParams);
-      if (season === null) return respondError(400, "invalid_argument", SEASON_PARAM.rule);
+      const asked = await readAskedSeason(SEASON_PARAM, url.searchParams, readDoc);
+      if (asked instanceof Response) return asked;
       const {
         docs: [kept],
         unavailable,
-      } = await readSeasonDocs(readDoc, season, [nameHighlightsKey(id)]);
+      } = await readSeasonDocs(readDoc, asked, [nameHighlightsKey(id)]);
       if (unavailable) return unavailable;
       return respondJson(kept ?? (await fetchHighlights(fetchImpl, id)));
     } catch (error) {

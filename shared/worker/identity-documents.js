@@ -1,39 +1,36 @@
 // Additive facts and identity registration for stored sports documents.
 import { isStoreDocumentPath } from "../page/store-path.js";
 import { isSameJson } from "../page/compare.js";
+import { isPlainObject } from "../page/json-shape.js";
 import {
   createIdentityLookup,
   createRecordIds,
-  IdentityFactsChanged,
-  nameIdentityEntityPrefix,
-  nameIdentityCandidateGroup,
-  isIdentityNativeCandidate,
   isIdentityEntityKey,
   isIdentityVendorKey,
-  IDENTITY_RETRY_PREFIX,
   IDENTITY_COVERAGE_KEY,
   IDENTITY_ERROR_PREFIX,
   IDENTITY_MIGRATION_KEY,
-  nameIdentityErrorKey,
   nameIdentityModeKey,
   saveIdentityError,
   saveIdentitySourceProblems,
-  readIdentitySourceRejections,
-  saveIdentitySourceRejections,
 } from "./identity.js";
 import { nameJobKey } from "./background-job.js";
 import { DETAIL_ANSWER_PREFIX, DETAIL_READS_JOB } from "./detail-reads.js";
-import { ESPN_VENDOR } from "./espn-adapter.js";
 import { readIdentityDiagnosis } from "./identity-diagnostics.js";
-import { reconcileIdentities } from "./identity-matching.js";
 import { createIdentityBackfill, AUDIT_PHASES } from "./identity-backfill.js";
 import { migrateStoreIds } from "./identity-migration.js";
 
 const CACHED_ANSWER_PREFIX = nameJobKey(DETAIL_READS_JOB, DETAIL_ANSWER_PREFIX);
 const isCachedAnswerKey = (key) => key.startsWith(CACHED_ANSWER_PREFIX);
+// Only stored documents and cached detail answers register identities, so a count kept on any
+// other key, like a kept feed's, counts nothing coverage stands on.
+/** @param {string} key */
+const isSourceKey = (key) => isCachedAnswerKey(key) || isStoreDocumentPath(key);
+/** @param {string} key */
+const isAuditedKey = (key) =>
+  isSourceKey(key) || isIdentityEntityKey(key) || isIdentityVendorKey(key);
 const FAILED_PREFIX = `${IDENTITY_ERROR_PREFIX}failed:`;
 const ERROR_SCAN_LIMIT = 20;
-const LIVE_RECONCILIATION_ATTEMPTS = 3;
 const PLAYER_FIELDS = new Set(["players", "batters", "pitchers", "starters", "leaders"]);
 const GAME_FIELDS = new Set([
   "games",
@@ -61,13 +58,13 @@ const hasIdentifier = (value) =>
  *   without it, each store follows the mode it keeps, "vendor" until it keeps another
  * @property {"vendor" | "internal"} [storeIdMode] the ID mode each store moves its records to,
  *   once the ledger covers them, for a league whose stores began on the league's IDs
+ * @property {string[]} [formerVendors] vendors the league once named its records by, whose
+ *   associations still register the records from then, and whose IDs still resolve
  * @property {(key: string, field: string) => "player" | "game" | null} [readChildType]
  * @property {number} [auditVersionOffset] the league's nonnegative addition to the shared audit version
  * @property {string[]} gameFactFields
  * @property {(record: any, season: number | null) => object} readGameFacts
  * @property {(id: string) => object} readSeriesFacts
- * @property {string} [vendorGameSourcePrefix]
- * @property {(key: string, value: any, limit?: number) => { records: any[], rejected: number, truncated?: boolean } | null} [readSavedVendorGames]
  */
 
 /**
@@ -84,6 +81,7 @@ export function createIdentityDocuments(storage, policy, now = Date.now) {
     (policy.nativeIdMode ?? (await reader.get(nameIdentityModeKey(policy.league)))) === "internal";
   const lookup = createIdentityLookup(storage, policy.league, {
     readNativeVendor: async (reader) => ((await isInternalMode(reader)) ? policy.vendor : null),
+    formerVendors: policy.formerVendors,
   });
   const nameExistingIds = (observations) =>
     observations.map((observation) => ({
@@ -92,112 +90,9 @@ export function createIdentityDocuments(storage, policy, now = Date.now) {
       evidence: { method: "existing-id" },
     }));
 
-  const nameRetryKey = (key) => `${IDENTITY_RETRY_PREFIX}${encodeURIComponent(key)}`;
-  async function saveErrors(key, count, kind = "rejected", processedRetry = null) {
-    const path = nameIdentityErrorKey(key, kind);
-    if (kind === "failed" && !count) {
-      if (!(await storage.get(path))) return;
-      await storage.transaction(async (transaction) => {
-        const latestRetry = (await transaction.get(nameRetryKey(key))) ?? null;
-        if (!isSameJson(latestRetry, processedRetry)) return;
-        if (latestRetry) await transaction.delete(nameRetryKey(key));
-        if (await transaction.get(path)) await transaction.delete(path);
-      });
-      return;
-    }
-    await saveIdentityError(storage, key, count, kind);
-  }
-
-  async function attemptIdentity(
-    key,
-    action,
-    fallback = () => null,
-    readProcessedRetry = () => null,
-  ) {
-    try {
-      const result = await action();
-      await saveErrors(key, 0, "failed", readProcessedRetry());
-      return result;
-    } catch {
-      await saveErrors(key, 1, "failed").catch(() => {});
-      return fallback();
-    }
-  }
-
-  const vendorBatches = new Map();
-  const nativeEntries = new Map();
-  let nativeRevision;
-  async function refreshNativeRevision() {
-    const revision = await lookup.readFactsRevision();
-    if (nativeRevision !== revision) {
-      nativeEntries.clear();
-      vendorBatches.clear();
-      nativeRevision = revision;
-    }
-    return revision;
-  }
-  async function listNatives(type) {
-    await refreshNativeRevision();
-    if (!nativeEntries.has(type)) {
-      const entries = await storage.list({ prefix: nameIdentityEntityPrefix(policy.league, type) });
-      nativeEntries.set(type, new Map([...entries.values()].map((entry) => [entry.id, entry])));
-    }
-    return [...nativeEntries.get(type).values()];
-  }
-  function rememberNatives(saved) {
-    if (nativeRevision !== saved.beforeRevision) {
-      nativeEntries.clear();
-      vendorBatches.clear();
-    }
-    if (saved.revision !== saved.beforeRevision) vendorBatches.clear();
-    for (const entry of saved.entries) nativeEntries.get(entry.type)?.set(entry.id, entry);
-    nativeRevision = saved.revision;
-  }
-
-  async function reconcileLiveRecords(type, records) {
-    for (let attempt = 0; attempt < LIVE_RECONCILIATION_ATTEMPTS; attempt += 1) {
-      const factsRevision = await refreshNativeRevision();
-      const groups = new Set(records.map((record) => nameIdentityCandidateGroup(type, record)));
-      const natives = (await listNatives(type))
-        .filter(
-          (entry) =>
-            isIdentityNativeCandidate(type, entry, policy.vendor) &&
-            groups.has(nameIdentityCandidateGroup(type, entry.facts ?? {})),
-        )
-        .map((entry) => ({ id: entry.id, ...entry.facts }));
-      try {
-        return await reconcileIdentities(lookup, {
-          type,
-          vendor: ESPN_VENDOR,
-          natives,
-          records,
-          factsRevision,
-        });
-      } catch (error) {
-        if (
-          !(error instanceof IdentityFactsChanged) ||
-          attempt === LIVE_RECONCILIATION_ATTEMPTS - 1
-        )
-          throw error;
-      }
-    }
-  }
-
-  async function saveVendorGames(records, key = "snapshot", rejected = 0) {
-    await saveErrors(key, rejected);
-    if (!records?.length) return;
-    await refreshNativeRevision();
-    const signature = JSON.stringify(records);
-    if (vendorBatches.get(key) === signature) return;
-    await reconcileLiveRecords("game", records);
-    vendorBatches.set(key, signature);
-  }
-
   /** @param {string} key @param {any} document */
   function expandDocument(key, document, known = null) {
     const observations = new Map();
-    const espnPlayers = [];
-    let rejected = 0;
     const matched = /^(?:players|pitchers)\/(\d{4})-(.+)$/.exec(key);
     const isGameDocument = /^(?:games|highlights)\/(?!status$)/.test(key);
     const rootId = isGameDocument
@@ -272,13 +167,6 @@ export function createIdentityDocuments(storage, policy, now = Date.now) {
           }),
         });
       }
-      if (value.espnIdentity && !hasIdentifier(value.espnIdentity.id)) rejected += 1;
-      if (value.espnIdentity && hasIdentifier(value.espnIdentity.id))
-        espnPlayers.push({
-          id: value.espnIdentity.id,
-          ...value.espnIdentity.facts,
-          team: currentTeam,
-        });
       if (isPlayer) {
         const facts = {
           firstName: value.firstName ?? value.facts?.firstName,
@@ -296,8 +184,7 @@ export function createIdentityDocuments(storage, policy, now = Date.now) {
           addNative("game", id, policy.readGameFacts({ id }, currentSeason));
       const expanded = {};
       for (const [field, part] of Object.entries(record)) {
-        if (field === "espnIdentity") continue;
-        if (field === "series" && part && typeof part === "object" && !Array.isArray(part)) {
+        if (field === "series" && isPlainObject(part)) {
           expanded[field] = Object.fromEntries(
             Object.entries(part).map(([id, series]) => [
               id,
@@ -320,13 +207,7 @@ export function createIdentityDocuments(storage, policy, now = Date.now) {
     }
     const rootKind = isGameDocument ? "game" : matched ? "player" : null;
     const expanded = expandRecord(document, rootKind, season);
-    return {
-      document: expanded,
-      observations: [...observations.values()],
-      espnPlayers,
-      rejected,
-      rootId,
-    };
+    return { document: expanded, observations: [...observations.values()], rootId };
   }
 
   async function invalidateFactCoverage(storage, observations, results) {
@@ -341,24 +222,16 @@ export function createIdentityDocuments(storage, policy, now = Date.now) {
       await storage.put(IDENTITY_COVERAGE_KEY, crypto.randomUUID());
   }
 
-  async function registerDocument(sourceKey, prepared) {
-    const { observations, rejected, espnPlayers } = prepared;
+  async function registerDocument(sourceKey, { observations }) {
     let results = [];
-    const isInternal = await isInternalMode(storage);
-    if (observations.length || isInternal) {
-      const saved = isInternal
-        ? await lookup.updateRegisteredFacts(observations, {
-            key: sourceKey,
-            rejected,
-            partial: true,
-          })
-        : await lookup.saveWithEntries(nameExistingIds(observations));
-      results = saved.results;
-      rememberNatives(saved);
-    }
+    if (await isInternalMode(storage))
+      ({ results } = await lookup.updateRegisteredFacts(observations, {
+        key: sourceKey,
+        rejected: 0,
+        partial: true,
+      }));
+    else if (observations.length) results = await lookup.save(nameExistingIds(observations));
     await invalidateFactCoverage(storage, observations, results);
-    if (espnPlayers.length) await reconcileLiveRecords("player", espnPlayers);
-    return prepared.document;
   }
   async function expandWithKnownFacts(key, document, prepared) {
     if (prepared.rootId && !prepared.document.season) {
@@ -378,115 +251,59 @@ export function createIdentityDocuments(storage, policy, now = Date.now) {
     return isCachedAnswerKey(key) ? describeDetailAnswer(key, document) : { key, document };
   }
 
-  function mergePlayerEvidence(retained, current) {
-    return [
-      ...new Map(
-        [...(retained?.records ?? []), ...current].map((record) => [String(record.id), record]),
-      ).values(),
-    ];
-  }
-
-  async function recordRetryEvidence(transaction, key, records) {
-    if (records.length) {
-      const retained = await transaction.get(nameRetryKey(key));
-      await transaction.put(nameRetryKey(key), {
-        revision: crypto.randomUUID(),
-        records: mergePlayerEvidence(retained, records),
-      });
-    }
-    await saveIdentityError(transaction, key, 1, "failed");
-  }
-
-  async function saveRetryEvidence(key, records) {
-    await storage.transaction((transaction) => recordRetryEvidence(transaction, key, records));
-  }
-
-  /** @returns {Promise<{ document: any, failure: { records: any[] } | null }>} */
+  /**
+   * The document as the store keeps it, with its facts, and whether registering them failed, which
+   * its publication records.
+   * @returns {Promise<{ document: any, failed: boolean }>}
+   */
   async function prepareDocumentWrite(key, document, known = null, sourceKey = key) {
     let prepared = expandDocument(key, document, known);
-    let retryEvidence = null;
-    let failure = null;
-    const data = await attemptIdentity(
-      sourceKey,
-      async () => {
-        prepared = await expandWithKnownFacts(key, document, prepared);
-        retryEvidence = (await storage.get(nameRetryKey(sourceKey))) ?? null;
-        return registerDocument(sourceKey, {
-          ...prepared,
-          espnPlayers: mergePlayerEvidence(retryEvidence, prepared.espnPlayers),
-        });
-      },
-      async () => {
-        retryEvidence ??= (await storage.get(nameRetryKey(sourceKey)).catch(() => null)) ?? null;
-        const records = mergePlayerEvidence(retryEvidence, prepared.espnPlayers);
-        failure = { records };
-        if (records.length) await saveRetryEvidence(sourceKey, records).catch(() => {});
-        return prepared.document;
-      },
-      () => retryEvidence,
-    );
-    return { document: data, failure };
+    try {
+      prepared = await expandWithKnownFacts(key, document, prepared);
+      await registerDocument(sourceKey, prepared);
+      await saveIdentityError(storage, sourceKey, 0, "failed");
+      return { document: prepared.document, failed: false };
+    } catch {
+      await saveIdentityError(storage, sourceKey, 1, "failed").catch(() => {});
+      return { document: prepared.document, failed: true };
+    }
   }
 
   async function prepareDetailWrite(key, value) {
     const source = describeDetailAnswer(key, value);
     const prepared = await prepareDocumentWrite(source.key, source.document, null, key);
-    return { document: { ...value, body: prepared.document }, failure: prepared.failure };
+    return { document: { ...value, body: prepared.document }, failed: prepared.failed };
   }
 
-  async function describeSourceRejections(storage, key, observedRejections) {
-    const retainedRejections = await readIdentitySourceRejections(storage, key);
-    return { retainedRejections, rejected: Math.max(observedRejections, retainedRejections) };
-  }
-
-  async function recordDocumentFailure(transaction, key, original, superseded) {
-    await saveIdentityError(transaction, key, 1, "failed");
-    if (superseded) return;
-    const source = describeSourceDocument(key, original);
-    const observedRejections = expandDocument(source.key, source.document).rejected;
-    const { rejected } = await describeSourceRejections(transaction, key, observedRejections);
-    await saveIdentitySourceRejections(transaction, key, rejected);
-  }
-
-  async function updateDocumentCoverage(transaction, key, document, original = null) {
+  async function updateDocumentCoverage(transaction, key, document) {
     if (document === undefined) {
       await saveIdentitySourceProblems(transaction, key, 0, 0);
-      await saveIdentitySourceRejections(transaction, key, 0);
       return;
     }
-    const source = describeSourceDocument(key, original ?? document);
-    const observedRejections = expandDocument(source.key, source.document).rejected;
-    const { rejected } =
-      original === null
-        ? await describeSourceRejections(transaction, key, observedRejections)
-        : { rejected: observedRejections };
     if (await isInternalMode(transaction)) {
-      const prepared = describeSourceDocument(key, document).document;
-      const { observations } = expandDocument(source.key, prepared);
+      const source = describeSourceDocument(key, document);
+      const { observations } = expandDocument(source.key, source.document);
       const saved = await lookup.updateRegisteredFacts(
         observations,
-        { key, rejected },
+        { key, rejected: 0 },
         transaction,
       );
       await invalidateFactCoverage(transaction, observations, saved.results);
-    } else await saveIdentityError(transaction, key, rejected);
-    await saveIdentitySourceRejections(transaction, key, rejected);
+    } else await saveIdentityError(transaction, key, 0);
   }
 
   /**
    * @param {string} key
    * @param {any} document
-   * @param {any} original
    * @param {any} [previous]
-   * @param {{ records: any[] } | null} [failure]
+   * @param {boolean} [failed] whether preparing the document failed to register its facts
    * @param {PublishCondition | null} [condition]
    */
   async function publishDocument(
     key,
     document,
-    original,
     previous = undefined,
-    failure = null,
+    failed = false,
     condition = null,
   ) {
     const isSuperseded = (current) =>
@@ -497,16 +314,10 @@ export function createIdentityDocuments(storage, policy, now = Date.now) {
         if (condition && !(await condition.admits(transaction, current))) return false;
         const superseded = isSuperseded(current);
         const changed = !isSameJson(current, document);
-        if (recordFailure) await recordDocumentFailure(transaction, key, original, superseded);
-        else
-          await updateDocumentCoverage(
-            transaction,
-            key,
-            superseded ? current : document,
-            superseded ? null : original,
-          );
+        if (recordFailure) await saveIdentityError(transaction, key, 1, "failed");
+        else await updateDocumentCoverage(transaction, key, superseded ? current : document);
         if (superseded) return false;
-        if (failure) await recordRetryEvidence(transaction, key, failure.records);
+        if (failed) await saveIdentityError(transaction, key, 1, "failed");
         if (changed) await transaction.put(key, document);
         await condition?.saveBeside(transaction);
         return changed;
@@ -518,24 +329,29 @@ export function createIdentityDocuments(storage, policy, now = Date.now) {
     }
   }
 
+  async function clearSourceEvidence(transaction, key) {
+    await saveIdentityError(transaction, key, 0, "failed");
+    await saveIdentitySourceProblems(transaction, key, 0, 0);
+  }
+
+  /**
+   * Clears a key's counts once it holds nothing the audit checks, and says whether it did.
+   * @param {string} key
+   * @returns {Promise<boolean>}
+   */
   async function forgetSource(key) {
-    await storage.transaction(async (transaction) => {
-      if ((await transaction.get(key)) !== undefined) return;
-      await transaction.delete(nameRetryKey(key));
-      await saveIdentityError(transaction, key, 0, "failed");
-      await saveIdentitySourceProblems(transaction, key, 0, 0);
-      await saveIdentitySourceRejections(transaction, key, 0);
+    return await storage.transaction(async (transaction) => {
+      if (isAuditedKey(key) && (await transaction.get(key)) !== undefined) return false;
+      await clearSourceEvidence(transaction, key);
+      return true;
     });
   }
 
   async function describeBackfillSource(key, value, phase, docs) {
-    if (phase === AUDIT_PHASES.vendors) {
-      const saved = policy.readSavedVendorGames?.(key, value);
-      if (saved) return { kind: "vendor", type: "game", ...saved };
+    if (phase === AUDIT_PHASES.vendors)
       return isIdentityEntityKey(key) || isIdentityVendorKey(key) ? { kind: "mappings" } : null;
-    }
+    if (!isSourceKey(key)) return null;
     const cached = isCachedAnswerKey(key);
-    if (!cached && !isStoreDocumentPath(key)) return null;
     if (!cached && !isSameJson(await docs.read(key), value)) return { kind: "changed" };
     const source = describeSourceDocument(key, value);
     const prepared = await expandWithKnownFacts(
@@ -543,33 +359,14 @@ export function createIdentityDocuments(storage, policy, now = Date.now) {
       source.document,
       expandDocument(source.key, source.document, cached ? null : value),
     );
-    const retryEvidence = (await storage.get(nameRetryKey(key))) ?? null;
-    const rejections = await describeSourceRejections(storage, key, prepared.rejected);
     return {
       kind: "document",
       cached,
-      type: "player",
       document: cached ? { ...value, body: prepared.document } : prepared.document,
       observations: (await isInternalMode(storage))
         ? prepared.observations
         : nameExistingIds(prepared.observations),
-      records: mergePlayerEvidence(retryEvidence, prepared.espnPlayers),
-      retryEvidence,
-      ...rejections,
     };
-  }
-
-  async function noteFeedAnswer(key, value) {
-    try {
-      const saved = policy.readSavedVendorGames?.(key, value);
-      if (saved)
-        await storage.transaction(async (transaction) => {
-          if (isSameJson(await transaction.get(key), value))
-            await saveIdentityError(transaction, key, saved.rejected);
-        });
-    } catch {
-      await saveErrors(key, 1, "failed").catch(() => {});
-    }
   }
 
   async function hasFailedSources() {
@@ -580,9 +377,7 @@ export function createIdentityDocuments(storage, policy, now = Date.now) {
     let retry = false;
     for (const [path] of errors) {
       const key = decodeURIComponent(path.slice(FAILED_PREFIX.length));
-      if (key === "snapshot") continue;
-      if ((await storage.get(key)) === undefined) await forgetSource(key);
-      else retry = true;
+      if (!(await forgetSource(key).catch(() => false))) retry = true;
     }
     return retry;
   }
@@ -591,10 +386,9 @@ export function createIdentityDocuments(storage, policy, now = Date.now) {
     storage,
     {
       lookup,
-      policy,
+      auditVersionOffset: policy.auditVersionOffset,
       isInternalMode,
       describeSource: describeBackfillSource,
-      saveErrors,
       hasFailedSources,
       forgetSource,
       registerObservations: async (observations, source) => {
@@ -646,6 +440,7 @@ export function createIdentityDocuments(storage, policy, now = Date.now) {
     migrateStoreIds(storage, {
       league: policy.league,
       vendor: policy.vendor,
+      formerVendors: policy.formerVendors ?? [],
       target,
       rules,
       release,
@@ -659,14 +454,11 @@ export function createIdentityDocuments(storage, policy, now = Date.now) {
     prepareDocumentWrite,
     prepareDetailWrite,
     publishDocument,
-    saveVendorGames: (records, rejected = 0) =>
-      attemptIdentity("snapshot", () => saveVendorGames(records, "snapshot", rejected)),
     forgetSource,
-    noteFeedAnswer,
     backfill: backfill.backfill,
     backfillWhenDue: backfill.backfillWhenDue,
     lookup,
-    recordIds: createRecordIds(lookup, policy.vendor),
+    recordIds: createRecordIds(lookup, policy.vendor, policy.formerVendors),
     readStatus,
     migrateStoreIds: moveStoreIds,
   };

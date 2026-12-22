@@ -1,27 +1,37 @@
-import { LEAGUE_STORE_IDS } from "../../../shared/worker/basketball-season.js";
 import test from "node:test";
 import assert from "node:assert/strict";
-import { readFileSync } from "node:fs";
 import { renderBoxScore, renderPendingBoxScore } from "../page/js/box-score-view.js";
-import { isEarlierBoxScore, isSeasonSeriesOver } from "../page/js/game-sheet.js";
+import { isEarlierBoxScore, isSeasonSeriesOver, isShownInBonus } from "../page/js/game-sheet.js";
 import { listSeasonDays } from "../page/js/games-view.js";
 import { renderPreview } from "../page/js/preview-view.js";
-import { buildSeasonWithLeaders } from "./player-fixtures.js";
-import { describeBoxScore } from "../worker/src/adapters/box-score.js";
-import { describePreview } from "../worker/src/adapters/preview.js";
+import { addSeasonLeaders } from "./player-fixtures.js";
+import { AFTERNOON_NOW, readAfternoonSeason } from "./season-fixtures.js";
+import { readEspnBoxScore } from "./espn-box-score-fixtures.js";
 import { checkInTimeZone, EASTERN } from "../../../tests/time-zone.js";
 import { dropSpokenOnly, normalizeSpaces } from "../../../tests/text.js";
 
-const AFTERNOON = JSON.parse(
-  readFileSync(`${import.meta.dirname}/fixtures/2026-09-30-afternoon.json`, "utf8"),
-);
-const GAMES = JSON.parse(
-  readFileSync(`${import.meta.dirname}/fixtures/2026-10-01-games.json`, "utf8"),
-);
-const NOW = Date.parse(AFTERNOON.now);
+const NOW = Date.parse(AFTERNOON_NOW);
 // The afternoon, with the leading scorers the store works out from the season's totals.
-const SEASON = buildSeasonWithLeaders(AFTERNOON.responses, { season: 2026, now: NOW });
+const SEASON = addSeasonLeaders(readAfternoonSeason());
 const FEVER_AT_ACES = { away: "IND", home: "LVA" };
+// The Fever and the Aces' regular-season meetings, as the store serves them.
+const MEETINGS = [
+  {
+    start: "2026-07-05T23:00:00Z",
+    away: { team: "IND", score: 84 },
+    home: { team: "LVA", score: 68 },
+  },
+  {
+    start: "2026-07-13T01:00:00Z",
+    away: { team: "IND", score: 109 },
+    home: { team: "LVA", score: 75 },
+  },
+  {
+    start: "2026-08-06T23:00:00Z",
+    away: { team: "LVA", score: 86 },
+    home: { team: "IND", score: 84 },
+  },
+];
 
 // Each tag reads as a space, and the page's separator as a bar.
 const readText = (markup) =>
@@ -32,14 +42,16 @@ const readText = (markup) =>
     .replace(/\s+/g, " ")
     .trim();
 
-/** @param {string} id */
-const readBoxScore = (id) => describeBoxScore(GAMES.boxScores[id], LEAGUE_STORE_IDS);
+/** @param {string} id a game of the first round */
+const readBoxScore = (id) => readEspnBoxScore(id, { season: 2026, round: 1 });
 
-// Valkyries at Wings, Game 2, as if it were still in the third quarter.
+// Valkyries at Wings, Game 2, as if it were still in the third quarter with timeouts counted.
 function readLiveBoxScore() {
   const box = readBoxScore("1042600112");
   box.state = "live";
   box.period = 3;
+  box.away.timeouts = 0;
+  box.home.timeouts = 1;
   return box;
 }
 
@@ -143,7 +155,7 @@ test("team stats face off with each side's shooting, and the better side leads e
   assert.deepEqual(readTapeBars(markup, "Points in the paint"), ["45", "lead 100"]);
 });
 
-test("with the lead through the game on the sheet, Biggest lead says what its chart marks, not the league's count", () => {
+test("with the lead through the game on the sheet, Biggest lead says what its chart marks, not the box score's count", () => {
   /** @type {import("../page/js/lead-chart.js").Lead} */
   const lead = {
     periods: 4,
@@ -193,7 +205,22 @@ test("each team's top five scorers show in one table, minutes last, a tie going 
   assert.ok(!finalWings.some((row) => /fouls/.test(row)));
 });
 
-test("a live game's timeouts left name only a team the league counts them for, and none leaves the line out", () => {
+test("Bonus shows beside a side only while its game is live and its box score says the side is in it", () => {
+  const box = readLiveBoxScore();
+  box.home.isInBonus = true;
+  box.away.isInBonus = false;
+  const live = { state: "live" };
+  assert.deepEqual(
+    [isShownInBonus(live, box, "home"), isShownInBonus(live, box, "away")],
+    [true, false],
+  );
+  assert.equal(isShownInBonus({ state: "final" }, box, "home"), false);
+  assert.equal(isShownInBonus(live, null, "home"), false);
+  delete box.home.isInBonus;
+  assert.equal(isShownInBonus(live, box, "home"), false);
+});
+
+test("a live game's timeouts left name only a team ESPN counts them for, and none leaves the line out", () => {
   const live = readLiveBoxScore();
   live.home.timeouts = null;
   assert.match(readText(renderBoxScore(live)), /Timeouts left: Valkyries 0(?!,)/);
@@ -223,7 +250,7 @@ test("a box score of a game under way or ended today marks each top scorer who h
   assert.equal(countPlaying(renderBoxScore(final)), 0);
 });
 
-test("a top scorer without the league's id, as ESPN's box score may have, shows her name with no button to a sheet", () => {
+test("a top scorer without an id shows her name with no button to a sheet", () => {
   const box = readBoxScore("1042600112");
   const [leader] = [...box.home.players].sort((first, second) => second.points - first.points);
   const buttons = (markup) => (markup.text.match(/data-player="/g) ?? []).length;
@@ -246,7 +273,7 @@ const renderFeverAtAces = (parts = {}) =>
   renderPreview({
     teams: FEVER_AT_ACES,
     season: SEASON,
-    meetings: describePreview(GAMES.preview.schedule, { season: 2026, ...FEVER_AT_ACES }).meetings,
+    meetings: MEETINGS,
     isLoading: false,
     isSeriesOver: true,
     ...parts,
@@ -341,16 +368,14 @@ test("a preview missing a part says so, with Try again for the meetings it reads
   assert.match(missing.text, /class="retry-note"/);
   assert.equal(missing.text.split("data-retry").length - 1, 1);
 
-  const { meetings } = describePreview(GAMES.preview.schedule, { season: 2026, ...FEVER_AT_ACES });
-  const split = meetings.filter((meeting) => meeting.start !== "2026-07-05T23:00:00Z");
+  const split = MEETINGS.filter((meeting) => meeting.start !== "2026-07-05T23:00:00Z");
   assert.match(readText(renderFeverAtAces({ meetings: split })), /Season series Split 1-1/);
 });
 
 test("before the playoffs, a preview's season series says who leads it, or that it's tied, since more meetings may come", () => {
-  const { meetings } = describePreview(GAMES.preview.schedule, { season: 2026, ...FEVER_AT_ACES });
   const midSeason = { isSeriesOver: false };
   assert.match(readText(renderFeverAtAces(midSeason)), /Season series Fever lead 2-1/);
-  const tied = meetings.filter((meeting) => meeting.start !== "2026-07-05T23:00:00Z");
+  const tied = MEETINGS.filter((meeting) => meeting.start !== "2026-07-05T23:00:00Z");
   assert.match(
     readText(renderFeverAtAces({ ...midSeason, meetings: tied })),
     /Season series Tied 1-1/,

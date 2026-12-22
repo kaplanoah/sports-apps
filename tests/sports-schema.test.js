@@ -63,8 +63,8 @@ test("schemas reject malformed game state and scores without logging the payload
     period: 1,
     clock: "1:00",
     isIfNeeded: false,
-    away: { team: "ATL", seed: null, score: 1, isInBonus: false },
-    home: { team: "NYL", seed: null, score: 2, isInBonus: false },
+    away: { team: "ATL", seed: null, score: 1 },
+    home: { team: "NYL", seed: null, score: 2 },
   };
   assert.equal(validateSportsData(BasketballGame, basketball), basketball);
   assert.throws(
@@ -109,24 +109,48 @@ test("a player's roster facts and numbers name players and games only by the lea
     );
 });
 
+const BOX_SCORE_SIDE = {
+  team: "NYL",
+  score: 0,
+  periods: [],
+  timeouts: null,
+  isInBonus: false,
+  stats: {
+    fieldGoals: [0, 0],
+    threePointers: [0, 0],
+    freeThrows: [0, 0],
+    rebounds: 0,
+    assists: 0,
+    turnovers: 0,
+    paintPoints: 0,
+    benchPoints: 0,
+    biggestLead: 0,
+  },
+  players: [],
+};
+
+/** @param {object} side */
+const describeFinal = (side) => ({
+  id: "1022600101",
+  state: "final",
+  period: null,
+  leadChanges: null,
+  timesTied: null,
+  away: side,
+  home: side,
+});
+
+test("a box score the store kept from before it read the bonus still reads", () => {
+  const { isInBonus, ...kept } = BOX_SCORE_SIDE;
+  assert.ok(validateSportsData(BasketballBoxScore, describeFinal(kept)));
+  assert.throws(
+    () => validateSportsData(BasketballBoxScore, describeFinal({ ...kept, isInBonus: "DOUBLE" })),
+    /Invalid sports data/,
+  );
+});
+
 test("a box score names its game and players only by the league's ids or minted ones of their type", () => {
-  const side = {
-    team: "NYL",
-    score: 0,
-    periods: [],
-    stats: {
-      fieldGoals: [0, 0],
-      threePointers: [0, 0],
-      freeThrows: [0, 0],
-      rebounds: 0,
-      assists: 0,
-      turnovers: 0,
-      paintPoints: 0,
-      benchPoints: 0,
-      biggestLead: 0,
-    },
-    players: [],
-  };
+  const side = BOX_SCORE_SIDE;
   const player = {
     firstName: "Breanna",
     lastName: "Stewart",

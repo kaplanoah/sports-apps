@@ -1,3 +1,4 @@
+import { sortKeysDeeply } from "../page/json-shape.js";
 import { countClaudeCalls } from "./claude.js";
 import { mergeReadDetails } from "./detail-merge.js";
 import {
@@ -95,7 +96,7 @@ import { describeError, respondError, respondJson, respondMethodNotAllowed } fro
 
 /**
  * The snapshot fields the store itself reads. Other fields belong to the league's callbacks.
- * @typedef {{ season: number, identityRecords?: { records: any[], rejected: number }, failures?: Record<string, string>, nextReadAt?: number }} SeasonSnapshot
+ * @typedef {{ season: number, failures?: Record<string, string>, nextReadAt?: number }} SeasonSnapshot
  */
 
 /**
@@ -134,9 +135,6 @@ import { describeError, respondError, respondJson, respondMethodNotAllowed } fro
  * @property {(docs: SeasonDocuments, season: number) => Promise<Updates>} readUpdates
  * @property {(docs: SeasonDocuments, snapshot: Snapshot) => Promise<void>} saveSnapshot
  * @property {(snapshot: Snapshot) => Record<string, string>} describeSnapshotStatus
- * @property {(snapshot: Snapshot) => Record<string, string>} [listFeedFailures] why each of the
- *   league's feeds that failed while a snapshot was read did, by the feed's name, when that isn't
- *   all of the snapshot's `failures`
  * @property {Record<string, string>} [statusFields] the league's own fields of the saved status,
  *   each as it reads with nothing to report
  * @property {(snapshot: Snapshot, now: number) => number} choosePollDelay the wait until the next
@@ -146,7 +144,7 @@ import { describeError, respondError, respondJson, respondMethodNotAllowed } fro
  * @property {string} [detailsCollection] where the details of the games pages have open are kept
  * @property {string[]} [detailFields] the fields of those details that a read settles on its own;
  *   without them a game's details are one whole
- * @property {(options: { fetchImpl: typeof fetch, recordIds: import("./identity.js").RecordIds, identityLookup: ReturnType<typeof import("./identity.js").createIdentityLookup> | null }) => (id: string, snapshot: Snapshot, stored: any, readDoc: SeasonDocuments["read"]) => Promise<object | null>} [createLoadDetails]
+ * @property {(options: { fetchImpl: typeof fetch, recordIds: import("./identity.js").RecordIds, identityLookup: ReturnType<typeof import("./identity.js").createIdentityLookup> | null }) => (id: string, snapshot: Snapshot, stored: any) => Promise<object | null>} [createLoadDetails]
  *   reads a game's details, or answers null while it needs none
  * @property {(context: DetailContext) => (url: URL) => Promise<Response | null>} [createReadDetail]
  * @property {Record<string, BackgroundJob>} [backgroundJobs]
@@ -173,22 +171,10 @@ const UNWATCHED_DELAY_MS = 50e3;
 const STALE_MS = 15 * 60e3;
 const MAX_WATCHED = 50;
 
-const isPlainObject = (value) => !!value && typeof value === "object" && !Array.isArray(value);
-
-function sortKeys(value) {
-  if (Array.isArray(value)) return value.map(sortKeys);
-  if (!isPlainObject(value)) return value;
-  return Object.fromEntries(
-    Object.keys(value)
-      .sort()
-      .map((key) => [key, sortKeys(value[key])]),
-  );
-}
-
 async function savePartOrigins(transaction, key, changes) {
   const provenanceKey = nameProvenanceKey(key);
   const saved = (await transaction.get(provenanceKey)) ?? null;
-  const provenance = sortKeys(recordPartOrigins(saved, changes));
+  const provenance = sortKeysDeeply(recordPartOrigins(saved, changes));
   if (isSameJson(saved, provenance)) return;
   if (Object.keys(provenance.parts).length) await transaction.put(provenanceKey, provenance);
   else await transaction.delete(provenanceKey);
@@ -239,20 +225,11 @@ function isWatching(socket, path) {
 }
 
 // What a league's reads keep between updates, under keys the store's paths can't name.
-/**
- * @param {any} storage
- * @param {{ forgetIdentity: (key: string) => Promise<unknown>, noteIdentityAnswer: (key: string, value: any) => Promise<unknown> }} identity
- */
-const createFeedStorage = (storage, { forgetIdentity, noteIdentityAnswer }) => ({
+/** @param {any} storage */
+const createFeedStorage = (storage) => ({
   get: (key) => storage.get(nameStoredFeedKey(key)),
-  put: async (key, value) => {
-    await storage.put(nameStoredFeedKey(key), value);
-    await noteIdentityAnswer(nameStoredFeedKey(key), value);
-  },
-  delete: async (key) => {
-    await storage.delete(nameStoredFeedKey(key));
-    await forgetIdentity(nameStoredFeedKey(key));
-  },
+  put: (key, value) => storage.put(nameStoredFeedKey(key), value),
+  delete: (key) => storage.delete(nameStoredFeedKey(key)),
 });
 
 function openWatchSocket(ctx) {
@@ -282,8 +259,6 @@ function sendUpdating(socket, isUpdating) {
  */
 export function createSeasonStore(league) {
   const release = league.release ?? null;
-  const listFeedFailures =
-    league.listFeedFailures ?? ((/** @type {Snapshot} */ snapshot) => snapshot.failures ?? {});
 
   /** @param {{ release?: string | null } | undefined} schedule */
   const isFromEarlierRelease = (schedule) => !!schedule && !isSavedByRelease(schedule, release);
@@ -298,12 +273,7 @@ export function createSeasonStore(league) {
         fetchImpl = (input, init) => fetch(input, init),
         createLoadSnapshot = (/** @type {typeof fetch} */ fetchWith) =>
           league.createLoadSnapshot(
-            createFeedStorage(ctx.storage, {
-              forgetIdentity: async (key) =>
-                await this.identities?.forgetSource(key).catch(() => {}),
-              noteIdentityAnswer: async (key, value) =>
-                await this.identities?.noteFeedAnswer(key, value),
-            }),
+            createFeedStorage(ctx.storage),
             fetchWith,
             (key) => ctx.storage.get(key),
             this.identities?.lookup ?? null,
@@ -503,12 +473,12 @@ export function createSeasonStore(league) {
       const previous = await this.ctx.storage.get(key);
       if (this.identities) {
         const prepared = await this.identities.prepareDocumentWrite(key, doc, previous);
-        const data = sortKeys(prepared.document);
-        if (await this.identities.publishDocument(key, data, doc, previous, prepared.failure))
+        const data = sortKeysDeeply(prepared.document);
+        if (await this.identities.publishDocument(key, data, previous, prepared.failed))
           this.announceChange(key, data);
         return;
       }
-      const data = sortKeys(doc);
+      const data = sortKeysDeeply(doc);
       if (isSameJson(previous, data)) return;
       await this.ctx.storage.put(key, data);
       this.announceChange(key, data);
@@ -554,7 +524,7 @@ export function createSeasonStore(league) {
      * @param {ReplaceOptions} [options]
      */
     async replaceDocIfUnchanged(key, previous, document, options = {}) {
-      const data = sortKeys(document);
+      const data = sortKeysDeeply(document);
       let changed = false;
       const matched = await this.queueDocChange(key, () =>
         this.ctx.storage.transaction(async (transaction) => {
@@ -621,8 +591,8 @@ export function createSeasonStore(league) {
       if (await this.refuseStaleParts(this.ctx.storage, merged, refused)) return "refused";
       const prepared = identities
         ? await identities.prepareDocumentWrite(key, merged.document, saved ?? undefined)
-        : { document: merged.document, failure: null };
-      const data = sortKeys(prepared.document);
+        : { document: merged.document, failed: false };
+      const data = sortKeysDeeply(prepared.document);
       const origins = validateSportsData(
         PartOriginChanges,
         await describePartOrigins(merge.readParts(data), merged.sources, merge.at),
@@ -642,9 +612,8 @@ export function createSeasonStore(league) {
         ? await identities.publishDocument(
             key,
             data,
-            merged.document,
             saved ?? undefined,
-            prepared.failure,
+            prepared.failed,
             condition,
           )
         : await this.ctx.storage.transaction(async (transaction) => {
@@ -922,9 +891,8 @@ export function createSeasonStore(league) {
             await this.identities.publishDocument(
               prefix + key,
               prepared.document,
-              value,
               undefined,
-              prepared.failure,
+              prepared.failed,
             );
           } else await storage.put(prefix + key, value);
         },
@@ -981,15 +949,11 @@ export function createSeasonStore(league) {
 
     /** @param {Snapshot} snapshot @param {{ verify?: boolean }} [options] */
     async saveSeason(snapshot, { verify = false } = {}) {
-      await this.saveFeedFailures(() => listFeedFailures(snapshot));
+      await this.saveFeedFailures(() => snapshot.failures ?? {});
       let before;
       try {
         before = await league.readUpdates(this.docs, snapshot.season);
         await league.saveSnapshot(this.docs, snapshot);
-        await this.identities?.saveVendorGames(
-          snapshot.identityRecords?.records ?? [],
-          snapshot.identityRecords?.rejected ?? 0,
-        );
         await this.saveCurrentSeason(snapshot.season);
       } catch (error) {
         await this.reminders.saveGames(null);
@@ -1068,7 +1032,7 @@ export function createSeasonStore(league) {
       const key = `${league.detailsCollection}/${id}`;
       try {
         const stored = await this.docs.read(key);
-        const details = await this.loadDetails(id, snapshot, stored, this.docs.read);
+        const details = await this.loadDetails(id, snapshot, stored);
         if (details)
           await this.updateDoc(key, (latest) =>
             mergeReadDetails(stored, details, latest, league.detailFields),

@@ -1,4 +1,3 @@
-import { readEasternDay } from "#shared/days.js";
 import { MLB_API } from "./adapters/mlb.js";
 import { createSeasonParam, LAST_SEASON } from "../../../../shared/worker/seasons.js";
 import { fetchFeedJson } from "../../../../shared/worker/upstream.js";
@@ -7,10 +6,7 @@ const FIRST_SEASON = 1995;
 // MLB's live feed changes with every pitch, so a read of it is reused only moments.
 export const LIVE_FEED_CACHE_SECONDS = 5;
 const MLB_HEADERS = { accept: "application/json", "user-agent": "mlb-postseason-page/1.0" };
-export const SEASON_PARAM = createSeasonParam({
-  firstSeason: FIRST_SEASON,
-  readCalendarSeason: (now) => readEasternDay(now).year,
-});
+export const SEASON_PARAM = createSeasonParam({ firstSeason: FIRST_SEASON });
 export const DATE_RULE = `date must be a day written YYYY-MM-DD from ${FIRST_SEASON} to ${LAST_SEASON}`;
 
 /**

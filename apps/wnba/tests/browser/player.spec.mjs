@@ -48,19 +48,19 @@ test("a player's name on her roster opens her sheet over it: her facts, her last
   const sheet = await openFromRoster(page, "Breanna Stewart");
 
   await expect(sheet.locator("#playerTitle")).toHaveText("Breanna Stewart");
-  await expect(sheet.locator("#playerNote")).toHaveText("Liberty, team details•#30•Connecticut");
+  await expect(sheet.locator("#playerNote")).toHaveText("Liberty, team details•#30•UConn");
   await expect(sheet.locator(".player-fact")).toHaveText([
     "PositionForward",
     `Height6'4"`,
     "Age32",
     "Debut2016",
   ]);
-  await expect(sheet.locator(".player-game-line td")).toHaveText(["19", "2", "3", "40.0"]);
-  await expect(sheet.locator(".player-average td")).toHaveText(["Avg20.8", "8.3", "3.3", "32.9"]);
+  await expect(sheet.locator(".player-game-line td")).toHaveText(["21", "5", "4", "40.0"]);
+  await expect(sheet.locator(".player-average td")).toHaveText(["Avg20.8", "8.3", "3.3", "33.0"]);
   await expect(sheet.locator(".team-game .player-points")).toHaveText(["34Pts", "21Pts"]);
-  await expect(sheet.locator(".player-rank-row")).toHaveCount(8);
+  await expect(sheet.locator(".player-rank-row")).toHaveCount(9);
   await expect(sheet.locator(".player-rank-row").first()).toHaveText(/Pts\s*20.8\s*7th of 125/);
-  await expect(sheet.locator(".player-curve b")).toHaveCount(8);
+  await expect(sheet.locator(".player-curve b")).toHaveCount(9);
   expect(await listTextOffRoles(page)).toEqual([]);
   expect(await listChipsOffCenter(page)).toEqual([]);
   expect(await listLowContrastText(page)).toEqual([]);
@@ -127,7 +127,7 @@ test("her dot on each curve is ringed in the sheet's color, as MLB's are, in Map
     await page.emulateMedia({ colorScheme: theme });
     await expect(page.locator("html")).toHaveAttribute("data-theme", theme);
     const rings = await readDotRings(dots);
-    expect(rings).toHaveLength(8);
+    expect(rings).toHaveLength(9);
     for (const { ring, expected } of rings) expect(ring, theme).toBe(expected);
   }
 });
@@ -264,8 +264,8 @@ test("a player short of the WNBA's rule shows her numbers without a rank, but wh
   const sheet = await openFromRoster(page, "Leonie Fiebich");
 
   await expect(sheet.locator(".player-rank", { hasText: " of " })).toHaveText(["7th of 76"]);
-  await expect(sheet.locator(".player-rank", { hasText: "would be" })).toHaveCount(7);
-  expect(await checkRanksAreDim(sheet, ".player-rank")).toEqual(Array(8).fill(true));
+  await expect(sheet.locator(".player-rank", { hasText: "would be" })).toHaveCount(8);
+  expect(await checkRanksAreDim(sheet, ".player-rank")).toEqual(Array(9).fill(true));
   await expect(sheet.locator(".player-rank-note")).toContainText("She's played 21 games.");
 });
 
@@ -303,7 +303,7 @@ test("on a phone, a player who played enough games but made too few shots for a 
   await page.setViewportSize(PHONE);
   await openApp(page);
   const sheet = await openFromRoster(page, "Pauline Astier");
-  const note = sheet.locator(".player-rank-note");
+  const note = sheet.locator(".player-rank-note", { hasText: "3P%" });
 
   await expect(note).toContainText("to be ranked in 3P%");
   const lastLineWords = await note.evaluate((element) => {
@@ -352,7 +352,7 @@ test("her sheet, which reads her numbers again, the roster, and the team's sheet
   await reread;
 
   const sheet = page.locator("#playerSheet");
-  await expect(sheet.locator(".player-curve b")).toHaveCount(8);
+  await expect(sheet.locator(".player-curve b")).toHaveCount(9);
   await sheet.getByRole("button", { name: "Back to Team" }).click();
   await expect(page.locator("#rosterSection .roster-coach")).toBeVisible();
 });

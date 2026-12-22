@@ -45,11 +45,28 @@ export function wireSheetSections(sheet) {
     else panels.slideTo(index);
   }
 
+  const dialog = sheet.closest("dialog");
+  let isTopPending = false;
+
+  const scrollSectionsToTop = () => {
+    for (const section of sections) section.scrollTop = 0;
+  };
+
   /** Shows the first section, each scrolled to its top, as for a sheet showing something new. */
   function showFirstSection() {
-    for (const section of sections) section.scrollTop = 0;
+    scrollSectionsToTop();
+    isTopPending = !dialog?.open;
     showSection(keys[0], true);
   }
+
+  // A closed dialog keeps its sections' scroll but takes no new one, so a sheet shown as it
+  // opens goes to its top again once it's open, before the page draws.
+  if (dialog)
+    new MutationObserver(() => {
+      if (!isTopPending || !dialog.open) return;
+      isTopPending = false;
+      scrollSectionsToTop();
+    }).observe(dialog, { attributeFilter: ["open"] });
 
   wireTabs(tabs, (key) => showSection(key));
   showSection(keys[0], true);

@@ -6,7 +6,7 @@ import { identityPolicy } from "../apps/mlb/worker/src/identity-policy.js";
 import { createSeasonStore } from "../shared/worker/season-store.js";
 import { createDurableObjectContext } from "./durable-object-context.js";
 import { createDeferred } from "./deferred.js";
-import { reconcileIdentities } from "../shared/worker/identity-matching.js";
+import { LEAGUE } from "./league-store.js";
 import { createBrowserKeys } from "./push-reader.js";
 
 const ASSOCIATION = {
@@ -50,35 +50,37 @@ test("ordinary agreeing, unmatched and missing observations cannot clear identit
   );
 });
 
-test("unnumbered games stay quarantined through agreeing reconciliation and accept an explicit decisive repair", async () => {
+test("unnumbered games stay quarantined through an agreeing match and accept an explicit decisive repair", async () => {
   const { ctx } = createDurableObjectContext();
   const lookup = createIdentityLookup(ctx.storage, "wnba");
-  const native = { id: "native-game", away: "NYL", home: "LVA", date: "2026-06-01" };
-  const record = { ...native, id: "vendor-game" };
-  const reconcile = (records) =>
-    reconcileIdentities(lookup, { type: "game", vendor: "espn", natives: [native], records });
-  await reconcile([record]);
-  const guard = await lookup.readEligible("game", "espn", record.id);
-  await reconcile([{ ...record, away: "SEA" }]);
-  assert.equal((await lookup.readStatus()).disputed, 1);
-  await reconcile([record]);
-  assert.equal((await lookup.readStatus()).disputed, 1);
-  assert.equal(await lookup.readEligible("game", "espn", record.id), null);
-  await lookup.save([
-    {
-      type: "game",
-      vendor: "espn",
-      vendorId: record.id,
-      internalId: native.id,
-      decisive: true,
-      evidence: { method: "existing-id", reconciled: true },
+  const match = {
+    type: "game",
+    vendor: "espn",
+    vendorId: "vendor-game",
+    internalId: "native-game",
+    evidence: {
+      method: "teams-day",
+      away: "NYL",
+      home: "LVA",
+      day: "2026-06-01",
+      gameNumber: null,
     },
+  };
+  await lookup.save([match]);
+  const guard = await lookup.readEligible("game", "espn", match.vendorId);
+  await lookup.save([{ ...match, internalId: "other-native-game" }]);
+  assert.equal((await lookup.readStatus()).disputed, 1);
+  await lookup.save([match]);
+  assert.equal((await lookup.readStatus()).disputed, 1);
+  assert.equal(await lookup.readEligible("game", "espn", match.vendorId), null);
+  await lookup.save([
+    { ...match, decisive: true, evidence: { method: "existing-id", reconciled: true } },
   ]);
   assert.equal((await lookup.readStatus()).disputed, 0);
-  const restored = await lookup.readEligible("game", "espn", record.id);
-  assert.equal(restored.internalId, native.id);
+  const restored = await lookup.readEligible("game", "espn", match.vendorId);
+  assert.equal(restored.internalId, match.internalId);
   assert.notEqual(restored.associationToken, guard.associationToken);
-  assert.equal((await lookup.readEntry("game", native.id)).evidence.espn.reconciled, true);
+  assert.equal((await lookup.readEntry("game", match.internalId)).evidence.espn.reconciled, true);
 });
 
 test("the season store wires identity validation into guarded reminder claims", async () => {
@@ -385,17 +387,12 @@ for (const configured of [false, true]) {
     harness.ctx.waitUntil = (work) => continuations.push(work);
     const seen = {};
     const Store = createSeasonStore({
+      ...LEAGUE,
       ...(configured && { identity: identityPolicy }),
       createLoadSnapshot: (_storage, _fetchImpl, _readDoc, lookup) => {
         seen.snapshot = lookup;
         return async () => ({ season: 2026 });
       },
-      loadCurrentSnapshot: async () => ({ season: 2026 }),
-      readUpdates: async () => null,
-      saveSnapshot: async () => {},
-      describeSnapshotStatus: () => ({}),
-      choosePollDelay: () => 60_000,
-      listNotifications: () => [],
       createReadDetail: (context) => {
         seen.detail = context.identityLookup;
         return async () => null;

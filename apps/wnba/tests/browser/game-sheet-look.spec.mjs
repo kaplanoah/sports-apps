@@ -21,7 +21,7 @@ import {
   VALKYRIES_AT_WINGS,
   startValkyriesAtWings,
   finishValkyriesAtWings,
-  liveBoxScore,
+  liveSummary,
 } from "./game-sheet-games.mjs";
 import { openSeasonPart } from "../../../../tests/browser/season-tab.mjs";
 import { THEMES } from "../../../../tests/browser/theme-layout.mjs";
@@ -77,6 +77,12 @@ const readPaintedBackground = (locator) =>
     return `#${[red, green, blue].map((channel) => channel.toString(16).padStart(2, "0")).join("")}`;
   });
 
+// A sheet draws its box score while the lead still loads. A lead that fails takes its part away and
+// the parts under it are drawn anew, so a measure taken before then can read a part since replaced.
+const PENDING_LEAD = ".lead-tile.pending";
+/** @param {import("@playwright/test").Locator} sheet */
+const waitForLead = (sheet) => expect(sheet.locator(PENDING_LEAD)).toHaveCount(0);
+
 test("a game's title is a heading, over its series and day as details", async ({ page }) => {
   await openApp(page);
   const sheet = await openGameSheet(page, ACES_AT_FEVER);
@@ -126,6 +132,12 @@ test("a final's sheet charts the lead through the game under its quarters, and o
   await sheet.getByRole("button", { name: "Close" }).click();
   await expect(sheet).toBeHidden();
 
+  await page.route(matchPath("/lead"), (route) =>
+    route.fulfill({
+      status: 404,
+      json: { error: { code: "not_found", message: "ESPN has no such game that day" } },
+    }),
+  );
   await openGameSheet(page, ACES_AT_FEVER);
   await expect(sheet.locator(".line-score tbody tr")).toHaveCount(2);
   await expect(sheet.locator(".sheet-part h3")).toHaveText([
@@ -238,12 +250,16 @@ test("on a phone, a game's teams sit at one height under its title whether it's 
   page,
 }) => {
   await page.setViewportSize({ width: 390, height: 844 });
-  const app = await openApp(page);
+  const app = await openApp(page, { league: { summaries: { 1042600112: liveSummary } } });
   await app.changeSeason(startValkyriesAtWings);
-  /** @param {string} name */
-  const measureBand = async (name) => {
+  /**
+   * @param {string} name
+   * @param {boolean} [isInBonus] whether the home side shows Bonus, which the band waits for
+   */
+  const measureBand = async (name, isInBonus = false) => {
     const sheet = await openGameSheet(page, name);
     await expect(sheet.locator(".faceoff-score")).toBeVisible();
+    if (isInBonus) await expect(sheet.locator(".faceoff-side.home .bonus")).toHaveText("Bonus");
     const band = await sheet.locator(".sheet-top").evaluate((top) => {
       const measure = (/** @type {string} */ selector) =>
         /** @type {Element} */ (top.querySelector(selector)).getBoundingClientRect();
@@ -268,7 +284,7 @@ test("on a phone, a game's teams sit at one height under its title whether it's 
   };
 
   const final = await measureBand(ACES_AT_FEVER);
-  const live = await measureBand(VALKYRIES_AT_WINGS);
+  const live = await measureBand(VALKYRIES_AT_WINGS, true);
   const upcoming = await measureBand(FEVER_AT_ACES);
   for (const band of [live, upcoming]) expect(band.title).toBeCloseTo(final.title, 0);
   for (const band of [final, live, upcoming])
@@ -287,7 +303,7 @@ test("on a phone, Bonus hangs under its own team's record, at its side's edge", 
   page,
 }) => {
   await page.setViewportSize({ width: 390, height: 844 });
-  const app = await openApp(page);
+  const app = await openApp(page, { league: { summaries: { 1042600112: liveSummary } } });
   await app.changeSeason(startValkyriesAtWings);
   const sheet = await openGameSheet(page, VALKYRIES_AT_WINGS);
   const side = sheet.locator(".faceoff-side.home");
@@ -314,6 +330,7 @@ test("a box score's and a preview's two teams line their numbers up column for c
   ]) {
     const sheet = await openGameSheet(page, name);
     await expect(sheet.getByText(player)).toBeVisible();
+    await waitForLead(sheet);
     const columns = await sheet.locator("table.players .players-head").evaluateAll((heads) =>
       heads.map((head) =>
         [...head.querySelectorAll("th")].map((cell) => {
@@ -342,6 +359,7 @@ test("a box score's names rise a pixel beside the numbers, and a fouled-out chip
   const name = sheet.locator('table.players th[scope="row"]', { hasText: "Caitlin Clark" });
   await expect(name.locator(".foul-chip")).toHaveText("Fouled out");
   await expect(name).toHaveCSS("top", "-1px");
+  await waitForLead(sheet);
   const [{ bottom: nameBaseline }, { bottom: chipBaseline }, row] = await Promise.all([
     readCapitals(name),
     readCapitals(name.locator(".foul-chip")),
@@ -362,13 +380,13 @@ test("while the lead loads after the box score, the sheet holds the chart's plac
   const sheet = await openGameSheet(page, VALKYRIES_AT_WINGS);
   const teamStats = sheet.locator(".sheet-part h3", { hasText: "Team stats" });
   await expect(sheet.locator(".line-score .total").last()).toHaveText("108");
-  await expect(sheet.locator(".lead-tile.pending")).toBeVisible();
+  await expect(sheet.locator(PENDING_LEAD)).toBeVisible();
   const before = await teamStats.boundingBox();
 
   releaseLead();
 
   await expect(sheet.locator(".lead-peak-label")).toHaveCount(2);
-  await expect(sheet.locator(".lead-tile.pending")).toHaveCount(0);
+  await waitForLead(sheet);
   expect((await teamStats.boundingBox())?.y).toBeCloseTo(before?.y ?? 0, 0);
 });
 
@@ -484,7 +502,10 @@ for (const { screen, viewport } of [
     test("every piece of text in a live game's row, its sheet, a final's sheet and its Highlights, and a preview keeps to its type role", async ({
       page,
     }) => {
-      const app = await openApp(page, { league: { boxScores: { 1042600112: liveBoxScore } } });
+      const app = await openApp(page, {
+        league: { summaries: { 1042600112: liveSummary } },
+        isWholeSeason: true,
+      });
       await app.changeSeason(startValkyriesAtWings);
       await keepHighlights(page, app, ACES_AT_FEVER);
       const sheet = await openGameSheet(page, VALKYRIES_AT_WINGS);
@@ -564,6 +585,7 @@ test.describe("on a phone, with less motion", () => {
     const sheet = await openGameSheet(page, ACES_AT_FEVER);
     const label = sheet.locator(".tape-label", { hasText: "Points in the paint" });
     await expect(label).toBeVisible();
+    await waitForLead(sheet);
 
     expect(groupLines(await readWordTops(label))).toEqual(["Points in", "the paint"]);
   });
@@ -571,15 +593,15 @@ test.describe("on a phone, with less motion", () => {
   test("the game's facts under the team stats break only after a dot, each fact on one line", async ({
     page,
   }) => {
-    const app = await openApp(page, { league: { boxScores: { 1042600112: liveBoxScore } } });
+    const app = await openApp(page, { league: { summaries: { 1042600112: liveSummary } } });
     await app.changeSeason(startValkyriesAtWings);
     const sheet = await openGameSheet(page, VALKYRIES_AT_WINGS);
     const note = sheet.locator(".tape-note");
-    await expect(note).toContainText("Timeouts left");
+    await expect(note).toContainText("Ties");
 
     expect(groupLines(await readWordTops(note))).toEqual([
-      "Biggest lead: Valkyries 8, Wings 8 \u2022 Lead changes: 15 \u2022",
-      "Ties: 14 \u2022 Timeouts left: Valkyries 0, Wings 1",
+      "Biggest lead: Valkyries 8, Wings 8 \u2022",
+      "Lead changes: 15 \u2022 Ties: 14",
     ]);
   });
 });

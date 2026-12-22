@@ -35,6 +35,7 @@ import { formatSheetColors } from "./sheet-colors.js";
 import { renderSheetMessage } from "./sheet-parts.js";
 
 /** @typedef {import("./games-view.js").Game} Game */
+/** @typedef {import("./box-score-view.js").BoxScore} BoxScore */
 /** @typedef {{ id: string, kind: "box" | "preview", details: any, error: any, lead: any, isLeadLoading: boolean }} ShownGame */
 
 // The game the sheet shows. Each opening, and each switch to a box score, is a new one, so an
@@ -83,25 +84,35 @@ function describeRecord(team) {
 }
 
 /**
- * @param {Game} game
+ * Whether a side of the game shows Bonus, which only a live game's box score says, as the store
+ * reads it with each update while the sheet is open.
+ * @param {Pick<Game, "state">} game
+ * @param {BoxScore | null} boxScore the box score the sheet shows, or null
  * @param {"away" | "home"} place
  */
-const renderBonus = (game, place) =>
-  game.state === "live" &&
-  game[place].isInBonus &&
-  html`<span class="chip outlined bonus">Bonus</span>`;
+export const isShownInBonus = (game, boxScore, place) =>
+  game.state === "live" && boxScore?.[place]?.isInBonus === true;
 
 /**
  * @param {Game} game
+ * @param {BoxScore | null} boxScore
  * @param {"away" | "home"} place
  */
-function renderFaceOffSide(game, place) {
+const renderBonus = (game, boxScore, place) =>
+  isShownInBonus(game, boxScore, place) && html`<span class="chip outlined bonus">Bonus</span>`;
+
+/**
+ * @param {Game} game
+ * @param {BoxScore | null} boxScore
+ * @param {"away" | "home"} place
+ */
+function renderFaceOffSide(game, boxScore, place) {
   const side = game[place];
   const isLost = findLoser(game) === place;
   return html`<div class="faceoff-side ${place}${isLost ? " lost" : ""}">
     ${renderClub(side.team, { seed: side.seed })}
     <span class="faceoff-record tabular">${describeRecord(side.team)}</span>
-    ${renderBonus(game, place)}
+    ${renderBonus(game, boxScore, place)}
   </div>`;
 }
 
@@ -117,16 +128,23 @@ const renderWhereToWatch = (game) => game.state !== "final" && renderNetworks(ga
 
 // The teams and the score hold one row, whatever shows under them: the game's status under the
 // score, and where to watch.
-/** @param {Game} game */
-const renderFaceOff = (game) =>
+/**
+ * @param {Game} game
+ * @param {BoxScore | null} boxScore
+ */
+const renderFaceOff = (game, boxScore) =>
   html`<div class="faceoff">
-    ${renderFaceOffSide(game, "away")}
+    ${renderFaceOffSide(game, boxScore, "away")}
     <div class="faceoff-score">${renderHeadline(game)}</div>
-    ${renderFaceOffSide(game, "home")} ${renderFaceOffStatus(game)} ${renderWhereToWatch(game)}
+    ${renderFaceOffSide(game, boxScore, "home")} ${renderFaceOffStatus(game)}
+    ${renderWhereToWatch(game)}
   </div>`;
 
 /** @param {ShownGame} opened */
 const isLoading = (opened) => !opened.details && !opened.error;
+
+/** @param {ShownGame} opened */
+const readShownBoxScore = (opened) => (opened.kind === "box" ? opened.details : null);
 
 /**
  * Whether two teams' season series is over by a game of theirs: a playoff game comes once the
@@ -151,8 +169,7 @@ function renderDetails(opened, game) {
       isSeriesOver: isSeasonSeriesOver(game),
     });
   }
-  if (opened.error?.status === 404)
-    return renderSheetMessage("The league hasn't posted a box score for this game yet");
+  if (opened.error?.status === 404) return renderSheetMessage("No box score for this game yet");
   if (opened.error) return renderRetryBlock("box score", classifyReadFailure(opened.error));
   return opened.details
     ? renderBoxScore(opened.details, opened, isGameToday(game, Date.now()))
@@ -199,7 +216,7 @@ function renderSheet() {
   const body = findElement("gameBody");
   findElement("gameTitle").textContent = nameGame(game);
   setHtml(findElement("gameWhen"), renderWhen(game));
-  setHtml(findElement("gameFaceOff"), renderFaceOff(game));
+  setHtml(findElement("gameFaceOff"), renderFaceOff(game, readShownBoxScore(shown)));
   body.setAttribute("style", formatSheetColors(game.away.team, game.home.team));
   setHtml(body, renderDetails(shown, game));
   body.setAttribute("aria-busy", String(isLoading(shown)));
@@ -218,8 +235,8 @@ const isLiveBoxScore = (opened) => opened.kind === "box" && findGame(opened.id)?
  */
 const hasLead = (game, kind) => kind === "box" && Boolean(game.start);
 
-// The lead comes from ESPN, beside the league's box score, so the box score never waits on it, and
-// a read that fails keeps the chart already showing, or none.
+// The lead is a read of its own, beside the box score's, so the box score never waits on it, and a
+// read that fails keeps the chart already showing, or none.
 /**
  * @param {ShownGame} opened
  * @param {Game} game
@@ -370,8 +387,8 @@ function openGameSheet(id, section) {
     show: () => {
       highlights?.forget();
       showGame(id);
+      sections?.showFirstSection();
       if (section) sections?.showSection(section, true);
-      else sections?.showFirstSection();
     },
   });
   return true;

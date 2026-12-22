@@ -10,6 +10,7 @@ import { ESPN_VENDOR } from "../shared/worker/espn-adapter.js";
 import { listSourceOrder, mergeDocument, mergeSourceParts } from "../shared/worker/source-merge.js";
 import { createDurableObjectContext } from "./durable-object-context.js";
 import { createDocs } from "./job-context.js";
+import { LEAGUE } from "./league-store.js";
 import { createSeasonStore } from "../shared/worker/season-store.js";
 import { SeasonStore as MlbSeasonStore } from "../apps/mlb/worker/src/store.js";
 import { SeasonStore as WnbaSeasonStore } from "../apps/wnba/worker/src/store.js";
@@ -342,25 +343,17 @@ test("the league's answer complete for its games alone takes away only the games
   assert.deepEqual(gamesOnly.sources, { [GAME]: "wnba", "games/1022600102": null });
 });
 
-test("a fresh value compares with the saved part as the store would save it, and keeps what the store prepares from", async () => {
+test("a fresh value compares with the saved part as the store would save it, and keeps the value as read", async () => {
   const saved = { [GAME]: { ...LIVE, season: 2026 } };
   const fromLeague = await recordOrigins(saved, { [GAME]: "wnba" });
-  const espnIdentity = { id: "4433", facts: { name: "A. Player" } };
   const prepare = (/** @type {any} */ document) =>
     Object.fromEntries(
-      Object.entries(document).map(([name, part]) => {
-        const { espnIdentity: _identity, ...rest } = /** @type {any} */ (part);
-        return [name, { ...rest, season: 2026 }];
-      }),
+      Object.entries(document).map(([name, part]) => [name, { ...part, season: 2026 }]),
     );
-  const answer = {
-    source: ESPN_VENDOR,
-    parts: { [GAME]: { ...LIVE, espnIdentity } },
-    guards: { [GAME]: [GUARD] },
-  };
+  const answer = { source: ESPN_VENDOR, parts: { [GAME]: LIVE }, guards: { [GAME]: [GUARD] } };
   const merged = await mergeDocument(describeMerge([answer]), saved, fromLeague, { prepare });
   assert.deepEqual(merged.sources, {});
-  assert.deepEqual(merged.document, { [GAME]: { ...LIVE, espnIdentity } });
+  assert.deepEqual(merged.document, { [GAME]: LIVE });
   const unprepared = await mergeDocument(describeMerge([answer]), saved, fromLeague);
   assert.deepEqual(unprepared.sources, { [GAME]: ESPN_VENDOR });
 });
@@ -590,11 +583,7 @@ for (const [league, Store, native] of STORES) {
     stored.set(KEY, saved);
     stored.set(nameProvenanceKey(KEY), await recordOrigins(saved, { [GAME]: native }));
     const guard = await registerEspnGame(store);
-    const answer = {
-      source: ESPN_VENDOR,
-      parts: { [GAME]: { ...raw, espnIdentity: { id: "4433", facts: {} } } },
-      guards: { [GAME]: [guard] },
-    };
+    const answer = { source: ESPN_VENDOR, parts: { [GAME]: raw }, guards: { [GAME]: [guard] } };
     assert.equal(await store.docs.merge(KEY, describeLeagueMerge([answer])), true);
     assert.deepEqual(stored.get(KEY), saved);
     const origin = await readPartOrigin(stored.get(nameProvenanceKey(KEY)), GAME, saved[GAME]);
@@ -721,15 +710,7 @@ for (const [league, Store, native] of STORES) {
 }
 
 test("a store without identities merges as one with them, refusing every guarded part", async () => {
-  const Store = createSeasonStore({
-    createLoadSnapshot: () => async () => ({ season: 2026 }),
-    loadCurrentSnapshot: async () => ({ season: 2026 }),
-    readUpdates: async () => null,
-    saveSnapshot: async () => {},
-    describeSnapshotStatus: () => ({}),
-    choosePollDelay: () => 60_000,
-    listNotifications: () => [],
-  });
+  const Store = createSeasonStore(LEAGUE);
   const { store, stored } = createStore(Store);
   stored.set(KEY, { standings: STANDINGS });
   const answers = [

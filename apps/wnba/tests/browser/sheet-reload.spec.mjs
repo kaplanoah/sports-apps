@@ -31,7 +31,8 @@ async function openTeamRoster(page, name) {
 }
 
 // Each sheet, opened on what it reads from the Worker, and the read a reload starts again, if it
-// reads any. A sheet the page holds joins this list, or the test that checks the list fails.
+// reads any, with the whole season kept where what it shows reads the season's other games. A sheet
+// the page holds joins this list, or the test that checks the list fails.
 const SHEETS = [
   {
     id: "gameSheet",
@@ -46,6 +47,7 @@ const SHEETS = [
     id: "gameSheet",
     name: "a preview's meetings",
     read: "/preview",
+    isWholeSeason: true,
     open: async (/** @type {import("@playwright/test").Page} */ page) => {
       const sheet = await openGameSheet(page, "Game details: Fever at Aces, First Round Game 3");
       await expect(sheet.locator(".meeting-score").first()).toBeVisible();
@@ -69,7 +71,7 @@ const SHEETS = [
     open: async (/** @type {import("@playwright/test").Page} */ page) => {
       await openTeamRoster(page, "Liberty");
       await page.locator("#rosterSection").getByRole("button", { name: "Breanna Stewart" }).click();
-      await expect(page.locator("#playerSheet .player-curve b")).toHaveCount(8);
+      await expect(page.locator("#playerSheet .player-curve b")).toHaveCount(9);
     },
   },
   {
@@ -112,11 +114,11 @@ test("every sheet is on the list of sheets a reload draws again", async ({ page 
   expect(ids.toSorted()).toEqual([...new Set(SHEETS.map(({ id }) => id))].toSorted());
 });
 
-for (const { id, name, read, open } of SHEETS)
+for (const { id, name, read, open, isWholeSeason = false } of SHEETS)
   test(`a reload draws ${name} as it was while its reads wait, never placeholders`, async ({
     page,
   }) => {
-    await openApp(page);
+    await openApp(page, { isWholeSeason });
     await open(page);
     const before = await readSheetText(page, id);
     const releases = await Promise.all(

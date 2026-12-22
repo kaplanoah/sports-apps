@@ -4,16 +4,17 @@ import { readFileSync } from "node:fs";
 import { listOutPlayers } from "../apps/wnba/worker/src/injuries.js";
 import { listInjuredPlayers } from "../apps/mlb/worker/src/injuries.js";
 import { findTeamCodeByEspnId } from "../apps/wnba/page/js/teams.js";
+import { findTeamCodeByEspnId as findNbaTeam } from "../apps/nba/page/js/teams.js";
 import {
   describeBasketballLead,
+  describeEspnBoxScore,
   describeHighlights,
-  readNetworkGame,
   fetchInjuryReport,
   listReportedPlayers,
   nameInjuryReportRequest,
-  readBackupGames,
   listEspnSeasonGames,
   listRecentEspnDays,
+  readEspnPlayerStats,
   readEspnSeasonGames,
   trimNetworkAnswer,
 } from "../shared/worker/espn-adapter.js";
@@ -172,22 +173,6 @@ test("recorded highlights reject a malformed recap still without exposing its pa
   );
 });
 
-test("a recorded ESPN listing rejects malformed channels before it can enter a month cache", () => {
-  const { answers } = readRecorded("2026-10-02-espn-scoreboard");
-  const event = Object.values(answers)
-    .flatMap((answer) => answer.events)
-    .find((game) => game.competitions[0].broadcasts?.some((broadcast) => broadcast.names?.length));
-  assert.ok(event);
-  assert.ok(readNetworkGame(event, findTeamCodeByEspnId).networks.length);
-  event.competitions[0].broadcasts.find((broadcast) => broadcast.names?.length).names[0] = {
-    value: "private-payload",
-  };
-  assertInvalidOutput(
-    () => readNetworkGame(event, findTeamCodeByEspnId),
-    /Invalid sports data at networks/,
-  );
-});
-
 test("each league injury report has its own address", () => {
   assert.equal(
     nameInjuryReportRequest("baseball/mlb"),
@@ -195,7 +180,22 @@ test("each league injury report has its own address", () => {
   );
 });
 
-const SEASON = readRecorded("2026-12-16-espn-season");
+test("a player's season counts are her unrounded averages times her games, not the one-decimal figures ESPN shows", () => {
+  const totals = readRecorded("2026-12-20-espn-totals").totals[2026];
+  const wilson = readEspnPlayerStats(totals).players.find((player) => player.id === "3149391");
+  assert.deepEqual(
+    {
+      games: wilson?.games,
+      points: wilson?.points,
+      rebounds: wilson?.rebounds,
+      assists: wilson?.assists,
+      fieldGoals: wilson?.fieldGoals,
+    },
+    { games: 41, points: 1073, rebounds: 384, assists: 132, fieldGoals: [378, 717] },
+  );
+});
+
+const SEASON = readRecorded("2026-12-20-espn-season");
 const PLAYOFF_ID = "401918022";
 
 /** @param {any} answer @param {string} id */
@@ -220,6 +220,7 @@ test("ESPN's season scoreboards read each game's place, time, state, and series 
       away: { team: "IND", score: 83, seriesWins: 1 },
       arena: { name: "Michelob ULTRA Arena", city: "Las Vegas", state: "NV" },
       isNeutral: false,
+      networks: ["USA Net", "CNBC"],
     },
   );
   const regular = records.find((game) => game.start < "2026-09-21");
@@ -249,13 +250,19 @@ test("a league reads each season game with ESPN's part of the season, kind of ga
       seasonType: 3,
       competitionType: "SEMI",
       gameNumber: 3,
+      teamNames: { home: "Las Vegas", away: "Indiana" },
     });
   assert.deepEqual(findEvent(trimNetworkAnswer(month), PLAYOFF_ID).competitions[0].notes, [
     { headline: "Semifinals - Game 3" },
   ]);
   delete event.season;
   Object.assign(event.competitions[0], { type: undefined, notes: [] });
-  assert.deepEqual(readFacts(month), { seasonType: null, competitionType: null, gameNumber: null });
+  assert.deepEqual(readFacts(month), {
+    seasonType: null,
+    competitionType: null,
+    gameNumber: null,
+    teamNames: { home: "Las Vegas", away: "Indiana" },
+  });
 });
 
 test("a season game its league can't read is counted and left out, and the rest still read", () => {
@@ -298,11 +305,35 @@ test("a season game ESPN's scoreboard can't say is counted and left out, and the
   assert.ok(!records.some((game) => game.id === PLAYOFF_ID));
 });
 
-test("a season game ESPN's month and day scoreboards both can't say is counted once", () => {
+test("a season game whose channels ESPN's scoreboard garbles is left out with them", () => {
+  const month = structuredClone(SEASON.months["202610"]);
+  const event = month.events.find((game) =>
+    game.competitions[0].broadcasts?.some((broadcast) => broadcast.names?.length),
+  );
+  assert.ok(event);
+  const [read] = readEspnSeasonGames([{ events: [event] }], findTeamCodeByEspnId).records;
+  assert.ok(read.networks.length);
+  event.competitions[0].broadcasts.find((broadcast) => broadcast.names?.length).names[0] = {
+    value: "private-payload",
+  };
+  const { records, rejected } = readEspnSeasonGames([month], findTeamCodeByEspnId);
+  assert.equal(rejected.size, 1);
+  assert.ok(!records.some((game) => game.id === event.id));
+});
+
+test("a season game ESPN's scoreboards can't say is counted against each kind that listed it", () => {
   const month = structuredClone(SEASON.months["202610"]);
   findEvent(month, PLAYOFF_ID).competitions[0].date = "private-payload";
   const day = { events: [findEvent(month, PLAYOFF_ID)] };
-  assert.equal(listEspnSeasonGames([month], [day], findTeamCodeByEspnId).rejected, 1);
+  const read = (/** @type {any[]} */ days) =>
+    listEspnSeasonGames([month], days, findTeamCodeByEspnId).rejected;
+  assert.deepEqual(
+    [read([day]), read([])],
+    [
+      { months: 1, days: 1 },
+      { months: 1, days: 0 },
+    ],
+  );
 });
 
 test("a game ESPN postponed or canceled, which it marks over but not completed, reads as yet to be played", () => {
@@ -313,15 +344,11 @@ test("a game ESPN postponed or canceled, which it marks over but not completed, 
     const game = readEspnSeasonGames([answer], findTeamCodeByEspnId).records.find(
       (record) => record.id === PLAYOFF_ID,
     );
-    const backup = readBackupGames({ answers: [answer] }, findTeamCodeByEspnId).find(
-      (record) => record.start === competition.date,
-    );
-    for (const read of [game, backup])
-      assert.deepEqual([read?.state, read?.status, read?.period], ["pre", "Postponed", null]);
+    assert.deepEqual([game?.state, game?.status, game?.period], ["pre", "Postponed", null]);
   }
   competition.status.type.completed = true;
-  const [completed] = readBackupGames({ answers: [month] }, findTeamCodeByEspnId).filter(
-    (record) => record.start === competition.date,
+  const completed = readEspnSeasonGames([month], findTeamCodeByEspnId).records.find(
+    (record) => record.id === PLAYOFF_ID,
   );
   assert.equal(completed?.state, "final");
 });
@@ -337,41 +364,20 @@ test("a month kept for its games keeps only the city and state of each arena's a
   });
 });
 
-test("ESPN's scores standing in for the league's carry each playoff team's series wins", () => {
-  const games = readBackupGames({ answers: [SEASON.months["202610"]] }, findTeamCodeByEspnId);
-  const game = games.find((record) => record.start === "2026-10-02T01:00Z");
-  assert.deepEqual(
-    [game?.home, game?.away],
-    [
-      { team: "LVA", score: 94, seriesWins: 2 },
-      { team: "IND", score: 83, seriesWins: 1 },
-    ],
-  );
-});
-
 test("only a game ESPN puts in its playoffs keeps the series wins ESPN hangs on every game two teams play", () => {
   const months = Object.values(SEASON.months);
   const games = readEspnSeasonGames(months, findTeamCodeByEspnId).records;
-  const backups = readBackupGames({ answers: months }, findTeamCodeByEspnId);
   const events = months.flatMap((month) => month.events);
   const outside = events.filter((event) => event.season.type !== 3 && event.competitions[0].series);
   assert.ok(outside.length);
   /** @param {any} event */
-  const readSeriesWins = (event) =>
-    [games.find((game) => game.id === event.id), backups[events.indexOf(event)]].map((game) => [
-      game?.home.seriesWins,
-      game?.away.seriesWins,
-    ]);
-  for (const event of outside)
-    assert.deepEqual(readSeriesWins(event), [
-      [null, null],
-      [null, null],
-    ]);
+  const readSeriesWins = (event) => {
+    const game = games.find((record) => record.id === event.id);
+    return [game?.home.seriesWins, game?.away.seriesWins];
+  };
+  for (const event of outside) assert.deepEqual(readSeriesWins(event), [null, null]);
   const playoff = findEvent(SEASON.months["202610"], PLAYOFF_ID);
-  assert.deepEqual(readSeriesWins(playoff), [
-    [2, 1],
-    [2, 1],
-  ]);
+  assert.deepEqual(readSeriesWins(playoff), [2, 1]);
   const unmarked = structuredClone(SEASON.months["202610"]);
   delete findEvent(unmarked, PLAYOFF_ID).season;
   const [game] = readEspnSeasonGames([unmarked], findTeamCodeByEspnId).records.filter(
@@ -383,4 +389,37 @@ test("only a game ESPN puts in its playoffs keeps the series wins ESPN hangs on 
 test("yesterday is the Eastern day before, across a clock change", () => {
   assert.deepEqual(listRecentEspnDays(Date.parse("2027-03-15T04:30Z")), ["20270314", "20270315"]);
   assert.deepEqual(listRecentEspnDays(Date.parse("2026-11-02T04:30Z")), ["20261031", "20261101"]);
+});
+
+// ESPN's summary of an NBA game under way, recorded with one team in the bonus and the other not.
+const LIVE_GAME = JSON.parse(
+  readFileSync(
+    new URL("../apps/nba/tests/fixtures/2026-12-20-espn-live-game.json", import.meta.url),
+    "utf8",
+  ),
+);
+
+/** @param {any} summary */
+const describeLiveBoxScore = (summary) =>
+  describeEspnBoxScore(summary, { id: LIVE_GAME.eventId }, new Map(), findNbaTeam);
+
+test("a game ESPN follows live gives each team's timeouts left, and one it doesn't gives none", () => {
+  const live = describeLiveBoxScore(LIVE_GAME.summary);
+  assert.deepEqual(
+    [live.state, live.away.team, live.away.timeouts, live.home.team, live.home.timeouts],
+    ["live", "WAS", 6, "BKN", 6],
+  );
+  const unfollowed = structuredClone(LIVE_GAME.summary);
+  unfollowed.header.competitions[0].timeoutsAvailable = false;
+  const box = describeLiveBoxScore(unfollowed);
+  assert.deepEqual([box.away.timeouts, box.home.timeouts], [null, null]);
+});
+
+test("a game ESPN follows live says which team is in the bonus, and one it doesn't says neither", () => {
+  const live = describeLiveBoxScore(LIVE_GAME.summary);
+  assert.deepEqual([live.away.isInBonus, live.home.isInBonus], [true, false]);
+  const unfollowed = structuredClone(LIVE_GAME.summary);
+  unfollowed.header.competitions[0].timeoutsAvailable = false;
+  const box = describeLiveBoxScore(unfollowed);
+  assert.deepEqual([box.away.isInBonus, box.home.isInBonus], [false, false]);
 });
