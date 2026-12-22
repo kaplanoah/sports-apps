@@ -12,6 +12,7 @@ import {
   EXAMPLE_COUNT,
   finishTypedWord,
   listExamples,
+  listFinishingCandidates,
   listOtherReadings,
   listSuggestions,
 } from "./search-suggestions.js";
@@ -81,11 +82,31 @@ function finishName(text, word) {
 const createPlayerCheck = (pages) => (word) => !!pages && startsPlayerName(word, pages);
 
 /**
+ * The pages words find once sent.
+ * @param {string} text
+ * @param {SearchContext} context
+ * @param {SearchPages | null} pages
+ */
+const listSentPages = (text, { dictionary }, pages) =>
+  pages ? findPages(text, { dictionary, pages, isTyping: false }).rows : [];
+
+/**
+ * Whether words find a page or a game once sent.
+ * @param {string} text
+ * @param {SearchContext} context
+ * @param {SearchPages | null} pages
+ */
+const findsAnything = (text, context, pages) =>
+  listSentPages(text, context, pages).length > 0 ||
+  findSearchGames(readSearch(text, context), context).games.length > 0;
+
+/**
  * The suggestions for words as they're typed, and how the line reads the words: a team's or place's
  * name finished from letters across words, as "red s" is the Red Sox, even when the last word means
  * something on its own, unless they're a whole name already, as "new york" is; a half-typed team or
- * place as the name it's finished into; and any other half-typed word left out until it's whole,
- * rather than named as one it can't use.
+ * place as the name it's finished into, when that finds a page or a game, as "Mets at Orioles" may
+ * not; and any other half-typed word left out until it's whole, rather than named as one it can't
+ * use.
  * @param {string} query
  * @param {SearchContext} context
  * @param {SearchPages | null} pages
@@ -93,9 +114,10 @@ const createPlayerCheck = (pages) => (word) => !!pages && startsPlayerName(word,
  */
 function readWhileTyping(query, context, pages) {
   const text = query.trim();
-  const startsPlayer = createPlayerCheck(pages);
-  const suggestions = listSuggestions(query, context, startsPlayer);
-  const name = finishName(text, finishTypedWord(query, context, startsPlayer));
+  const finishing = listFinishingCandidates(query, context, createPlayerCheck(pages));
+  const suggestions = listSuggestions(query, context, finishing);
+  const finished = finishName(text, finishTypedWord(finishing, context));
+  const name = finished && findsAnything(finished.words, context, pages) ? finished : null;
   const isNameStarted = !!name?.isAcrossWords && !context.dictionary.has(name.typed);
   if (isNameStarted) return { suggestions, readText: name.words, name };
   if (!isLastWordHalfTyped(text, context)) return { suggestions, readText: text, name: null };
@@ -274,8 +296,6 @@ export function readTypedSearch(query, state) {
 export function readSentWords(query, context, pages) {
   const text = query.trim();
   const { name } = readWhileTyping(query, context, pages);
-  const isTypedFound =
-    !!pages &&
-    findPages(text, { dictionary: context.dictionary, pages, isTyping: false }).rows.length > 0;
+  const isTypedFound = listSentPages(text, context, pages).length > 0;
   return name && !(name.isForgiven && isTypedFound) ? name.words : query;
 }

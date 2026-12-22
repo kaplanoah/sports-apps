@@ -230,10 +230,11 @@ function listFinishedWords(fragment, kinds, context, startsOtherName) {
  * nothing longer starts, as "weekend" does "this weekend".
  * @param {string} text
  * @param {SearchContext} context
- * @param {(word: string) => boolean} startsOtherName
+ * @param {(word: string) => boolean} [startsOtherName] whether a word starts a name the search
+ *   finds apart from its games, like a player's, which then finishes no name with one letter wrong
  * @returns {Candidate[]}
  */
-function listFinishingCandidates(text, context, startsOtherName) {
+export function listFinishingCandidates(text, context, startsOtherName = () => false) {
   const typed = listTypedWords(text);
   if (readJoin(typed.at(-1)?.word ?? "", context)) return [];
   const space = /\s$/.test(text) ? " " : "";
@@ -504,13 +505,11 @@ function listUseful(candidates, text, context) {
  * What the word being typed is finished into: the first that finds a game, as the first suggestion
  * is, or the first of all when none does, since a team with no games in the season still has its
  * page. A team or a place gives way only to a name in `GIVES_WAY_TO`.
- * @param {string} text
+ * @param {Candidate[]} candidates
  * @param {SearchContext} context
- * @param {(word: string) => boolean} startsOtherName as `listSuggestions` takes it
  * @returns {FinishedWord | null}
  */
-export function finishTypedWord(text, context, startsOtherName) {
-  const candidates = listFinishingCandidates(text, context, startsOtherName);
+export function finishTypedWord(candidates, context) {
   const [first] = candidates;
   if (!first) return null;
   const rivalKinds = GIVES_WAY_TO[first.meaning?.kind ?? ""];
@@ -529,16 +528,12 @@ export function finishTypedWord(text, context, startsOtherName) {
  * whole searches on its one team right after the word that names it.
  * @param {string} text
  * @param {SearchContext} context
- * @param {(word: string) => boolean} [startsOtherName] whether a word starts a name the search
- *   finds apart from its games, like a player's, which then finishes no name with one letter wrong
+ * @param {Candidate[]} [finishing] what `listFinishingCandidates` lists for the words
  * @returns {Suggestion[]}
  */
-export function listSuggestions(text, context, startsOtherName = () => false) {
+export function listSuggestions(text, context, finishing = listFinishingCandidates(text, context)) {
   if (!text.trim()) return [];
-  const [first, ...others] = [
-    ...listFinishingCandidates(text, context, startsOtherName),
-    ...listFollowingCandidates(text, context),
-  ];
+  const [first, ...others] = [...finishing, ...listFollowingCandidates(text, context)];
   const searches = [
     ...listTeamSearchCandidates(first?.text ?? text, context),
     ...listStarterSearchCandidates(first?.text ?? text, context),

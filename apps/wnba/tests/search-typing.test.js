@@ -128,3 +128,31 @@ test("a half-typed team with no games in the season lists its page, is suggested
   assert.deepEqual([suggestions, games], [[], []]);
   assert.equal(readSentWords("conn", context, PAGES), "Connecticut");
 });
+
+test("a half-typed team whose games the words before it rule out leaves the games found so far", () => {
+  const [found, expected] = ["yesterday conn", "yesterday"].map((text) =>
+    readTypedSearch(text, { context: CONTEXT, pages: PAGES, isTyping: true, isGamesOnly: false }),
+  );
+  assert.ok(found.games.length > 0);
+  assert.deepEqual(
+    found.games.map((game) => game.id),
+    expected.games.map((game) => game.id),
+  );
+});
+
+test("with no games in the season, the Search key keeps words that find a page over an arena's name", () => {
+  assert.equal(readSentWords("sta", { ...CONTEXT, games: [] }, PAGES), "sta");
+});
+
+test("with no games in the season, a team's full name keeps its page as its last word is typed", () => {
+  const { rows } = readTypedSearch("las vegas ace", {
+    context: { ...CONTEXT, games: [] },
+    pages: PAGES,
+    isTyping: true,
+    isGamesOnly: false,
+  });
+  assert.deepEqual(
+    rows.map((row) => row.kind),
+    ["team", "section"],
+  );
+});

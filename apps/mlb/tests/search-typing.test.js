@@ -56,6 +56,24 @@ test("typing each club's name a key at a time lists its page even with none of i
   assert.deepEqual(sweepTeamsWithoutGames({ context: CONTEXT, pages: PAGES }), []);
 });
 
+test("a half-typed name whose games the words before it rule out leaves the games found so far", () => {
+  for (const [typed, whole] of [
+    ["mets at ori", "mets"],
+    ["mets in fenw", "mets"],
+    ["all star bre", "all star"],
+  ]) {
+    const [found, expected] = [typed, whole].map((text) =>
+      readTypedSearch(text, { context: CONTEXT, pages: PAGES, isTyping: true, isGamesOnly: false }),
+    );
+    assert.ok(found.games.length > 0, typed);
+    assert.deepEqual(
+      found.games.map((game) => game.id),
+      expected.games.map((game) => game.id),
+      typed,
+    );
+  }
+});
+
 /**
  * What a search shows as it's typed: its rows, as each names its page, and the line over its games.
  * @param {string} text
