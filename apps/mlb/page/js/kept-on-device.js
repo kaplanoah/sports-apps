@@ -1,9 +1,8 @@
 // What this device keeps for each season: its ranking, and when its Updates box counts from.
 
 import { createViewerChoice } from "#shared/device-storage.js";
+import { isPlainObject } from "#shared/json-shape.js";
 import { watchNoteDismissals } from "#shared/updates.js";
-
-const isPlainObject = (value) => !!value && typeof value === "object" && !Array.isArray(value);
 
 /**
  * @param {unknown} stored
