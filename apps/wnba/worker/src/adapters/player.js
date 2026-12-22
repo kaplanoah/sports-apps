@@ -7,13 +7,14 @@ import {
 } from "../../../../../shared/worker/sports-schema.js";
 import { isRecordId } from "../../../../../shared/page/store-path.js";
 import { readLeagueDate } from "../../../page/js/days.js";
+import { findTeamCodeByEspnId } from "../../../page/js/teams.js";
 
 import { averageTotals, readPerGame, readShare } from "../season-averages.js";
 
 // The WNBA ranks a player among its leaders once she has played 31 of the season's 44 games or
 // reached a season's total in that stat, and in a percentage once she has made enough shots. Part
 // way through a season, each is that share of it.
-const FULL_SEASON_GAMES = 44;
+export const FULL_SEASON_GAMES = 44;
 const LEADER_GAMES = 31;
 
 /**
@@ -106,11 +107,26 @@ export const describeTotals = (player) =>
   });
 
 /**
+ * Each player ESPN's whole-league statistics list, under the store's id for her, with her team's
+ * code, or null where ESPN names no team of the league, and her season's totals.
+ * @param {StatsPlayer[]} players
+ * @param {(espnId: string) => string} readId the store's id for a player by ESPN's id for her
+ */
+export const listSeasonTotals = (players, readId) =>
+  players.map((player) => ({
+    id: readId(player.id),
+    team: (player.team === null ? null : findTeamCodeByEspnId(player.team)) ?? null,
+    firstName: player.firstName,
+    lastName: player.lastName,
+    totals: describeTotals(player),
+  }));
+
+/**
  * Whether a game counts toward a player's season: a final of the regular season or the playoffs,
  * on a known day. The All-Star Game and the Commissioner's Cup final count toward neither.
  * @param {Game} game
  */
-const isCountedFinal = (game) =>
+const isLoggedFinal = (game) =>
   game.state === "final" && !game.allStar && !game.isCupFinal && readLeagueDate(game.start) != null;
 
 /** @param {Game} game */
@@ -124,7 +140,7 @@ const isPlayoffGame = (game) => game.round != null;
 export function countSeasonGames(games) {
   /** @type {Map<string, number>} */
   const counts = new Map();
-  for (const game of games.filter((each) => isCountedFinal(each) && !isPlayoffGame(each)))
+  for (const game of games.filter((each) => isLoggedFinal(each) && !isPlayoffGame(each)))
     for (const team of [game.away.team, game.home.team])
       if (team) counts.set(team, (counts.get(team) ?? 0) + 1);
   return Math.max(0, ...counts.values());
@@ -345,7 +361,7 @@ export function describeGameLogs(games, boxScores) {
   /** @type {Map<string, PlayerLog>} */
   const logs = new Map();
   let isWhole = true;
-  for (const game of games.filter(isCountedFinal)) {
+  for (const game of games.filter(isLoggedFinal)) {
     const boxScore = boxScores.get(game.id);
     if (!isFinalBoxScore(boxScore)) {
       isWhole = false;
@@ -361,9 +377,9 @@ export function describeGameLogs(games, boxScores) {
 }
 
 /**
- * A player's numbers in a season, as the store keeps them: her name, her regular season's totals,
- * her last game, and her points in each playoff game. Her last game is her latest in the playoffs
- * once she has played in them.
+ * A player's numbers in a season, as the store keeps them: her name, as the statistics write it or
+ * else her box scores, her regular season's totals, her last game, and her points in each playoff
+ * game. Her last game is her latest in the playoffs once she has played in them.
  * @param {object} read
  * @param {PlayerName | null} read.name as the statistics write it
  * @param {PlayerNumbers["totals"]} read.totals
@@ -374,7 +390,7 @@ export function describePlayerNumbers({ name, totals, log }) {
   const playoffGames = log?.playoffGames ?? [];
   const games = playoffGames.length > 0 ? playoffGames : (log?.regularGames ?? []);
   return validateSportsData(BasketballPlayerNumbers, {
-    name: log?.name ?? name,
+    name: name ?? log?.name ?? null,
     totals,
     lastGame: games.at(-1) ?? null,
     playoffPoints: Object.fromEntries(playoffGames.map((game) => [game.gameId, game.points])),

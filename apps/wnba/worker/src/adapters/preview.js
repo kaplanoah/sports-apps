@@ -21,7 +21,7 @@ const describeMeeting = ({ start, away, home }) => ({
  * meetings that count.
  * @param {any} game
  */
-const isCountedFinal = (game) =>
+const isRegularSeasonFinal = (game) =>
   game.state === "final" && game.round == null && !game.isCupFinal && !game.allStar;
 
 /** @param {any} game @param {string[]} teams two teams, sorted */
@@ -36,7 +36,7 @@ const isBetween = (game, teams) =>
 function listMeetings(seasonGames, teams) {
   const sorted = [...teams].sort();
   return seasonGames
-    .filter((game) => isCountedFinal(game) && isBetween(game, sorted))
+    .filter((game) => isRegularSeasonFinal(game) && isBetween(game, sorted))
     .map(describeMeeting);
 }
 

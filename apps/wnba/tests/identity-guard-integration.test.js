@@ -4,47 +4,31 @@ import { createDurableObjectContext } from "../../../tests/durable-object-contex
 import { createDeferred } from "../../../tests/deferred.js";
 import { createDocs } from "../../../tests/job-context.js";
 import { createBrowserKeys, readPushMessage } from "../../../tests/push-reader.js";
-import { wnba } from "../worker/src/espn-season.js";
 import { listReminderGames, saveSnapshot } from "../worker/src/season-updater.js";
 import { SeasonStore } from "../worker/src/store.js";
 import { nameSchedulePath, nameSeasonPath } from "../../../shared/page/store-path.js";
-import { SEASON } from "./espn-fake.js";
+import { buildSeason, nameGameId, rewindSeason } from "./espn-fake.js";
 
-// The Finals' Game 7, the day before it, with the series tied.
+// The Finals' Game 7, the morning of it, with the series tied.
 const EVENT_ID = "401918311";
 const LEAGUE_GAME_ID = "1042600132";
-const GAME_ID = `game-${EVENT_ID}`;
+const GAME_ID = nameGameId(EVENT_ID);
 const BEFORE_GAME = Date.parse("2026-10-31T12:00:00.000Z");
 const SEASON_KEY = nameSeasonPath(2026);
 const SCHEDULE_KEY = nameSchedulePath(2026);
 const PUSH_ENDPOINT = "https://web.push.apple.com/wnba-fixture";
 
-const MONTHS = Object.values(SEASON.months);
-const GAME_IDS = new Map(
-  MONTHS.flatMap((month) => month.events).map((event) => [event.id, `game-${event.id}`]),
-);
-
-/** @param {any[]} months @param {number} now */
-const buildSeason = (months, now) =>
-  wnba.buildSnapshot(
-    { espn: wnba.readEspnSeason(months, []), standings: SEASON.standings },
-    { season: 2026, gameIds: GAME_IDS, now },
-  );
-
 function listMonthsBeforeGame() {
-  const months = structuredClone(MONTHS);
+  const months = Object.values(rewindSeason(BEFORE_GAME));
   const event = months.flatMap((month) => month.events).find((each) => each.id === EVENT_ID);
-  const [competition] = event.competitions;
-  competition.status = { period: 0, type: { state: "pre", completed: false, shortDetail: "" } };
-  for (const side of competition.competitors) delete side.score;
-  for (const team of competition.series.competitors) team.wins = 3;
+  for (const team of event.competitions[0].series.competitors) team.wins = 3;
   return months;
 }
 
 // The game as the store saves it once ESPN has it final.
 async function readFinalGame() {
   const docs = createDocs();
-  await saveSnapshot(docs, buildSeason(MONTHS, Date.parse("2026-11-01T03:00:00.000Z")));
+  await saveSnapshot(docs, buildSeason({}, { now: Date.parse("2026-11-01T03:00:00.000Z") }));
   const season = await docs.read(SEASON_KEY);
   return season.games.find((/** @type {any} */ game) => game.id === GAME_ID);
 }
@@ -64,7 +48,7 @@ const describeAssociations = () =>
 async function createWnbaFixtureStore() {
   const { ctx } = createDurableObjectContext();
   const clock = { now: BEFORE_GAME };
-  const snapshot = buildSeason(listMonthsBeforeGame(), clock.now);
+  const snapshot = buildSeason({ months: listMonthsBeforeGame() }, { now: clock.now });
   const sent = [];
   const upstream = { snapshot, failVerification: false, reads: [] };
   const createStore = () =>

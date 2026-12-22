@@ -15,6 +15,7 @@ import { IDENTITY_WORK_PER_RUN } from "../shared/worker/identity-backfill.js";
 import { createDurableObjectContext } from "./durable-object-context.js";
 import { createDeferred } from "./deferred.js";
 import { mintId } from "./mint-id.js";
+import { LEAGUE } from "./league-store.js";
 import { SeasonStore as MlbStore } from "../apps/mlb/worker/src/store.js";
 import { SeasonStore as WnbaStore } from "../apps/wnba/worker/src/store.js";
 import { identityPolicy as mlbPolicy } from "../apps/mlb/worker/src/identity-policy.js";
@@ -33,15 +34,6 @@ const POLICY = {
   readSeriesFacts: () => ({}),
 };
 
-const LEAGUE = {
-  createLoadSnapshot: () => async () => ({ season: 2026 }),
-  loadCurrentSnapshot: async () => ({ season: 2026 }),
-  readUpdates: async () => null,
-  saveSnapshot: async () => {},
-  describeSnapshotStatus: () => ({}),
-  choosePollDelay: () => 60_000,
-  listNotifications: () => [],
-};
 const Store = createSeasonStore({ identity: POLICY, ...LEAGUE });
 const HeldModeStore = createSeasonStore({
   identity: { ...POLICY, nativeIdMode: undefined },

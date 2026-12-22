@@ -106,3 +106,35 @@ export function createEspnMonth({ home, away, venue }, id, start, { score } = {}
   };
   return { events: [{ id, date: start, season: { type: 2 }, competitions: [competition] }] };
 }
+
+/** @param {any} event */
+function rewindEvent(event) {
+  const competition = event.competitions[0];
+  competition.status = { period: 0, type: { state: "pre", completed: false, shortDetail: "" } };
+  for (const side of competition.competitors) delete side.score;
+}
+
+/**
+ * ESPN's scoreboards of a season's months as ESPN had them at `now`, each game after it yet to
+ * start.
+ * @param {Record<string, any>} months
+ * @param {number} now
+ * @returns {Record<string, any>}
+ */
+export function rewindEspnMonths(months, now) {
+  const rewound = structuredClone(months);
+  for (const month of Object.values(rewound))
+    for (const event of month.events) if (Date.parse(event.date) > now) rewindEvent(event);
+  return rewound;
+}
+
+/**
+ * A league's standings read from ESPN's tables, as of the games its months list.
+ * @param {ReturnType<typeof import("../shared/worker/espn-basketball.js").createEspnBasketball>} league
+ * @param {Record<string, any>} months ESPN's scoreboard of each month of the season
+ */
+export function createStandingsReader(league, months) {
+  const { games } = league.listGames(Object.values(months), []);
+  /** @param {any} answers @param {any[] | undefined} saved */
+  return (answers, saved) => league.readStandings(answers, saved, games);
+}

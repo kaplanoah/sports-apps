@@ -9,7 +9,7 @@ import {
   validateSportsData,
 } from "./sports-schema.js";
 import { isSameJson } from "../page/compare.js";
-import { isMintedId, isRecordType, nameMintedId } from "../page/store-path.js";
+import { isRecordType, nameMintedId } from "../page/store-path.js";
 import {
   describeMatchEvidence,
   findConfidentMatch,
@@ -375,6 +375,20 @@ async function readEligibleAssociation(transaction, league, type, vendor, vendor
 }
 
 /**
+ * Each record of a batch once, by its vendor ID, with every fact the batch names for it.
+ * @param {{ vendorId: string, facts?: object }[]} records
+ * @returns {Record<string, any>[]}
+ */
+function mergeRecords(records) {
+  /** @type {Map<string, Record<string, any>>} */
+  const byId = new Map();
+  for (const { vendorId, facts } of records) {
+    byId.set(vendorId, { ...byId.get(vendorId), ...facts, id: vendorId });
+  }
+  return [...byId.values()];
+}
+
+/**
  * The storage transaction owns lookup and creation, including collision checks and reconciliation.
  * @param {any} storage Durable Object storage
  * @param {string} league
@@ -537,7 +551,9 @@ export function createIdentityLookup(
      * league's own while it keeps the league's IDs, and otherwise its ID in the ledger, taken as
      * the ledger first sees it from the record a former vendor named that it confidently matches,
      * or else minted. One transaction reads the mode and names the whole batch, so a
-     * switch never splits one, and an empty batch opens none.
+     * switch never splits one, and an empty batch opens none. A record the batch names twice is
+     * one record with every fact each names, since two would leave the ledger two candidates for
+     * it, matching neither.
      * @param {"game" | "player"} type
      * @param {{ vendorId: string, facts?: object }[]} records
      * @returns {Promise<Map<string, string>>} each record's ID, by the league's
@@ -551,9 +567,8 @@ export function createIdentityLookup(
           for (const { vendorId } of records) ids.set(vendorId, vendorId);
           return ids;
         }
-        const batch = records.map(({ vendorId, facts }) => ({ id: vendorId, ...facts }));
-        for (const { vendorId, facts } of records) {
-          if (ids.has(vendorId)) continue;
+        const batch = mergeRecords(records);
+        for (const { id: vendorId, ...facts } of batch) {
           const asked = { type, vendor: nativeVendor, vendorId, facts };
           ids.set(vendorId, await discoverNativeIn(transaction, asked, batch));
         }
@@ -682,16 +697,8 @@ export function createIdentityLookup(
 }
 
 /**
- * The league's ID for a record the ledger doesn't hold: the ID itself, as a store still on vendor
- * IDs names its records by the league's, but never a minted one, which no league names.
- * @param {"game" | "player"} type @param {string} id
- */
-const nameUnlistedLeagueId = (type, id) => (isMintedId(type, id) ? null : id);
-
-/**
- * How readers name a record: an asked ID becomes the ledger's internal ID for it, a read of the
- * league asks for the record by the league's own ID, and the records a read of the league answers
- * with take the IDs the store keeps them under.
+ * How readers name a record: an asked ID becomes the ledger's internal ID for it, and the records
+ * a read of the league answers with take the IDs the store keeps them under.
  * @param {ReturnType<typeof createIdentityLookup>} lookup
  * @param {string} leagueVendor the league's own vendor
  * @param {string[]} [formerVendors] vendors the league once named its records by, whose IDs still
@@ -706,14 +713,6 @@ export const createRecordIds = (lookup, leagueVendor, formerVendors = []) => ({
     }
     return id;
   },
-  /**
-   * The league's ID for a record, or null when the league doesn't name it.
-   * @param {"game" | "player"} type @param {string} id
-   */
-  async nameLeagueId(type, id) {
-    const vendorId = await lookup.readVendorId(type, leagueVendor, id);
-    return vendorId === undefined ? nameUnlistedLeagueId(type, id) : vendorId;
-  },
   nameStoreIds: lookup.nameStoreIds,
 });
 
@@ -725,7 +724,6 @@ export const createRecordIds = (lookup, leagueVendor, formerVendors = []) => ({
  */
 export const LEAGUE_RECORD_IDS = {
   resolve: async (type, id) => id,
-  nameLeagueId: async (type, id) => nameUnlistedLeagueId(type, id),
   nameStoreIds: async (type, records) =>
     new Map(records.map(({ vendorId }) => [vendorId, vendorId])),
 };

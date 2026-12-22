@@ -1,5 +1,11 @@
 import { readFileSync } from "node:fs";
-import { createEspnMonth, createFakeEspn as createLeagueEspn } from "../../../tests/espn-fake.js";
+import {
+  createEspnMonth,
+  createFakeEspn as createLeagueEspn,
+  createStandingsReader,
+  rewindEspnMonths,
+} from "../../../tests/espn-fake.js";
+import { nba } from "../worker/src/espn-season.js";
 
 // ESPN's 2025-26 season, each month from October to June, recorded after the Finals: preseason, the
 // NBA Cup, the All-Star break, the play-in, and every playoff round, with the final standings.
@@ -23,6 +29,14 @@ export const createFakeEspn = ({
   months = SEASON.months,
   standings = SEASON.standings.conferences,
 } = {}) => createLeagueEspn({ months, standings });
+
+/**
+ * The recorded season's months as ESPN had them at `now`, each game after it yet to start.
+ * @param {number} now
+ */
+export const rewindSeason = (now) => rewindEspnMonths(SEASON.months, now);
+
+export const readStandings = createStandingsReader(nba, SEASON.months);
 
 /**
  * ESPN's scoreboard of a month with one game between two teams of the season.

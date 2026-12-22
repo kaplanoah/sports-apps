@@ -59,32 +59,37 @@ export const averageTotals = (row) => ({
 });
 
 /**
- * A player's regular season, under the store's id for her and the team she plays for.
+ * A player's regular season, under the store's id for her and the team she plays for, or null
+ * where her source names no team of the league.
  * @typedef {object} SeasonPlayer
  * @property {string} id
- * @property {string} team
+ * @property {string | null} team
  * @property {string} firstName
  * @property {string} lastName
  * @property {Record<string, number>} totals her season's totals, as her numbers keep them
  */
 
 /**
- * Every player who has played this season, with her averages a game.
+ * Every player who has played this season for a team of the league, with her averages a game.
  * @param {SeasonPlayer[]} players
  * @returns {PlayerAverages[]}
  */
 export const describeAverages = (players) =>
-  players
-    .filter(({ totals }) => totals.GP > 0)
-    .map(({ id, team, firstName, lastName, totals }) => ({
-      team,
-      id,
-      firstName,
-      lastName,
-      games: totals.GP,
-      ...averageTotals(totals),
-      fieldGoalShare: readShare("FGM", "FGA")(totals),
-    }));
+  players.flatMap(({ id, team, firstName, lastName, totals }) =>
+    team && totals.GP > 0
+      ? [
+          {
+            team,
+            id,
+            firstName,
+            lastName,
+            games: totals.GP,
+            ...averageTotals(totals),
+            fieldGoalShare: readShare("FGM", "FGA")(totals),
+          },
+        ]
+      : [],
+  );
 
 /**
  * Every player's averages a season as the store keeps them.

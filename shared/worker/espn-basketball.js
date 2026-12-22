@@ -355,9 +355,8 @@ export function createEspnBasketball(league) {
    * @param {number} season
    */
   function isSeasonStandings(answer, season) {
-    const tables = answer?.standings
-      ? [answer]
-      : (answer?.children ?? []).map((/** @type {any} */ child) => child);
+    /** @type {any[]} */
+    const tables = answer?.standings ? [answer] : (answer?.children ?? []);
     const year = league.standings.nameSeason(season);
     return tables.length > 0 && tables.every((table) => table.standings?.season === year);
   }
@@ -373,6 +372,8 @@ export function createEspnBasketball(league) {
    * @param {FeedStorage} [options.storage]
    * @param {ReadDoc} [options.readDoc]
    * @param {any} [options.identityLookup] the store's identity lookup, which names ESPN's games
+   * @param {(snapshot: any) => Promise<any>} [options.addToSnapshot] what a league adds to each
+   *   season it reads, as the WNBA adds when each game seen live ended
    */
   function createSnapshotLoader({
     fetchImpl = (input, init) => fetch(input, init),
@@ -380,6 +381,7 @@ export function createEspnBasketball(league) {
     storage = createMemoryStorage(),
     readDoc = async () => null,
     identityLookup = null,
+    addToSnapshot = async (snapshot) => snapshot,
   } = {}) {
     const headers = nameEspnHeaders(league.userAgent);
     const standingsFeeds = createFeedKeeper({ feeds: STANDINGS_FEEDS, now, storage });
@@ -457,7 +459,7 @@ export function createEspnBasketball(league) {
     // The conferences' table places each team in its conference, and a league that seeds its
     // playoffs league-wide places it in the league from a table of its own.
     /** @param {number} season @param {ReturnType<typeof createFeedReadStatus>} status */
-    async function readStandings(season, status) {
+    async function fetchStandingsTables(season, status) {
       const conferences = await readStandingsTable(
         "standings",
         nameStandingsRequest(season),
@@ -514,7 +516,7 @@ export function createEspnBasketball(league) {
       if (days.length) await standingsFeeds.noteFinalCount(countFinals(days));
       const espn = readEspnSeason(months, days);
       noteUnreadGames(espn.rejected, status);
-      const standings = espn.hasSeasonBegun ? await readStandings(season, status) : null;
+      const standings = espn.hasSeasonBegun ? await fetchStandingsTables(season, status) : null;
       const snapshot = buildSnapshot(
         { espn, standings },
         {
@@ -524,15 +526,19 @@ export function createEspnBasketball(league) {
           now: requestedAt,
         },
       );
-      return { ...snapshot, ...status.readStatus() };
+      return addToSnapshot({ ...snapshot, ...status.readStatus() });
     }
 
-    const loadSnapshot = createReusedLoader(fetchSnapshot, BasketballSeason.SNAPSHOT_REUSE_MS, now);
+    const loadReusedSnapshot = createReusedLoader(
+      fetchSnapshot,
+      BasketballSeason.SNAPSHOT_REUSE_MS,
+      now,
+    );
     // A read to verify reads afresh rather than share a recent one.
     /** @type {(season: number, options?: { verify?: boolean }) => Promise<any>} */
-    const loadSeason = (season, { verify = false } = {}) =>
-      verify ? fetchSnapshot(season, now(), true) : loadSnapshot(season);
-    return { fetchSnapshot, loadSnapshot: loadSeason };
+    const loadSnapshot = (season, { verify = false } = {}) =>
+      verify ? fetchSnapshot(season, now(), true) : loadReusedSnapshot(season);
+    return { loadSnapshot };
   }
 
   // ESPN lists a season's games once the league releases its schedule, months before it starts,

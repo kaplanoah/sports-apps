@@ -560,7 +560,7 @@ test("the preview route serves the meetings from the season's games the store ke
   const { keys, readDoc } = keepSeasonGames({
     "meetings/2026-IND-LVA": { season: 2026, teams: ["IND", "LVA"], meetings: [] },
   });
-  const server = createPreviewServer({ now: () => NOW });
+  const server = createPreviewServer();
 
   const response = await askPreview(server, "season=2026&away=IND&home=LVA", readDoc);
 
@@ -573,7 +573,7 @@ test("the preview route serves the meetings from the season's games the store ke
 });
 
 test("a preview of a season the store keeps no games for is a 404", async () => {
-  const server = createPreviewServer({ now: () => NOW });
+  const server = createPreviewServer();
   const { readDoc } = keepSeasonGames();
   const response = await askPreview(server, "season=2025&away=IND&home=LVA", readDoc);
   assert.match(
@@ -582,9 +582,9 @@ test("a preview of a season the store keeps no games for is a 404", async () => 
   );
 });
 
-test("a preview needs two different teams and a season, and is refused before reading the store otherwise", async () => {
+test("a preview needs two different teams and a season that is one, and is refused before reading the store otherwise", async () => {
   const { keys, readDoc } = keepSeasonGames();
-  const server = createPreviewServer({ now: () => NOW });
+  const server = createPreviewServer();
   for (const query of [
     "away=IND",
     "away=IND&home=IND",
@@ -597,7 +597,7 @@ test("a preview needs two different teams and a season, and is refused before re
 });
 
 test("a preview whose store fails to read fails", async () => {
-  const server = createPreviewServer({ now: () => NOW });
+  const server = createPreviewServer();
   await assert.rejects(
     askPreview(server, "season=2026&away=IND&home=LVA", async () => {
       throw new Error("Storage unavailable");

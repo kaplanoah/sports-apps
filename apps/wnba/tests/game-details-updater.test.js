@@ -392,27 +392,21 @@ test("finals fill a few a run, newest first, the current season's and then each 
 });
 
 test("each team's last game is kept too, from the regular season as from the playoffs, and a game in both is read once", async () => {
-  const seattlesLast = {
-    ...ACES_AT_FEVER,
-    id: "1022600325",
-    start: "2026-09-24T02:00:00Z",
-    away: { team: "DAL" },
-    home: { team: "SEA" },
-  };
   const { docs, runJob, takeRequests } = createRun({
     seasons: { 2026: [ACES_AT_FEVER] },
-    nearest: { 2026: [seattlesLast, ACES_AT_FEVER] },
-    answer: (url) =>
-      url === nameScoreboardRequest(seattlesLast.start) ? { events: [] } : listAnswers()[url],
+    nearest: { 2026: [VALKYRIES_AT_WINGS, ACES_AT_FEVER] },
   });
 
   await runJob();
 
-  assert.deepEqual(listScoreboardGames(takeRequests(), [ACES_AT_FEVER, seattlesLast]), [
+  assert.deepEqual(listScoreboardGames(takeRequests(), [ACES_AT_FEVER, VALKYRIES_AT_WINGS]), [
+    VALKYRIES_AT_WINGS.id,
     ACES_AT_FEVER.id,
-    seattlesLast.id,
   ]);
-  assert.ok(docs.stored.has(`games/${ACES_AT_FEVER.id}`));
+  assert.deepEqual(listDetailWrites(docs).sort(), [
+    `games/${VALKYRIES_AT_WINGS.id}`,
+    `games/${ACES_AT_FEVER.id}`,
+  ]);
 });
 
 test("a game the season's games hold as final keeps its box score while a team's nearest still hold it as live", async () => {

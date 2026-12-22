@@ -65,6 +65,18 @@ test("a record a former vendor names keeps its ID once the native vendor first n
   assert.equal(await lookup.read("game", "league", "1022600001"), GAME);
 });
 
+test("a record a batch names twice is matched once, by every fact each names", async () => {
+  const { ctx } = createDurableObjectContext();
+  const lookup = createLookup(ctx.storage);
+  await saveFormerRecords(lookup);
+  const { firstName, lastName, season, ...rest } = FORMER_PLAYER;
+  const players = await lookup.nameStoreIds("player", [
+    { vendorId: "4433402", facts: { firstName, lastName, season } },
+    { vendorId: "4433402", facts: rest },
+  ]);
+  assert.deepEqual([...players], [["4433402", PLAYER]]);
+});
+
 test("a native record that matches no former record, or not confidently, takes a minted ID", async () => {
   const { ctx } = createDurableObjectContext();
   const lookup = createLookup(ctx.storage);

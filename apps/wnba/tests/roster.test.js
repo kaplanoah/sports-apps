@@ -171,7 +171,7 @@ test("a player whose facts don't read keeps her saved entry while her teammates 
  * @param {Record<string, any>} docs
  */
 async function askForRoster(query, docs) {
-  const response = await createRosterServer({ now: () => NOW }).serveRoster(
+  const response = await createRosterServer().serveRoster(
     new URL(`https://wnba.test/roster?${query}`),
     async (key) => docs[key] ?? null,
   );
@@ -193,6 +193,13 @@ test("a roster is the one the store keeps for the team and season, the current s
       body: stored[nameRosterKey(2026, "NYL")],
     });
   assert.deepEqual(await askForRoster("team=NYL&season=2025", stored), {
+    status: 200,
+    body: KEPT_ROSTERS.rosters[2025].NYL,
+  });
+
+  const nextSeason = { ...stored, [CURRENT_SEASON_PATH]: { season: 2027 } };
+  nextSeason[nameRosterKey(2027, "NYL")] = KEPT_ROSTERS.rosters[2025].NYL;
+  assert.deepEqual(await askForRoster("team=NYL", nextSeason), {
     status: 200,
     body: KEPT_ROSTERS.rosters[2025].NYL,
   });

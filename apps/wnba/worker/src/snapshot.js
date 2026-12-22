@@ -1,8 +1,5 @@
-// Reads the WNBA's season from ESPN for the store, adding when each game seen live ended, and reads
-// moments apart share one trip to it.
+// Reads the WNBA's season from ESPN for the store, adding when each game seen live ended.
 import { createMemoryStorage } from "../../../../shared/worker/feed-keeper.js";
-import { SNAPSHOT_REUSE_MS } from "../../../../shared/worker/basketball-season.js";
-import { createReusedLoader } from "../../../../shared/worker/upstream.js";
 import { createGameEnds } from "./game-ends.js";
 import { createEspnGameReader, readEndTime } from "./adapters/lead.js";
 import { wnba } from "./espn-season.js";
@@ -33,7 +30,6 @@ export function createSnapshotLoader({
   readDoc = async () => null,
   identityLookup = null,
 } = {}) {
-  const season = wnba.createSnapshotLoader({ fetchImpl, now, storage, readDoc, identityLookup });
   const espnGames = createEspnGameReader({ fetchImpl, identityLookup });
   const gameEnds = createGameEnds({
     loadEndTime: (game) =>
@@ -49,13 +45,8 @@ export function createSnapshotLoader({
     storage,
   });
 
-  /**
-   * @param {number} year
-   * @param {number} requestedAt
-   * @param {boolean} [verify]
-   */
-  async function fetchSnapshot(year, requestedAt, verify = false) {
-    const read = await season.fetchSnapshot(year, requestedAt, verify);
+  /** @param {any} read */
+  async function addEnds(read) {
     const ends = await gameEnds.readEnds(listWatchedGames(read));
     return {
       ...read,
@@ -64,11 +55,12 @@ export function createSnapshotLoader({
     };
   }
 
-  const loadReusedSnapshot = createReusedLoader(fetchSnapshot, SNAPSHOT_REUSE_MS, now);
-  // A read to verify reads afresh rather than share a recent one.
-  /** @type {(year: number, options?: { verify?: boolean }) => Promise<any>} */
-  const loadSnapshot = (year, { verify = false } = {}) =>
-    verify ? fetchSnapshot(year, now(), true) : loadReusedSnapshot(year);
-
-  return { loadSnapshot };
+  return wnba.createSnapshotLoader({
+    fetchImpl,
+    now,
+    storage,
+    readDoc,
+    identityLookup,
+    addToSnapshot: addEnds,
+  });
 }

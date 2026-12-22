@@ -246,10 +246,14 @@ test("on a phone, a game's teams sit at one height under its title whether it's 
   await page.setViewportSize({ width: 390, height: 844 });
   const app = await openApp(page, { league: { summaries: { 1042600112: liveSummary } } });
   await app.changeSeason(startValkyriesAtWings);
-  /** @param {string} name */
-  const measureBand = async (name) => {
+  /**
+   * @param {string} name
+   * @param {boolean} [isInBonus] whether the home side shows Bonus, which the band waits for
+   */
+  const measureBand = async (name, isInBonus = false) => {
     const sheet = await openGameSheet(page, name);
     await expect(sheet.locator(".faceoff-score")).toBeVisible();
+    if (isInBonus) await expect(sheet.locator(".faceoff-side.home .bonus")).toHaveText("Bonus");
     const band = await sheet.locator(".sheet-top").evaluate((top) => {
       const measure = (/** @type {string} */ selector) =>
         /** @type {Element} */ (top.querySelector(selector)).getBoundingClientRect();
@@ -274,7 +278,7 @@ test("on a phone, a game's teams sit at one height under its title whether it's 
   };
 
   const final = await measureBand(ACES_AT_FEVER);
-  const live = await measureBand(VALKYRIES_AT_WINGS);
+  const live = await measureBand(VALKYRIES_AT_WINGS, true);
   const upcoming = await measureBand(FEVER_AT_ACES);
   for (const band of [live, upcoming]) expect(band.title).toBeCloseTo(final.title, 0);
   for (const band of [final, live, upcoming])

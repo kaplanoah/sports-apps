@@ -51,12 +51,12 @@ export function createReadDetail({ docs, fetchImpl, now, storage, recordIds, ide
   const espnGames = createEspnGameReader({ fetchImpl, identityLookup });
   const services = {
     docs,
-    rosters: createRosterServer({ now }),
+    rosters: createRosterServer(),
     boxScore: createBoxScoreServer({ recordIds, espnGames }),
     highlights: createHighlightsServer({ fetchImpl, espnGames }),
     lead: createLeadServer({ fetchImpl, espnGames }),
-    player: createPlayerServer({ now }),
-    preview: createPreviewServer({ now }),
+    player: createPlayerServer(),
+    preview: createPreviewServer(),
   };
   return createDetailReads(DETAIL_READS, { storage, now, docs, services, recordIds });
 }

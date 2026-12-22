@@ -6,6 +6,7 @@ import { readEspnPlayerStats } from "../../../shared/worker/espn-adapter.js";
 import { createIdentityDocuments } from "../../../shared/worker/identity-documents.js";
 import { createPlayerServer } from "../worker/src/player.js";
 import {
+  FULL_SEASON_GAMES,
   countSeasonGames,
   describeGameLogs,
   describePlayerNumbers,
@@ -32,7 +33,6 @@ import { createDurableObjectContext } from "../../../tests/durable-object-contex
 import { createJobStorage } from "../../../tests/job-context.js";
 
 const NOW = Date.parse(ESPN_ROSTERS.recordedAt);
-const FULL_SEASON_GAMES = 44;
 const STEWART = "2998928";
 const IONESCU = "4066533";
 const FIEBICH = "4683006";
@@ -174,7 +174,7 @@ function describePastDocs() {
  * @param {Record<string, any>} [docs]
  */
 async function askForPlayer(query, docs = describeCurrentDocs()) {
-  const response = await createPlayerServer({ now: () => NOW }).servePlayer(
+  const response = await createPlayerServer().servePlayer(
     new URL(`https://wnba.test/player?${query}`),
     async (key) => docs[key] ?? null,
   );
@@ -371,6 +371,27 @@ test("a game she played less than a minute of, which a box score writes as 0 min
 
   assert.deepEqual([numbers.lastGame?.gameId, numbers.lastGame?.minutes], [game.id, 0]);
   assert.deepEqual(numbers.playoffPoints, { [game.id]: 2 });
+});
+
+test("her numbers take her name as the statistics write it, and her box scores' only without one", () => {
+  const { game, boxScore } = describeStoredFinal({
+    id: "1022600202",
+    start: "2026-06-14T23:30:00Z",
+    away: {
+      team: "NYL",
+      score: 80,
+      players: [{ id: STEWART, firstName: "Stewie", lastName: "Stewart", minutes: 30, points: 20 }],
+    },
+    home: { team: "IND", score: 77 },
+  });
+  const log = describeGameLogs([game], new Map([[game.id, boxScore]])).logs.get(STEWART) ?? null;
+  const name = { firstName: "Breanna", lastName: "Stewart" };
+
+  assert.deepEqual(describePlayerNumbers({ name, totals: null, log }).name, name);
+  assert.deepEqual(describePlayerNumbers({ name: null, totals: null, log }).name, {
+    firstName: "Stewie",
+    lastName: "Stewart",
+  });
 });
 
 test("a player who hasn't played has her facts and no games", async () => {

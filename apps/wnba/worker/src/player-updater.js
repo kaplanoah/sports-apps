@@ -7,6 +7,7 @@ import {
   listPastSeasons,
 } from "../../../../shared/worker/background-job.js";
 import { createFeedKeeper } from "../../../../shared/worker/feed-keeper.js";
+import { nameReadsKey } from "../../../../shared/worker/game-details-job.js";
 import {
   catchFailure,
   noteFailure,
@@ -26,7 +27,7 @@ import {
   describeGameLogs,
   describePlayerNumbers,
   describeRanks,
-  describeTotals,
+  listSeasonTotals,
   nameNumbersKey,
   nameRanksKey,
 } from "./adapters/player.js";
@@ -38,6 +39,7 @@ import { describeAveragesDoc, listLeaders, nameAveragesKey } from "./season-aver
 import { indexRosters } from "./player-index.js";
 import { nameSchedulePath, nameSeasonPath } from "../../../../shared/page/store-path.js";
 import { namePlayerIds } from "./store-ids.js";
+import { readStoreId } from "../../../../shared/worker/basketball-season.js";
 import { readCurrentSeason } from "../../../../shared/worker/store-reads.js";
 import { describeRoster, nameRosterKey } from "./adapters/roster.js";
 import {
@@ -278,24 +280,14 @@ const listPlayed = (stats, ids) =>
       .map((player) => /** @type {string} */ (ids.get(player.id))),
   );
 
-/**
- * Each counted final's box score the store keeps, by the store's id for the game.
- * @param {RunContext} context
- * @param {Game[]} games
- */
-async function readBoxScores(context, games) {
-  const finals = games.filter((game) => game.state === "final" && !game.allStar);
-  const details = await Promise.all(
-    finals.map((game) => context.docs.read(nameGameDetailsKey(game.id))),
-  );
-  return new Map(finals.map((game, index) => [game.id, details[index]?.boxScore ?? null]));
-}
-
 /** One store's update, with what it keeps between runs while it stays in memory. */
 function createStoreUpdate(historyOnly = false) {
   /** @type {ReturnType<typeof createFeedKeeper> | null} */
   let keeper = null;
   const savedDocs = createSavedDocs();
+
+  /** @type {Map<number, { finalsRead: any, boxScores: Map<string, any> }>} */
+  const keptBoxScores = new Map();
 
   const readKeeper = () => /** @type {ReturnType<typeof createFeedKeeper>} */ (keeper);
 
@@ -306,6 +298,33 @@ function createStoreUpdate(historyOnly = false) {
    */
   async function saveDoc({ docs, log }, key, doc) {
     if (await savedDocs.saveDoc(docs, key, doc)) addOne(log.saved, key.split("/")[0]);
+  }
+
+  /**
+   * Each counted final's box score the store keeps, by the store's id for the game, read again only
+   * once the season's finals, or the game-details job's reads of them, have changed since the last
+   * run. A final's box score changes by a read that job records, or by a sheet's read of one that
+   * job still reads again, so a change shows here by that job's next read at the latest.
+   * @param {RunContext} context
+   * @param {number} season
+   * @param {Game[]} games
+   */
+  async function readBoxScores(context, season, games) {
+    const finals = games.filter((game) => game.state === "final" && !game.allStar);
+    const finalsRead = {
+      finals: finals.map((game) => game.id),
+      reads: (await context.storage.get(nameReadsKey(season))) ?? null,
+    };
+    const kept = keptBoxScores.get(season);
+    if (kept && isSameJson(kept.finalsRead, finalsRead)) return kept.boxScores;
+    const details = await Promise.all(
+      finals.map((game) => context.docs.read(nameGameDetailsKey(game.id))),
+    );
+    const boxScores = new Map(
+      finals.map((game, index) => [game.id, details[index]?.boxScore ?? null]),
+    );
+    keptBoxScores.set(season, { finalsRead, boxScores });
+    return boxScores;
   }
 
   /**
@@ -481,18 +500,15 @@ function createStoreUpdate(historyOnly = false) {
    */
   async function savePlayers(context, season, { stats, games, boxScores, ids }) {
     const { isWhole, logs } = describeGameLogs(games, boxScores);
-    const players = stats.players.map((player) => ({
-      player,
-      id: /** @type {string} */ (ids.get(player.id)),
-      totals: describeTotals(player),
-    }));
+    const players = listSeasonTotals(
+      stats.players,
+      (espnId) => /** @type {string} */ (ids.get(espnId)),
+    );
     const byId = new Map(players.map((each) => [each.id, each]));
     for (const id of new Set([...byId.keys(), ...logs.keys()])) {
       const player = byId.get(id);
       const numbers = describePlayerNumbers({
-        name: player
-          ? { firstName: player.player.firstName, lastName: player.player.lastName }
-          : null,
+        name: player ? { firstName: player.firstName, lastName: player.lastName } : null,
         totals: player?.totals ?? null,
         log: logs.get(id) ?? null,
       });
@@ -506,15 +522,7 @@ function createStoreUpdate(historyOnly = false) {
         countSeasonGames(games),
       ),
     );
-    const averages = describeAveragesDoc(
-      season,
-      players.flatMap(({ player, id, totals }) => {
-        const team = player.team === null ? null : findTeamCodeByEspnId(player.team);
-        return team
-          ? [{ id, team, firstName: player.firstName, lastName: player.lastName, totals }]
-          : [];
-      }),
-    );
+    const averages = describeAveragesDoc(season, players);
     await saveDoc(context, nameAveragesKey(season), averages);
     await saveLeaders(context, season, averages.players);
     return isWhole;
@@ -557,14 +565,16 @@ function createStoreUpdate(historyOnly = false) {
       isCurrent ? readOutFeeds(reads, series) : TEAM_KEYS.map(() => NO_ONE_OUT),
     ]);
     const espnRosters = listRostersToSave(answers, keptRosters);
-    const boxScores = await readBoxScores(context, games);
+    const boxScores = await readBoxScores(context, season, games);
     const answeredRosters = TEAM_KEYS.flatMap((team, index) => {
       const roster = espnRosters[index];
       return roster ? [{ team, roster }] : [];
     });
     const seasonPlayers = listSeasonPlayers(stats, answeredRosters, keptRosters);
-    const readPlayerId = await namePlayerIds(context.recordIds, season, seasonPlayers);
-    const ids = new Map(seasonPlayers.map(({ id }) => [String(id), readPlayerId(id)]));
+    const named = await namePlayerIds(context.recordIds, season, seasonPlayers);
+    const ids = new Map(
+      seasonPlayers.map(({ id }) => [String(id), readStoreId(named, "player", id)]),
+    );
     const rostersWhole = isCurrent
       ? await saveCurrentRosters(reads, season, {
           espnRosters,

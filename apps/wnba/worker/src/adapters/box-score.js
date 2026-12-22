@@ -1,6 +1,7 @@
 import { identityPolicy } from "../identity-policy.js";
 import { describeEspnBoxScore, listBoxScorePlayers } from "./espn-box-score.js";
 import { createEspnGameReader } from "./lead.js";
+import { namePlayerIds } from "../store-ids.js";
 
 /** @typedef {import("../../../../../shared/worker/identity.js").RecordIds} RecordIds */
 /** @typedef {{ season?: number, isCupFinal?: boolean, round?: number }} GameFacts */
@@ -26,21 +27,6 @@ export const describeBoxScoreGame = (stored, season) => ({
 });
 
 /**
- * The store's id of each player ESPN's box score names, by ESPN's id.
- * @param {RecordIds} recordIds
- * @param {any} summary ESPN's game summary
- * @param {number | undefined} season
- */
-const namePlayers = (recordIds, summary, season) =>
-  recordIds.nameStoreIds(
-    "player",
-    listBoxScorePlayers(summary).map(({ espnId, firstName, lastName, team, number }) => ({
-      vendorId: espnId,
-      facts: { firstName, lastName, season, team, number },
-    })),
-  );
-
-/**
  * Reads a game's box score afresh from ESPN's summary of it, naming each player by the store's id
  * for her. Without one, it fails with a 404.
  * @param {{ recordIds: RecordIds, espnGames?: import("./lead.js").EspnGameReader }} options
@@ -58,7 +44,14 @@ export function createBoxScoreReader({ recordIds, espnGames = createEspnGameRead
       describeEspnBoxScore(
         summary,
         { id: game.id, ...game.facts },
-        await namePlayers(recordIds, summary, game.facts.season),
+        await namePlayerIds(
+          recordIds,
+          game.facts.season,
+          listBoxScorePlayers(summary).map(({ espnId, firstName, lastName, team, number }) => ({
+            id: espnId,
+            facts: { firstName, lastName, team, number },
+          })),
+        ),
       );
     if (!boxScore) throw Object.assign(new Error(NOT_YET_MESSAGE), { status: 404 });
     return boxScore;

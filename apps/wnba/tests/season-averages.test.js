@@ -2,28 +2,22 @@ import test from "node:test";
 import assert from "node:assert/strict";
 import { readEspnPlayerStats } from "../../../shared/worker/espn-adapter.js";
 import {
+  FULL_SEASON_GAMES,
   describeRanks,
   describeRegularSeason,
-  describeTotals,
+  listSeasonTotals,
 } from "../worker/src/adapters/player.js";
 import { describeAverages, listLeaders } from "../worker/src/season-averages.js";
-import { findTeamCodeByEspnId } from "../page/js/teams.js";
 import { ESPN_TOTALS } from "./player-fixtures.js";
-
-const FULL_SEASON_GAMES = 44;
 
 /**
  * Every player's 2026 regular season as the job keeps it, by ESPN's id for her.
  * @param {(totals: Record<string, any>, player: any) => Record<string, any>} [change]
  */
 const listSeasonPlayers = (change = (totals) => totals) =>
-  readEspnPlayerStats(ESPN_TOTALS.totals[2026]).players.map((player) => ({
-    id: player.id,
-    team: /** @type {string} */ (findTeamCodeByEspnId(/** @type {string} */ (player.team))),
-    firstName: player.firstName,
-    lastName: player.lastName,
-    totals: change(describeTotals(player), player),
-  }));
+  listSeasonTotals(readEspnPlayerStats(ESPN_TOTALS.totals[2026]).players, (espnId) => espnId).map(
+    (player) => ({ ...player, totals: change(player.totals, player) }),
+  );
 
 /**
  * @param {any} averages

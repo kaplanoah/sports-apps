@@ -1263,7 +1263,7 @@ test("an added line that makes a layer is red in any page's JavaScript", () => {
     "  transition-duration: 200ms;",
     "  contain: paint;",
     "  content-visibility: auto;",
-    "  translate: 0 var(--game-side-offset);",
+    "  translate: 0 4px;",
     "  rotate: 45deg;",
     "  scale: 1.2;",
     "  perspective: 800px;",

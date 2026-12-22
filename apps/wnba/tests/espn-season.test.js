@@ -2,21 +2,17 @@ import test from "node:test";
 import assert from "node:assert/strict";
 import { listSeasonMonths, wnba } from "../worker/src/espn-season.js";
 import { findTeamCodeByEspnId, TEAMS } from "../page/js/teams.js";
-import { SEASON } from "./espn-fake.js";
+import { SEASON, readStandings } from "./espn-fake.js";
 
-const { isSeasonStandings, nameStandingsRequest } = wnba;
-const listWnbaGames = wnba.listGames;
+const { isSeasonStandings, listGames, nameStandingsRequest } = wnba;
 
 const MONTHS = Object.values(SEASON.months);
-const SEASON_GAMES = wnba.listGames(MONTHS, []).games;
-/** @param {any} answers @param {any[] | undefined} saved */
-const readStandings = (answers, saved) => wnba.readStandings(answers, saved, SEASON_GAMES);
 const FINALS_OPENER = "401918305";
 const ALL_STAR_GAME = "401857320";
 
 /** @param {any[]} months */
 const readGamesById = (months) =>
-  new Map(listWnbaGames(months, []).games.map((game) => [game.id, game]));
+  new Map(listGames(months, []).games.map((game) => [game.id, game]));
 
 /** @param {any} event */
 const isBetweenWnbaTeams = (event) =>
@@ -25,7 +21,7 @@ const isBetweenWnbaTeams = (event) =>
   );
 
 test("ESPN's WNBA season lists every game between two WNBA teams, and the All-Star Game, each in its phase", () => {
-  const { games, rejected } = listWnbaGames(MONTHS, []);
+  const { games, rejected } = listGames(MONTHS, []);
   assert.deepEqual(rejected, { months: 0, days: 0 });
   const events = MONTHS.flatMap((month) => month.events);
   assert.equal(games.length, events.filter(isBetweenWnbaTeams).length + 1);
@@ -54,7 +50,7 @@ test("a WNBA playoff game reads its round, its number in the series, each team's
     round: 3,
     number: 1,
   });
-  const playoffs = listWnbaGames(MONTHS, []).games.filter((game) => game.phase === "playoffs");
+  const playoffs = listGames(MONTHS, []).games.filter((game) => game.phase === "playoffs");
   assert.deepEqual(new Set(playoffs.map((game) => game.round)), new Set([1, 2, 3]));
 });
 
@@ -66,7 +62,7 @@ test("the All-Star Game reads its teams by their captains, as fans name them, an
 });
 
 test("the Commissioner's Cup final reads as such, and no other game does", () => {
-  const cupFinals = listWnbaGames(MONTHS, []).games.filter((game) => game.isCupFinal);
+  const cupFinals = listGames(MONTHS, []).games.filter((game) => game.isCupFinal);
   assert.deepEqual(
     cupFinals.map((game) => [game.away.team, game.home.team]),
     [["LVA", "NYL"]],

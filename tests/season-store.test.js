@@ -138,7 +138,6 @@ test("every reader a store with a ledger builds names a record by its minted ID 
   ]);
   for (const [reader, recordIds] of readers) {
     assert.equal(await recordIds.resolve("game", leagueId), mintedId, reader);
-    assert.equal(await recordIds.nameLeagueId("game", mintedId), leagueId, reader);
   }
 });
 
@@ -319,7 +318,10 @@ test("a store keeps each failing feed from its first failure in a row, and drops
   let now = NOW;
   /** @type {Record<string, string>} */
   let failures = { scoreboard: "404 for /scoreboard" };
-  const SeasonStore = createSeasonStore({ ...QUIET_LEAGUE, listFeedFailures: () => failures });
+  const SeasonStore = createSeasonStore({
+    ...QUIET_LEAGUE,
+    loadCurrentSnapshot: async () => ({ season: 2026, failures }),
+  });
   const store = new SeasonStore(context.ctx, {}, { now: () => now });
 
   await store.loadAndSaveSeason();
@@ -337,24 +339,6 @@ test("a store keeps each failing feed from its first failure in a row, and drops
   failures = { backup: "500 for /backup" };
   await store.loadAndSaveSeason();
   assert.deepEqual(Object.keys((await context.ctx.storage.get("live/feeds")).failing), ["backup"]);
-});
-
-test("a store keeps the snapshot's own failures for a league that hands it no list of them", async () => {
-  const context = createDurableObjectContext();
-  const SeasonStore = createSeasonStore({
-    ...QUIET_LEAGUE,
-    loadCurrentSnapshot: async () => ({
-      season: 2026,
-      failures: { standings: "502 for /standings" },
-    }),
-  });
-  const store = new SeasonStore(context.ctx, {}, { now: () => NOW });
-
-  await store.loadAndSaveSeason();
-
-  assert.deepEqual(await context.ctx.storage.get("live/feeds"), {
-    failing: { standings: { reason: "502 for /standings", since: new Date(NOW).toISOString() } },
-  });
 });
 
 test("a store notes a loaded snapshot's feed failures even when saving it fails", async () => {
@@ -389,10 +373,9 @@ test("a league that fails to load counts as a failing feed, keeping the feeds fa
   let isLoading = true;
   const SeasonStore = createSeasonStore({
     ...QUIET_LEAGUE,
-    listFeedFailures: () => ({ scoreboard: "404 for /scoreboard" }),
     loadCurrentSnapshot: async () => {
       if (!isLoading) throw new Error("The league answered 503");
-      return { season: 2026 };
+      return { season: 2026, failures: { scoreboard: "404 for /scoreboard" } };
     },
   });
   const store = new SeasonStore(context.ctx, {}, { now: () => now });
@@ -417,7 +400,10 @@ test("a background job's failing feeds count in the store's health under the job
   let jobFailures = { roster: "No answer in 8000 ms" };
   const SeasonStore = createSeasonStore({
     ...QUIET_LEAGUE,
-    listFeedFailures: () => ({ standings: "No answer in 8000 ms" }),
+    loadCurrentSnapshot: async () => ({
+      season: 2026,
+      failures: { standings: "No answer in 8000 ms" },
+    }),
     backgroundJobs: {
       players: {
         chooseDelay: () => 60_000,
@@ -804,33 +790,6 @@ test("each update reads the details of the games pages have open, and saves them
   await fireNextAlarm(store, context, clock);
   assert.deepEqual(loads[1].stored, { score: 10 });
   assert.deepEqual(page.sent, ["games/1"]);
-});
-
-test("a game's details read the store's other documents, like the season's list of players", async () => {
-  const context = createDurableObjectContext();
-  const SeasonStore = createSeasonStore({ ...QUIET_LEAGUE, detailsCollection: "games" });
-  const store = new SeasonStore(
-    context.ctx,
-    {},
-    {
-      now: () => NOW,
-      loadDetails: async (id, snapshot, stored, readDoc) => ({
-        players: await readDoc("player-index/2026"),
-        missing: await readDoc("player-index/2025"),
-      }),
-    },
-  );
-  context.stored.set("player-index/2026", { players: ["Allisha Gray"] });
-  const page = createPageSocket();
-  context.ctx.acceptWebSocket(page);
-  store.webSocketMessage(page, JSON.stringify({ watching: ["games/1"] }));
-
-  await store.alarm();
-
-  assert.deepEqual(await context.ctx.storage.get("games/1"), {
-    missing: null,
-    players: { players: ["Allisha Gray"] },
-  });
 });
 
 test("a slow read of a game's details never overwrites a field saved while it ran", async () => {

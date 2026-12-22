@@ -244,11 +244,8 @@ test("an old link's ESPN ID opens the record under the minted ID it moved to", a
   const espnPlayerId = stored.get("rosters/2026-NYL").players[0].id;
   await moveToMintedIds(ctx.storage);
 
-  const recordIds = createRecordIds(
-    createIdentityLookup(ctx.storage, "wnba"),
-    identityPolicy.vendor,
-    identityPolicy.formerVendors,
-  );
+  const lookup = createIdentityLookup(ctx.storage, "wnba");
+  const recordIds = createRecordIds(lookup, identityPolicy.vendor, identityPolicy.formerVendors);
   const gameId = await recordIds.resolve("game", espnGameId);
   const playerId = await recordIds.resolve("player", espnPlayerId);
   assert.ok(isMintedId("game", gameId));
@@ -257,7 +254,7 @@ test("an old link's ESPN ID opens the record under the minted ID it moved to", a
   assert.ok(stored.has(`players/2026-${playerId}`));
   assert.equal(stored.get(nameGameDetailsKey(espnGameId)), undefined);
   assert.equal(stored.get(`players/2026-${espnPlayerId}`), undefined);
-  assert.equal(await recordIds.nameLeagueId("game", gameId), espnGameId);
+  assert.equal(await lookup.readVendorId("game", identityPolicy.vendor, gameId), espnGameId);
 });
 
 test("the documents a game's later reads keep move with its ID, and ESPN's kept match, the kept meetings, and what names a record the ledger lacks go", async () => {

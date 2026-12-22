@@ -3,17 +3,16 @@ import assert from "node:assert/strict";
 import { BACKGROUND_JOBS } from "../page/js/background-jobs.js";
 import { describeEspnBoxScore } from "../worker/src/adapters/espn-box-score.js";
 import { nameScoreboardRequest, nameSummaryRequest } from "../worker/src/adapters/lead.js";
-import { listSeasonMonths, wnba } from "../worker/src/espn-season.js";
-import { createSnapshotLoader } from "../worker/src/snapshot.js";
+import { wnba } from "../worker/src/espn-season.js";
 import { SeasonStore } from "../worker/src/store.js";
 import { createDeferred } from "../../../tests/deferred.js";
 import { createDurableObjectContext } from "../../../tests/durable-object-context.js";
-import { ESPN_VENDOR } from "../../../shared/worker/espn-adapter.js";
 import { ESPN_MONTH_READ_MS } from "../../../shared/worker/espn-months.js";
 import { FAILED_FEED_WAIT_MS } from "../../../shared/worker/feed-keeper.js";
-import { createIdentityLookup } from "../../../shared/worker/identity.js";
-import { nameSchedulePath, nameSeasonPath } from "../../../shared/page/store-path.js";
-import { createFakeEspn, createMonth, rewindSeason, SEASON } from "./espn-fake.js";
+import { createLeagueStore, listSavedGameIds } from "../../../tests/espn-store.js";
+import { isMintedId, nameSchedulePath, nameSeasonPath } from "../../../shared/page/store-path.js";
+import { rewindSeason, SEASON } from "./espn-fake.js";
+import { ESPN_WNBA } from "./espn-league.js";
 import {
   ESPN_BOX_SCORES,
   readLiveSummary,
@@ -61,105 +60,13 @@ for (const withHistory of [false, true]) {
   });
 }
 
-/**
- * The store over a stand-in for ESPN, its season loader as the store makes it but on the test's
- * clock, each restart a new store over the same storage.
- * @param {number} now
- * @param {{ months?: Record<string, any>, loadDetails?: (...args: any[]) => Promise<any> }} [options]
- *   `loadDetails` stands in for the watched game loader
- */
-function createWnbaStore(now, { months = SEASON.months, loadDetails = undefined } = {}) {
-  const { ctx, stored } = createDurableObjectContext();
-  const espn = createFakeEspn({ months });
-  const clock = { now };
-  const createLoadSnapshot = (/** @type {any} */ fetchImpl) =>
-    createSnapshotLoader({
-      fetchImpl,
-      now: () => clock.now,
-      storage: ctx.storage,
-      readDoc: (key) => ctx.storage.get(key),
-      identityLookup: createIdentityLookup(ctx.storage, "wnba", {
-        readNativeVendor: async () => ESPN_VENDOR,
-      }),
-    }).loadSnapshot;
-  const restartStore = () =>
-    new SeasonStore(
-      ctx,
-      {},
-      { now: () => clock.now, fetchImpl: espn.fetchImpl, createLoadSnapshot, loadDetails },
-    );
-  return { store: restartStore(), restartStore, espn, clock, stored };
-}
-
-/** @param {any} game */
-const isStoreId = (game) => /^g_[0-9a-f]{12}$/.test(game.id);
-
-test("the store saves the season ESPN lists, each game by an id of the store's own, while the next one isn't listed", async () => {
-  const { store, espn } = createWnbaStore(AFTER_SEASON);
-
-  await store.updateSeason();
-
-  assert.deepEqual(await store.docs.read("live/current"), { season: 2026 });
-  const record = await store.docs.read(nameSeasonPath(2026));
-  assert.equal(record.series.length, 7);
-  assert.equal(record.standings.length, 15);
-  assert.ok(record.games.length > 0 && record.games.every(isStoreId));
-  const schedule = await store.docs.read(nameSchedulePath(2026));
-  assert.ok(schedule.games.length === 356 && schedule.games.every(isStoreId));
-  assert.equal((await store.docs.read("live/status")).error, "");
-  assert.deepEqual(espn.requests.toSorted(), [
-    "league-standings 2026",
-    ...listSeasonMonths(2026).map((month) => `month ${month}`),
-    ...listSeasonMonths(2027).map((month) => `month ${month}`),
-    "standings 2026",
-  ]);
-});
-
-test("the next season is current once ESPN lists its games, before any is played, and asks for no standings", async () => {
-  const { store, espn, clock } = createWnbaStore(AFTER_SEASON);
-  await store.updateSeason();
-  espn.months["202705"] = createMonth("401990001", "2027-05-15T23:30Z");
-  clock.now += ESPN_MONTH_READ_MS;
-  espn.requests.length = 0;
-
-  await store.updateSeason();
-
-  assert.deepEqual(await store.docs.read("live/current"), { season: 2027 });
-  const schedule = await store.docs.read(nameSchedulePath(2027));
-  assert.deepEqual(
-    schedule.games.map((game) => [isStoreId(game), game.away.team, game.home.team, game.state]),
-    [[true, "ATL", "WAS", "pre"]],
-  );
-  assert.equal((await store.docs.read("live/status")).error, "");
-  assert.ok(espn.requests.every((request) => !request.includes("standings")));
-});
-
-test("a game keeps the store's id for it in each document from one update to the next", async () => {
-  const { store, clock, stored } = createWnbaStore(AFTER_FINALS_GAME_5, {
-    months: rewindSeason(AFTER_FINALS_GAME_5),
-  });
-  await store.updateSeason();
-  const listSaved = () =>
-    [...stored]
-      .filter(([key]) => /^(seasons|schedules)\//.test(key))
-      .map(([key, value]) => [key, JSON.stringify(value).match(/"id":"g_[0-9a-f]{12}"/g)]);
-  const before = listSaved();
-  clock.now += ESPN_MONTH_READ_MS;
-
-  await store.updateSeason();
-
-  assert.deepEqual(listSaved(), before);
-});
-
 test("a month listing a game the store can't read keeps that game as saved, says why, and recovers", async () => {
-  const { store, clock, stored, espn } = createWnbaStore(AFTER_FINALS_GAME_5, {
+  const { store, clock, stored, espn } = createLeagueStore(ESPN_WNBA, AFTER_FINALS_GAME_5, {
     months: rewindSeason(AFTER_FINALS_GAME_5),
   });
   await store.updateSeason();
   const listGameIds = () =>
-    [nameSeasonPath(2026), nameSchedulePath(2026)].map((key) =>
-      JSON.stringify(stored.get(key)).match(/"id":"g_[0-9a-f]{12}"/g),
-    );
+    [nameSeasonPath(2026), nameSchedulePath(2026)].map((key) => listSavedGameIds(stored.get(key)));
   const before = listGameIds();
   espn.months["202610"].events[0].competitions[0].date = "private-payload";
   clock.now += ESPN_MONTH_READ_MS;
@@ -181,7 +88,7 @@ test("a month listing a game the store can't read keeps that game as saved, says
 });
 
 test("the store saves the playoff games it reminds of from ESPN's season, leaving out a game only if needed", async () => {
-  const { store, stored } = createWnbaStore(AFTER_FINALS_GAME_5, {
+  const { store, stored } = createLeagueStore(ESPN_WNBA, AFTER_FINALS_GAME_5, {
     months: rewindSeason(AFTER_FINALS_GAME_5),
   });
 
@@ -192,11 +99,11 @@ test("the store saves the playoff games it reminds of from ESPN's season, leavin
     facts.games.map(({ season, start, away, home }) => ({ season, start, away, home })),
     [{ season: 2026, start: FINALS_GAME_6_START, away: "Valkyries", home: "Dream" }],
   );
-  assert.ok(facts.games.every(isStoreId));
+  assert.ok(facts.games.every((game) => isMintedId("game", game.id)));
 });
 
 test("a reminder verification that can't read ESPN keeps what the last update saved", async () => {
-  const { store, stored, espn, clock } = createWnbaStore(AFTER_FINALS_GAME_5, {
+  const { store, stored, espn, clock } = createLeagueStore(ESPN_WNBA, AFTER_FINALS_GAME_5, {
     months: rewindSeason(AFTER_FINALS_GAME_5),
   });
   await store.updateSeason();
@@ -213,7 +120,7 @@ test("a reminder verification that can't read ESPN keeps what the last update sa
 });
 
 test("a reminder verification reads ESPN afresh and confirms the games", async () => {
-  const { store, stored, espn, clock } = createWnbaStore(AFTER_FINALS_GAME_5, {
+  const { store, stored, espn, clock } = createLeagueStore(ESPN_WNBA, AFTER_FINALS_GAME_5, {
     months: rewindSeason(AFTER_FINALS_GAME_5),
   });
   await store.updateSeason();
@@ -234,9 +141,9 @@ function corruptStandings(answer) {
 }
 
 const STANDINGS_FAILURES = {
-  /** @param {ReturnType<typeof createFakeEspn>} espn @param {string} kind */
+  /** @param {import("../../../tests/espn-store.js").FakeEspn} espn @param {string} kind */
   unanswered: (espn, kind) => espn.failing.add(kind),
-  /** @param {ReturnType<typeof createFakeEspn>} espn @param {string} kind */
+  /** @param {import("../../../tests/espn-store.js").FakeEspn} espn @param {string} kind */
   unreadable: (espn, kind) =>
     corruptStandings(kind === "standings" ? espn.standings : espn.leagueStandings),
 };
@@ -248,7 +155,10 @@ test("failed standings retry on the store's schedule, keep what was saved, and r
   ])
     for (const [failure, fail] of Object.entries(STANDINGS_FAILURES))
       await t.test(`${feed} ${failure}`, async () => {
-        const { store, restartStore, espn, clock, stored } = createWnbaStore(AFTER_SEASON);
+        const { store, restartStore, espn, clock, stored } = createLeagueStore(
+          ESPN_WNBA,
+          AFTER_SEASON,
+        );
         const firstDelay = (await store.updateSeasonWhenDue(clock.now)) - clock.now;
         const saved = structuredClone(stored.get(nameSeasonPath(2026)));
         clock.now += DAY_MS;
@@ -421,7 +331,7 @@ test("the store keeps a watched game's saved details when the fetch it was given
 test("a watched game's slow read keeps the box score it read and a lead saved while it ran", async () => {
   const { promise: started, resolve: announceRead } = createDeferred();
   const { promise: held, resolve: releaseRead } = createDeferred();
-  const { store, stored } = createWnbaStore(AFTER_SEASON, {
+  const { store, stored } = createLeagueStore(ESPN_WNBA, AFTER_SEASON, {
     loadDetails: async (id, snapshot, kept) => {
       announceRead();
       await held;

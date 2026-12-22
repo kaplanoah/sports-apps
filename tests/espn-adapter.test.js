@@ -14,6 +14,7 @@ import {
   nameInjuryReportRequest,
   listEspnSeasonGames,
   listRecentEspnDays,
+  readEspnPlayerStats,
   readEspnSeasonGames,
   trimNetworkAnswer,
 } from "../shared/worker/espn-adapter.js";
@@ -176,6 +177,21 @@ test("each league injury report has its own address", () => {
   assert.equal(
     nameInjuryReportRequest("baseball/mlb"),
     "https://site.api.espn.com/apis/site/v2/sports/baseball/mlb/injuries",
+  );
+});
+
+test("a player's season counts are her unrounded averages times her games, not the one-decimal figures ESPN shows", () => {
+  const totals = readRecorded("2026-12-20-espn-totals").totals[2026];
+  const wilson = readEspnPlayerStats(totals).players.find((player) => player.id === "3149391");
+  assert.deepEqual(
+    {
+      games: wilson?.games,
+      points: wilson?.points,
+      rebounds: wilson?.rebounds,
+      assists: wilson?.assists,
+      fieldGoals: wilson?.fieldGoals,
+    },
+    { games: 41, points: 1073, rebounds: 384, assists: 132, fieldGoals: [378, 717] },
   );
 });
 

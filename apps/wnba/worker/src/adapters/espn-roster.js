@@ -41,15 +41,21 @@ export const nameEspnStatsRequest = (season, page) =>
 const fetchStatsPage = async (fetchImpl, season, page) =>
   readEspnPlayerStats(await fetchEspnJson(fetchImpl, nameEspnStatsRequest(season, page), null));
 
+// A season's players fill one page; an answer claiming more is refused rather than followed.
+const MAX_STATISTICS_PAGES = 4;
+
 /**
  * Every player's regular season in a season, as ESPN's statistics answer it, from every page they
- * take. Throws when a page answers for a season other than the one asked.
+ * take. Throws when a page answers for a season other than the one asked, or the answer claims
+ * more pages than a season's players could fill.
  * @param {(input: string, init: object) => Promise<Response>} fetchImpl
  * @param {number} season
  * @returns {Promise<EspnPlayerStats>}
  */
 export async function fetchEspnPlayerStats(fetchImpl, season) {
   const first = await fetchStatsPage(fetchImpl, season, 1);
+  if (first.pages > MAX_STATISTICS_PAGES)
+    throw new Error("ESPN's statistics claimed more pages than a season's players fill");
   const later = await Promise.all(
     Array.from({ length: Math.max(first.pages - 1, 0) }, (_, index) =>
       fetchStatsPage(fetchImpl, season, index + 2),

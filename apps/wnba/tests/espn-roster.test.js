@@ -92,6 +92,15 @@ test("every player's season comes from each page ESPN's statistics take", async 
   await assert.rejects(fetchEspnPlayerStats(missing.fetchImpl, 2026));
 });
 
+test("ESPN's statistics claiming more pages than a season's players fill read as no answer, asking no more", async () => {
+  const answer = ESPN_TOTALS.totals[2026];
+  const { asked, fetchImpl } = createFetch({
+    [nameEspnStatsRequest(2026, 1)]: { ...answer, pagination: { ...answer.pagination, pages: 5 } },
+  });
+  await assert.rejects(fetchEspnPlayerStats(fetchImpl, 2026), /more pages/);
+  assert.deepEqual(asked, [nameEspnStatsRequest(2026, 1)]);
+});
+
 test("ESPN's statistics for a season other than the one asked read as no answer", async () => {
   const { fetchImpl } = createFetch({ [nameEspnStatsRequest(2024, 1)]: ESPN_TOTALS.totals[2025] });
   await assert.rejects(fetchEspnPlayerStats(fetchImpl, 2024), /another season/);

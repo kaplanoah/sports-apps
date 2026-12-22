@@ -2,7 +2,7 @@ import { readFileSync } from "node:fs";
 import { readEspnPlayerStats, readEspnRoster } from "../../../shared/worker/espn-adapter.js";
 import { readPlayerName } from "../../../shared/worker/player-name.js";
 import { indexRosters } from "../worker/src/player-index.js";
-import { describeTotals } from "../worker/src/adapters/player.js";
+import { listSeasonTotals } from "../worker/src/adapters/player.js";
 import { describeAverages, listLeaders } from "../worker/src/season-averages.js";
 import { TEAMS, findTeamCodeByEspnId } from "../page/js/teams.js";
 import { nameEspnRosterRequest, nameEspnStatsRequest } from "../worker/src/adapters/espn-roster.js";
@@ -42,13 +42,13 @@ function indexKeptIds() {
 /** Every player's averages in 2026, and each team's leading scorers, from the season's totals. */
 export function readSeasonAverages() {
   const keptIds = indexKeptIds();
-  const players = readEspnPlayerStats(ESPN_TOTALS.totals[2026]).players.flatMap((player) => {
-    const team = player.team === null ? null : findTeamCodeByEspnId(player.team);
-    if (!team) return [];
-    const id = keptIds.get(`${team} ${readPlayerName(player)}`) ?? player.id;
-    const { firstName, lastName } = player;
-    return [{ id, team, firstName, lastName, totals: describeTotals(player) }];
-  });
+  const players = listSeasonTotals(
+    readEspnPlayerStats(ESPN_TOTALS.totals[2026]).players,
+    (espnId) => espnId,
+  ).map((player) => ({
+    ...player,
+    id: keptIds.get(`${player.team} ${readPlayerName(player)}`) ?? player.id,
+  }));
   const averages = describeAverages(players);
   return { averages, leaders: listLeaders(averages) };
 }

@@ -6,7 +6,11 @@ import {
   composePitcher,
 } from "./adapters/pitchers.js";
 import { describeError, respondError, respondJson } from "../../../../shared/worker/responses.js";
-import { readSeasonDocs, noteLeagueRead } from "../../../../shared/worker/store-reads.js";
+import {
+  readAskedSeason,
+  readSeasonDocs,
+  noteLeagueRead,
+} from "../../../../shared/worker/store-reads.js";
 import { SEASON_PARAM } from "./mlb.js";
 /** @typedef {import("../../../../shared/worker/store-reads.js").ReadDoc} ReadDoc */
 
@@ -40,8 +44,8 @@ export function createPitcherServer({
   async function servePitcher(url, readDoc, countLeagueRead) {
     const id = readPersonId(url.searchParams);
     if (id == null) return respondError(400, "invalid_argument", "id must be an MLB person id");
-    const season = SEASON_PARAM.readSeason(url.searchParams, now());
-    if (season == null) return respondError(400, "invalid_argument", SEASON_PARAM.rule);
+    const season = await readAskedSeason(SEASON_PARAM, url.searchParams, readDoc);
+    if (season instanceof Response) return season;
     try {
       const saved = await readSaved(id, season, readDoc);
       const hasStoreGap = saved.isCurrentSeason && (!saved.pitcher || !saved.qualified);

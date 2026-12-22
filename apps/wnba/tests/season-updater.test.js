@@ -337,6 +337,9 @@ test("the reminders list each playoff game to come whose time is set", () => {
     { state: "live" },
     { state: "final" },
     { status: "Postponed" },
+    { status: "Canceled" },
+    { away: { team: null } },
+    { start: null },
     { isTimeSet: false },
     { isIfNeeded: true },
   ])

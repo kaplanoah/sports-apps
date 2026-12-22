@@ -320,7 +320,7 @@ test("mlb: concurrent store-gap reads update the local diagnostics counter", asy
   assert.equal(await store.createJobStorage("pitchers").get("count:leagueReads"), paths.length);
 });
 
-test("wnba: a player sheet the store hasn't filled answers Try again without a vendor read", async () => {
+test("wnba: player and roster sheets the store hasn't filled answer Try again without a vendor read", async () => {
   let reads = 0;
   const harness = createHarness(LEAGUES[0], async () => {
     reads += 1;

@@ -6,6 +6,7 @@ import { identityPolicy } from "../apps/mlb/worker/src/identity-policy.js";
 import { createSeasonStore } from "../shared/worker/season-store.js";
 import { createDurableObjectContext } from "./durable-object-context.js";
 import { createDeferred } from "./deferred.js";
+import { LEAGUE } from "./league-store.js";
 import { createBrowserKeys } from "./push-reader.js";
 
 const ASSOCIATION = {
@@ -386,17 +387,12 @@ for (const configured of [false, true]) {
     harness.ctx.waitUntil = (work) => continuations.push(work);
     const seen = {};
     const Store = createSeasonStore({
+      ...LEAGUE,
       ...(configured && { identity: identityPolicy }),
       createLoadSnapshot: (_storage, _fetchImpl, _readDoc, lookup) => {
         seen.snapshot = lookup;
         return async () => ({ season: 2026 });
       },
-      loadCurrentSnapshot: async () => ({ season: 2026 }),
-      readUpdates: async () => null,
-      saveSnapshot: async () => {},
-      describeSnapshotStatus: () => ({}),
-      choosePollDelay: () => 60_000,
-      listNotifications: () => [],
       createReadDetail: (context) => {
         seen.detail = context.identityLookup;
         return async () => null;

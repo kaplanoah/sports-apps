@@ -295,11 +295,11 @@ export async function openApp(
     recordIds: LEAGUE_RECORD_IDS,
     espnGames: createEspnGameReader({ fetchImpl }),
   });
-  const previews = createPreviewServer({ now: () => Date.parse(NOW) });
+  const previews = createPreviewServer();
   const leads = createLeadServer({ fetchImpl });
   const highlights = createHighlightsServer({ fetchImpl });
-  const rosters = createRosterServer({ now: () => Date.parse(NOW) });
-  const players = createPlayerServer({ now: () => Date.parse(NOW) });
+  const rosters = createRosterServer();
+  const players = createPlayerServer();
   const historyJob = createPlayerJob();
   if (Object.keys(pastSeasons).length) await store.createJobStorage("players").delete("allFilled");
   for (let index = 0; index < Object.keys(pastSeasons).length; index += 1) {

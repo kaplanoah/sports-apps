@@ -25,6 +25,24 @@ export const readCurrentSeason = async (readDoc) =>
   (await readKeptDoc(readDoc, CURRENT_SEASON_PATH))?.season ?? null;
 
 /**
+ * The season a detail read asks for: the one its request names, or else the store's current one,
+ * as a page that names none means. Answers why for a season that isn't one, or before the store
+ * keeps one.
+ * @param {import("./seasons.js").SeasonParam} seasonParam
+ * @param {URLSearchParams} searchParams
+ * @param {ReadDoc} readDoc
+ * @returns {Promise<number | Response>}
+ */
+export async function readAskedSeason(seasonParam, searchParams, readDoc) {
+  const named = seasonParam.readNamedSeason(searchParams);
+  if (named === null) return respondError(400, "invalid_argument", seasonParam.rule);
+  const season = named ?? (await readCurrentSeason(readDoc));
+  return (
+    season ?? respondError(503, "not_ready", "The store hasn't saved a season yet. Try again.")
+  );
+}
+
+/**
  * Reads the season's documents and availability from one current-season read. The first document
  * establishes whether that season's requested data has been filled.
  * @param {ReadDoc} readDoc

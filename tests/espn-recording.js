@@ -1,6 +1,6 @@
-// What each league's ESPN recorders share: reading ESPN's JSON, and recording a season as the store
-// keeps it, its standings and each month's scoreboard, trimmed. Run a recorder with
-// NODE_USE_ENV_PROXY=1 behind a proxy.
+// What each league's ESPN recorders share: reading ESPN's JSON, recording a season as the store
+// keeps it, its standings and each month's scoreboard, trimmed, and trimming a game's summary to
+// what its box score and lead read. Run a recorder with NODE_USE_ENV_PROXY=1 behind a proxy.
 import fs from "node:fs";
 import path from "node:path";
 import { trimNetworkAnswer } from "../shared/worker/espn-adapter.js";

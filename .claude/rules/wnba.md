@@ -33,7 +33,7 @@ paths:
     - The store keeps the averages apart from the season, worked out once for the Roster, the leaders, and her sheet.
   - Each player's sheet (`worker/src/player.js`, `page/js/player-sheet.js`, and `player-view.js`):
     - A tap on her name in a roster, a box score, or a list of leaders opens it over the sheet it's in.
-    - A player ESPN's box score names whom the season's list of players doesn't has no sheet to open, so her name isn't a button.
+    - Her name in a box score isn't a button only in one an earlier release kept without its players' ids.
     - It shows her facts from that roster, with her college, or her country for a player who skipped college.
     - Then, while she is out, it shows a box saying why (see Injuries below).
     - It shows her last game and her points in each playoff game, from every player's game logs.
@@ -56,7 +56,7 @@ paths:
   - Scores show in scoreboard digits (`page/js/scoreboard.js`).
   - The game sheet:
     - The store serves each game's box score and preview for the game sheet (`worker/src/box-score.js`, `worker/src/preview.js` and their adapters).
-    - The store reads a game's box score from ESPN's game summary, giving each player the store's id for her from the season's list of players (`worker/src/adapters/espn-box-score.js`).
+    - The store reads a game's box score from ESPN's game summary, giving each player the store's id for her from the identity ledger (`worker/src/adapters/espn-box-score.js` and `box-score.js`).
     - The store reads a live game's box score and lead with each update while a page has its sheet open, and pushes them to that page (`worker/src/watched-games.js`).
     - The store keeps each finished game's box score and lead for good, read as it ends and again until ESPN has caught up, then every hour while ESPN doesn't yet give its box score as final, and a few at a time back through each season it keeps (`worker/src/game-details-updater.js`).
     - A game's preview lists its two teams' meetings from the schedule the store keeps, so it never trails the Games list.

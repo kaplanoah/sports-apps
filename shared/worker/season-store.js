@@ -134,9 +134,6 @@ import { describeError, respondError, respondJson, respondMethodNotAllowed } fro
  * @property {(docs: SeasonDocuments, season: number) => Promise<Updates>} readUpdates
  * @property {(docs: SeasonDocuments, snapshot: Snapshot) => Promise<void>} saveSnapshot
  * @property {(snapshot: Snapshot) => Record<string, string>} describeSnapshotStatus
- * @property {(snapshot: Snapshot) => Record<string, string>} [listFeedFailures] why each of the
- *   league's feeds that failed while a snapshot was read did, by the feed's name, when that isn't
- *   all of the snapshot's `failures`
  * @property {Record<string, string>} [statusFields] the league's own fields of the saved status,
  *   each as it reads with nothing to report
  * @property {(snapshot: Snapshot, now: number) => number} choosePollDelay the wait until the next
@@ -146,7 +143,7 @@ import { describeError, respondError, respondJson, respondMethodNotAllowed } fro
  * @property {string} [detailsCollection] where the details of the games pages have open are kept
  * @property {string[]} [detailFields] the fields of those details that a read settles on its own;
  *   without them a game's details are one whole
- * @property {(options: { fetchImpl: typeof fetch, recordIds: import("./identity.js").RecordIds, identityLookup: ReturnType<typeof import("./identity.js").createIdentityLookup> | null }) => (id: string, snapshot: Snapshot, stored: any, readDoc: SeasonDocuments["read"]) => Promise<object | null>} [createLoadDetails]
+ * @property {(options: { fetchImpl: typeof fetch, recordIds: import("./identity.js").RecordIds, identityLookup: ReturnType<typeof import("./identity.js").createIdentityLookup> | null }) => (id: string, snapshot: Snapshot, stored: any) => Promise<object | null>} [createLoadDetails]
  *   reads a game's details, or answers null while it needs none
  * @property {(context: DetailContext) => (url: URL) => Promise<Response | null>} [createReadDetail]
  * @property {Record<string, BackgroundJob>} [backgroundJobs]
@@ -273,8 +270,6 @@ function sendUpdating(socket, isUpdating) {
  */
 export function createSeasonStore(league) {
   const release = league.release ?? null;
-  const listFeedFailures =
-    league.listFeedFailures ?? ((/** @type {Snapshot} */ snapshot) => snapshot.failures ?? {});
 
   /** @param {{ release?: string | null } | undefined} schedule */
   const isFromEarlierRelease = (schedule) => !!schedule && !isSavedByRelease(schedule, release);
@@ -965,7 +960,7 @@ export function createSeasonStore(league) {
 
     /** @param {Snapshot} snapshot @param {{ verify?: boolean }} [options] */
     async saveSeason(snapshot, { verify = false } = {}) {
-      await this.saveFeedFailures(() => listFeedFailures(snapshot));
+      await this.saveFeedFailures(() => snapshot.failures ?? {});
       let before;
       try {
         before = await league.readUpdates(this.docs, snapshot.season);
@@ -1048,7 +1043,7 @@ export function createSeasonStore(league) {
       const key = `${league.detailsCollection}/${id}`;
       try {
         const stored = await this.docs.read(key);
-        const details = await this.loadDetails(id, snapshot, stored, this.docs.read);
+        const details = await this.loadDetails(id, snapshot, stored);
         if (details)
           await this.updateDoc(key, (latest) =>
             mergeReadDetails(stored, details, latest, league.detailFields),

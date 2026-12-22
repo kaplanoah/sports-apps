@@ -18,7 +18,7 @@ import { readClockSeconds } from "./basketball-season.js";
 
 export const ESPN_VENDOR = "espn";
 const ESPN_SITE = "https://site.api.espn.com/apis/site/v2/sports";
-// ESPN answers any caller, so it needs only to be asked for JSON.
+// ESPN answers any caller; an app names itself with `nameEspnHeaders`.
 const JSON_HEADERS = { accept: "application/json" };
 
 /**
@@ -508,8 +508,9 @@ const createStatReader = (entry, names) => (category, name) => {
 };
 
 /**
- * A player's season from ESPN's averages: her games, minutes, and points as ESPN counts them, and
- * every other count as her average over her games.
+ * A player's season from ESPN's averages: her games and points as ESPN counts them, and every other
+ * count as her average times her games. ESPN's values carry its averages unrounded, unlike the
+ * one-decimal figures it shows, so each product is her whole count.
  * @param {any} entry
  * @param {Map<string, string[]>} names
  */

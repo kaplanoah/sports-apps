@@ -39,7 +39,7 @@ export const OPAQUE_PLAYER = {
 };
 
 /**
- * Each record's associations, by ESPN's ID the league names it by and by its former vendor's.
+ * Each record's associations: by ESPN's ID, its vendor's, and by the league's, its former vendor's.
  * @param {string} type @param {{ id: string, leagueId: string, espnId: string, facts: object }} record
  */
 const describeRecordObservations = (type, record) =>

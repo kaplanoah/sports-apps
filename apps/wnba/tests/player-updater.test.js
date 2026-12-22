@@ -22,6 +22,7 @@ import { createRosterServer } from "../worker/src/roster.js";
 import { nameRosterKey } from "../worker/src/adapters/roster.js";
 import { nameEspnRosterRequest, nameEspnStatsRequest } from "../worker/src/adapters/espn-roster.js";
 import { nameGameDetailsKey } from "../worker/src/store-docs.js";
+import { nameReadsKey } from "../../../shared/worker/game-details-job.js";
 import { createDocs, createJobStorage } from "../../../tests/job-context.js";
 import { findTeamLeaders } from "../page/js/team-view.js";
 import { createDurableObjectContext } from "../../../tests/durable-object-context.js";
@@ -230,7 +231,7 @@ const readFromStore = (docs) => (/** @type {string} */ key) => docs.read(key);
  * @param {any} docs
  */
 async function askForPlayer(query, docs) {
-  const response = await createPlayerServer({ now: () => NOW }).servePlayer(
+  const response = await createPlayerServer().servePlayer(
     new URL(`https://wnba.test/player?${query}`),
     readFromStore(docs),
   );
@@ -243,7 +244,7 @@ async function askForPlayer(query, docs) {
  * @param {any} docs
  */
 async function askForRoster(query, docs) {
-  const response = await createRosterServer({ now: () => NOW }).serveRoster(
+  const response = await createRosterServer().serveRoster(
     new URL(`https://wnba.test/roster?${query}`),
     readFromStore(docs),
   );
@@ -252,9 +253,6 @@ async function askForRoster(query, docs) {
 
 /** @param {any} numbers */
 const readAverages = (numbers) => [numbers.points, numbers.rebounds, numbers.assists];
-
-/** @param {string[]} requests */
-const listStatsReads = (requests) => requests.filter((url) => url.includes("/byathlete?"));
 
 test("a player's sheet shows her season from ESPN's totals and her games from the box scores the store keeps", async () => {
   const { docs, runJob } = createRun();
@@ -459,7 +457,7 @@ test("a final the feeds answer the same for saves no document but the status", a
   assert.deepEqual(docs.writes.slice(writes), [STATUS_KEY]);
 });
 
-test("a final's box score saved after its end gives its players their game, with no read of ESPN", async () => {
+test("a final's box score saved after its end gives its players their game, reading ESPN for nothing but the season's totals", async () => {
   const [regular, overtime, playoff] = FINALS;
   const { docs, espn, runJob, wait } = createRun({
     docs: describeFinalDocs(2026, [regular, overtime]),
@@ -479,7 +477,37 @@ test("a final's box score saved after its end gives its players their game, with
   await runJob();
 
   assert.equal(docs.stored.get(nameNumbersKey(2026, STEWART)).lastGame.gameId, "1022600201");
-  assert.ok(listStatsReads(espn.requests.slice(requests)).length <= 2);
+  assert.deepEqual(espn.requests.slice(requests), [
+    nameEspnStatsRequest(2026, 1),
+    nameEspnStatsRequest(2026, 1),
+  ]);
+});
+
+test("a run reads the finals' box scores again only once a game ends or the game-details job reads one", async () => {
+  const playoff = FINALS[2];
+  const { docs, storage, runJob, wait } = createRun({
+    docs: { [nameGameDetailsKey(playoff.game.id)]: null },
+  });
+  await runJob();
+  /** @type {string[]} */
+  const boxScoreReads = [];
+  const readDoc = docs.read;
+  docs.read = async (/** @type {string} */ key) => {
+    if (key.startsWith(nameGameDetailsKey(""))) boxScoreReads.push(key);
+    return readDoc(key);
+  };
+
+  wait(5);
+  await runJob();
+  const readsBeforeDetails = boxScoreReads.length;
+  docs.stored.set(nameGameDetailsKey(playoff.game.id), { boxScore: playoff.boxScore });
+  await storage.put(nameReadsKey(2026), { [playoff.game.id]: { readAt: NOW } });
+  wait(5);
+  await runJob();
+
+  assert.equal(readsBeforeDetails, 0);
+  assert.equal(boxScoreReads.length, FINALS.length);
+  assert.equal(docs.stored.get(nameNumbersKey(2026, STEWART)).lastGame.gameId, "1022600201");
 });
 
 test("a season's finals that went to overtime come from the box scores the store keeps", async () => {
@@ -550,6 +578,7 @@ test("a past season with a final whose box score the store doesn't keep yet wait
   assert.equal(docs.stored.get(nameNumbersKey(2025, IONESCU)).lastGame, null);
 
   docs.stored.set(nameGameDetailsKey(final.game.id), { boxScore: final.boxScore });
+  await storage.put(nameReadsKey(2025), { [final.game.id]: { readAt: NOW } });
   wait(61);
   await runJob();
 

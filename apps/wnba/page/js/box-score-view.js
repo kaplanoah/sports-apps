@@ -222,8 +222,8 @@ function renderFouls({ fouls }, isLive) {
 }
 
 /**
- * A player's name, which opens her sheet when the season's list of players names her, which one
- * signed since the store last read the rosters may not be.
+ * A player's name, which opens her sheet but in a box score an earlier release kept without its
+ * players' ids.
  * @param {BoxPlayer} player
  * @param {string} team
  * @param {boolean} isPlayingNow
