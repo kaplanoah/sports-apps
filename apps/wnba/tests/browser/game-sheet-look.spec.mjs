@@ -79,8 +79,9 @@ const readPaintedBackground = (locator) =>
 
 // A sheet draws its box score while the lead still loads. A lead that fails takes its part away and
 // the parts under it are drawn anew, so a measure taken before then can read a part since replaced.
+const PENDING_LEAD = ".lead-tile.pending";
 /** @param {import("@playwright/test").Locator} sheet */
-const waitForLead = (sheet) => expect(sheet.locator(".lead-tile.pending")).toHaveCount(0);
+const waitForLead = (sheet) => expect(sheet.locator(PENDING_LEAD)).toHaveCount(0);
 
 test("a game's title is a heading, over its series and day as details", async ({ page }) => {
   await openApp(page);
@@ -369,13 +370,13 @@ test("while the lead loads after the box score, the sheet holds the chart's plac
   const sheet = await openGameSheet(page, VALKYRIES_AT_WINGS);
   const teamStats = sheet.locator(".sheet-part h3", { hasText: "Team stats" });
   await expect(sheet.locator(".line-score .total").last()).toHaveText("108");
-  await expect(sheet.locator(".lead-tile.pending")).toBeVisible();
+  await expect(sheet.locator(PENDING_LEAD)).toBeVisible();
   const before = await teamStats.boundingBox();
 
   releaseLead();
 
   await expect(sheet.locator(".lead-peak-label")).toHaveCount(2);
-  await expect(sheet.locator(".lead-tile.pending")).toHaveCount(0);
+  await waitForLead(sheet);
   expect((await teamStats.boundingBox())?.y).toBeCloseTo(before?.y ?? 0, 0);
 });
 
