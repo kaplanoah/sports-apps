@@ -214,6 +214,7 @@ async function showNewCurrentYear() {
 
 const readSearchPages = () =>
   listSearchPages({
+    season: session.year,
     index: session.playerIndex,
     isSettingShown,
     standings: session.season?.standings ?? [],
@@ -253,7 +254,11 @@ const readSearchSeasonFrom = keepLastRead(
     const listed = listListedGames(season, schedule);
     return {
       listed,
-      terms: createSearchTerms({ games: listed, standings: season.standings }),
+      terms: createSearchTerms({
+        season: season.year,
+        games: listed,
+        standings: season.standings,
+      }),
       games: listSearchGames(listed, (game) => readSearchGame(game, overtimes)),
     };
   },

@@ -1,7 +1,7 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 import { listSeasonMonths, wnba } from "../worker/src/espn-season.js";
-import { findTeamCodeByEspnId, TEAMS } from "../page/js/teams.js";
+import { findTeamCodeByEspnId, listTeamCodes } from "../page/js/teams.js";
 import { SEASON, readStandings } from "./espn-fake.js";
 
 const { isSeasonStandings, listGames, nameStandingsRequest } = wnba;
@@ -29,6 +29,44 @@ test("ESPN's WNBA season lists every game between two WNBA teams, and the All-St
     new Set(games.map((game) => game.phase)),
     new Set(["preseason", "regular", "playoffs"]),
   );
+});
+
+// ESPN's id for no team, a national team's, and what it gives a side still to be decided.
+const UNKNOWN_TEAM = "99";
+const NATIONAL_TEAM = "17475";
+const UNDECIDED = "-2";
+
+/**
+ * The season with the first game of a part of it hosted by another side.
+ * @param {string} phase
+ * @param {string} id
+ */
+function hostWith(phase, id) {
+  const months = structuredClone(MONTHS);
+  const hosted = listGames(months, []).games.find((game) => game.phase === phase);
+  const event = months.flatMap((month) => month.events).find(({ id }) => id === hosted?.id);
+  const home = event.competitions[0].competitors.find(
+    (/** @type {any} */ side) => side.homeAway === "home",
+  );
+  home.id = id;
+  home.team.id = id;
+  return months;
+}
+
+test("a regular season or playoff game with a team the app doesn't know counts as one it can't read", () => {
+  for (const phase of ["regular", "playoffs"]) {
+    const { rejected } = listGames(hostWith(phase, UNKNOWN_TEAM), []);
+    assert.deepEqual(rejected, { months: 1, days: 0 }, phase);
+  }
+});
+
+test("a preseason game with a national team, or a game with a side still to be decided, is left out without counting as one the app can't read", () => {
+  const { games } = listGames(MONTHS, []);
+  for (const months of [hostWith("preseason", NATIONAL_TEAM), hostWith("playoffs", UNDECIDED)]) {
+    const listed = listGames(months, []);
+    assert.deepEqual(listed.rejected, { months: 0, days: 0 });
+    assert.equal(listed.games.length, games.length - 1);
+  }
 });
 
 test("a WNBA playoff game reads its round, its number in the series, each team's series wins, and its networks", () => {
@@ -72,7 +110,7 @@ test("the Commissioner's Cup final reads as such, and no other game does", () =>
 test("ESPN's WNBA standings place each team in the league and in its conference", () => {
   const { standings, rejected } = readStandings(SEASON.standings, undefined);
   assert.equal(rejected, 0);
-  assert.equal(standings?.length, Object.keys(TEAMS).length);
+  assert.equal(standings?.length, listTeamCodes(2026).length);
   assert.deepEqual(
     standings.map((row) => row.place),
     standings.map((_, index) => index + 1),

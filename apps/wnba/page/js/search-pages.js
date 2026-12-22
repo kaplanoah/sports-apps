@@ -16,7 +16,7 @@ import {
   describeAppearanceSetting,
   describeTeamOutletsSetting,
 } from "#shared/page-places.js";
-import { TEAMS } from "./teams.js";
+import { TEAMS, listTeamCodes } from "./teams.js";
 
 /** @typedef {import("#shared/page-search.js").PagePlace} PagePlace */
 
@@ -63,13 +63,8 @@ const STANDINGS = [
   },
 ];
 
-/** @type {import("#shared/page-places.js").LeaguePages} */
+/** @type {Omit<import("#shared/page-places.js").LeaguePages, "teams">} */
 const LEAGUE_PAGES = {
-  teams: Object.entries(TEAMS).map(([code, { city, name }]) => ({
-    code,
-    name,
-    fullName: `${city} ${name}`,
-  })),
   places: [...TABS, ...STANDINGS],
   settings: [
     SETTINGS_ROW,
@@ -87,9 +82,17 @@ const LEAGUE_PAGES = {
   isOutKnown: true,
 };
 
+/** @param {number | null} season */
+const listTeamPages = (season) =>
+  (season === null ? [] : listTeamCodes(season)).map((code) => {
+    const { city, name } = TEAMS[code];
+    return { code, name, fullName: `${city} ${name}` };
+  });
+
 /**
  * The teams, players, and places a search of a season can open, each team with its record from the
- * standings, and the stories the News tab shows.
- * @param {{ index: { players: import("#shared/page-search.js").PagePlayer[] } | null, isSettingShown: (key: string) => boolean, standings?: { team: string, wins: number, losses: number }[], stories?: import("#shared/news-picks.js").NewsStory[] }} shown
+ * standings, and the stories the News tab shows. Before the page has a season, it lists no team.
+ * @param {{ season: number | null, index: { players: import("#shared/page-search.js").PagePlayer[] } | null, isSettingShown: (key: string) => boolean, standings?: { team: string, wins: number, losses: number }[], stories?: import("#shared/news-picks.js").NewsStory[] }} shown
  */
-export const listSearchPages = (shown) => composeSearchPages(LEAGUE_PAGES, shown);
+export const listSearchPages = ({ season, ...shown }) =>
+  composeSearchPages({ ...LEAGUE_PAGES, teams: listTeamPages(season) }, shown);

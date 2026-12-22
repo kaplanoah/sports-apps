@@ -122,10 +122,16 @@ const listSeasonTeams = (games) => [
 /** @param {EspnBasketballLeague} league */
 export function createEspnBasketball(league) {
   /**
+   * A game as the league reads it. One of the season's with a team the league doesn't know throws,
+   * so it counts as one the store can't read. Preseason and All-Star games are often against such
+   * teams.
    * @param {any} game
    * @param {EspnCompetitionFacts} facts
    */
-  function readCompetitionGame(game, { seasonType, competitionType, gameNumber, teamNames }) {
+  function readCompetitionGame(
+    game,
+    { seasonType, competitionType, gameNumber, teamNames, hasUnknownTeam },
+  ) {
     const record = validateSportsData(EspnCompetitionGame, {
       ...game,
       phase:
@@ -134,7 +140,12 @@ export function createEspnBasketball(league) {
       round: league.rounds[competitionType ?? ""] ?? null,
       number: gameNumber,
     });
-    if (competitionType !== ALL_STAR || !league.listsAllStar) return record;
+    if (competitionType !== ALL_STAR) {
+      if (hasUnknownTeam && isSeasonGame(record))
+        throw new Error("ESPN lists a team the league doesn't know");
+      return record;
+    }
+    if (!league.listsAllStar) return record;
     return {
       ...record,
       allStar: { away: readAllStarName(teamNames.away), home: readAllStarName(teamNames.home) },

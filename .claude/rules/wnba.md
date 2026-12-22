@@ -13,6 +13,8 @@ paths:
     - the standings, only once a game of the season has started, and only once ESPN's tables list every team once, are of the season asked for, and count more games played than the standings saved
     - the series, from the playoff games and the standings, since ESPN draws no bracket
   - The current season is the latest one ESPN lists games of, of next year's, this year's, and last year's, so a new season becomes current once the league releases its schedule.
+  - Which teams play changes by season, so what needs a season's teams asks `listTeamCodes` (`page/js/teams.js`). A team that moved or folded stays in `TEAMS` with its `lastSeason`, so its past seasons keep it, and the team it became is a team of its own with its `firstSeason`.
+  - A season game with a team `TEAMS` doesn't hold counts as one the store can't read, so health's `feeds` names it. A preseason or All-Star game, often between national or picked teams, doesn't.
   - A read that fails leaves what it feeds as saved, and the health's `feeds` names it. A scoreboard listing a game the store can't read still saves the rest, and counts as failing; a standings table with a row the store can't read is refused whole.
   - Detail routes forward to the store; its services fetch through adapters. ESPN's event for a game comes from its ESPN association in the identity ledger, or, while the ledger holds none it can use or fails, from that day's scoreboard (`worker/src/adapters/lead.js`). New associations wait while the ledger fails.
   - The page saves nothing to the store.

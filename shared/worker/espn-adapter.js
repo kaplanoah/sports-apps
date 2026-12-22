@@ -236,14 +236,28 @@ function readEspnSeasonGame(event, findTeam) {
  * @property {number | null} gameNumber a series game's number, which only its note's headline gives
  * @property {{ home: string | null, away: string | null }} teamNames each side's name as ESPN
  *   writes it, which only a game between teams of no club, like an All-Star Game's, needs
+ * @property {boolean} hasUnknownTeam whether a side is a team of ESPN's that the league doesn't
+ *   know, rather than one still to be decided
  */
+
+/**
+ * Whether a side is one of ESPN's teams that the league doesn't know. ESPN numbers its teams from
+ * 1, and gives a side still to be decided no such number.
+ * @param {any} competitor
+ * @param {(id: string) => string | null} findTeam
+ */
+function isUnknownTeam(competitor, findTeam) {
+  const id = competitor.id ?? competitor.team?.id;
+  return Number(id) > 0 && findTeam(id) === null;
+}
 
 /**
  * What ESPN says of a game's competition, which a league reads by its own numbers and names.
  * @param {any} event
+ * @param {(id: string) => string | null} findTeam
  * @returns {EspnCompetitionFacts}
  */
-function readEspnCompetitionFacts(event) {
+function readEspnCompetitionFacts(event, findTeam) {
   const competition = event.competitions?.[0] ?? {};
   const [, gameNumber] =
     String(competition.notes?.[0]?.headline ?? "").match(/ - Game (\d+)$/) ?? [];
@@ -257,6 +271,9 @@ function readEspnCompetitionFacts(event) {
     competitionType: competition.type?.abbreviation ?? null,
     gameNumber: gameNumber === undefined ? null : Number(gameNumber),
     teamNames: { home: readTeamName("home"), away: readTeamName("away") },
+    hasUnknownTeam: (competition.competitors ?? []).some((/** @type {any} */ competitor) =>
+      isUnknownTeam(competitor, findTeam),
+    ),
   };
 }
 
@@ -274,7 +291,10 @@ export function readEspnSeasonGames(answers, findTeam, readLeagueGame = (game) =
   for (const event of answers.flatMap((answer) => answer?.events ?? [])) {
     try {
       records.push(
-        readLeagueGame(readEspnSeasonGame(event, findTeam), readEspnCompetitionFacts(event)),
+        readLeagueGame(
+          readEspnSeasonGame(event, findTeam),
+          readEspnCompetitionFacts(event, findTeam),
+        ),
       );
     } catch {
       rejected.add(event?.id ?? event);

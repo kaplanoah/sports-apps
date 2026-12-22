@@ -6,7 +6,7 @@ import {
 import test from "node:test";
 import assert from "node:assert/strict";
 import { isStillPlaying } from "../page/js/series.js";
-import { TEAMS, findTeamCodeByEspnId } from "../page/js/teams.js";
+import { findTeamCodeByEspnId, listTeamCodes } from "../page/js/teams.js";
 import { createPlayerServer } from "../worker/src/player.js";
 import { nameRanksKey, nameNumbersKey } from "../worker/src/adapters/player.js";
 import { namePlayerIndexKey } from "#shared/page-search.js";
@@ -39,7 +39,6 @@ const MINUTE_MS = 60 * 1000;
 // ESPN's ids for Breanna Stewart and Sabrina Ionescu.
 const STEWART = "2998928";
 const IONESCU = "4066533";
-const TEAM_KEYS = Object.keys(TEAMS);
 const STATUS_KEY = "players/status";
 const HISTORY_STATUS_KEY = "players-history/status";
 // The rosters of the season being played, before any change of the off-season: the Sun's, which
@@ -580,6 +579,48 @@ test("a past season the store keeps is filled once, after the current one, from 
   assert.deepEqual(docs.stored.get(nameRosterKey(2025, "NYL")), KEPT_ROSTERS.rosters[2025].NYL);
 });
 
+test("in the season after the Sun moved, the store reads the Comets' roster and not the Sun's, and keeps the Sun's of the season before", async () => {
+  const answers = listFullAnswers();
+  const sunAnswer = answers[nameEspnRosterRequest("CON", 2026)];
+  for (const team of listTeamCodes(2027))
+    answers[nameEspnRosterRequest(team, 2027)] = {
+      ...(answers[nameEspnRosterRequest(team, 2026)] ?? sunAnswer),
+      season: { year: 2027 },
+    };
+  const { docs, espn, runJob, wait } = createRun({
+    answers,
+    docs: {
+      ...Object.fromEntries(
+        listTeamCodes(2026).map((team) => [
+          nameRosterKey(2026, team),
+          KEPT_ROSTERS.rosters[2026][team],
+        ]),
+      ),
+      "live/current": { season: 2027 },
+      "seasons/2027": { year: 2027, games: [], series: [] },
+    },
+  });
+
+  await runJob();
+  wait(5);
+  await runJob();
+
+  /** @param {number} season */
+  const listIndexedTeams = (season) =>
+    [
+      ...new Set(
+        docs.stored
+          .get(namePlayerIndexKey(season))
+          .players.map((/** @type {any} */ player) => player.team),
+      ),
+    ].toSorted();
+  assert.deepEqual(listIndexedTeams(2027), listTeamCodes(2027).toSorted());
+  assert.deepEqual(listIndexedTeams(2026), listTeamCodes(2026).toSorted());
+  assert.deepEqual(docs.stored.get(nameRosterKey(2026, "CON")), KEPT_SUN);
+  assert.ok(!docs.stored.has(nameRosterKey(2027, "CON")));
+  assert.ok(!espn.requests.includes(nameEspnRosterRequest("CON", 2027)));
+});
+
 test("a past season filled from the league's feeds stays filled, and one filled with less is filled again", async () => {
   const leagueFilled =
     "PLAYER_ID PLAYER_NAME GP MIN PTS REB AST STL BLK TOV FGM FGA FG3M FG3A FTM FTA TEAM_ID GAME_ID GAME_DATE WL PLUS_MINUS averages";
@@ -727,7 +768,7 @@ test("ESPN's injury report isn't read once no team plays", async () => {
   const { espn, runJob } = createRun({ series: [finals] });
   await runJob();
 
-  assert.ok(TEAM_KEYS.every((team) => !isStillPlaying([finals], team)));
+  assert.ok(listTeamCodes(2026).every((team) => !isStillPlaying([finals], team)));
   assert.ok(!espn.requests.includes(nameInjuriesRequest()));
 });
 
@@ -747,7 +788,7 @@ test("each season's list of players names everyone on its rosters, with her team
   await runJob();
 
   const index = docs.stored.get(namePlayerIndexKey(2026));
-  const rostered = TEAM_KEYS.flatMap((team) =>
+  const rostered = listTeamCodes(2026).flatMap((team) =>
     docs.stored
       .get(nameRosterKey(2026, team))
       .players.map((/** @type {any} */ player) => `${team}:${player.id}`),
@@ -876,7 +917,7 @@ test("a player whose facts ESPN garbles keeps her saved entry, while her teammat
 
 test("a past season filled before the store kept its list of players gets one from its saved rosters, reading nothing from ESPN", async () => {
   const rosters = Object.fromEntries(
-    TEAM_KEYS.map((team) => [
+    listTeamCodes(2025).map((team) => [
       nameRosterKey(2025, team),
       { ...KEPT_ROSTERS.rosters[2026][team], season: 2025 },
     ]),
@@ -891,7 +932,10 @@ test("a past season filled before the store kept its list of players gets one fr
     index.players.length,
     sumCounts(
       Object.fromEntries(
-        TEAM_KEYS.map((team) => [team, rosters[nameRosterKey(2025, team)].players.length]),
+        listTeamCodes(2025).map((team) => [
+          team,
+          rosters[nameRosterKey(2025, team)].players.length,
+        ]),
       ),
     ),
   );
@@ -963,7 +1007,7 @@ test("a store keeping minted ids keeps each player ESPN names under the id the l
     identityLookup,
     docs: {
       ...Object.fromEntries(
-        TEAM_KEYS.map((team) => [
+        listTeamCodes(2026).map((team) => [
           nameRosterKey(2026, team),
           renameRoster(KEPT_ROSTERS.rosters[2026][team], minted),
         ]),
@@ -1140,7 +1184,7 @@ test("each run saves its status: the requests it made by feed, what it saved, an
   const first = docs.stored.get(STATUS_KEY);
   assert.equal(first.ranAt, new Date(NOW).toISOString());
   assert.equal(first.requests + docs.stored.get(HISTORY_STATUS_KEY).requests, espn.requests.length);
-  assert.deepEqual(first.feeds, { totals: 1, roster: TEAM_KEYS.length, out: 1 });
+  assert.deepEqual(first.feeds, { totals: 1, roster: listTeamCodes(2026).length, out: 1 });
   assert.deepEqual(Object.keys(first.saved).sort(), [
     "averages",
     "overtimes",

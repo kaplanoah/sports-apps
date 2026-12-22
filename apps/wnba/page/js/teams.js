@@ -14,7 +14,10 @@ import { createTeamFinder } from "#shared/team-finder.js";
 // made only as dark or light as a mark needs to stand out, so it stays as near the team's own as it
 // can. `titles` are the seasons the franchise won the WNBA Finals before the current one, which the
 // page counts from its bracket, and `titlesAs` names the team the franchise was when it won them,
-// if it has since moved.
+// if it has since moved. `firstSeason` and `lastSeason` bound the seasons a team plays under its
+// name, for one that hasn't played in every season the store keeps: a team that moved stays here,
+// so its past seasons keep it. `listTeamCodes` gives a season's teams, and a lookup by code or id
+// takes any.
 export const TEAMS = {
   ATL: {
     espnId: 20,
@@ -48,6 +51,7 @@ export const TEAMS = {
     chartColors: { light: ["#ae2d00", "#0a2240"], dark: ["#f45427", "#708cb1"] },
     markColors: { light: "#f05023", dark: "#f05023" },
     titles: [],
+    lastSeason: 2026,
   },
   DAL: {
     espnId: 3,
@@ -71,6 +75,19 @@ export const TEAMS = {
     chartColors: { light: ["#6f4f88", "#000000"], dark: ["#b896d4", "#e4e4e4"] },
     markColors: { light: "#a380bd", dark: "#b896d4" },
     titles: [],
+    firstSeason: 2025,
+  },
+  HOU: {
+    espnId: 4,
+    city: "Houston",
+    name: "Comets",
+    color: "#ce0e2d",
+    color2: "#0c2340",
+    dotSplit: 51,
+    chartColors: { light: ["#bc0025", "#0c2340"], dark: ["#f94b53", "#7089b0"] },
+    markColors: { light: "#ce0e2d", dark: "#d21a32" },
+    titles: [],
+    firstSeason: 2027,
   },
   IND: {
     espnId: 5,
@@ -137,6 +154,7 @@ export const TEAMS = {
     chartColors: { light: ["#bb0127", "#5c5c5c"], dark: ["#f74c54", "#ffffff"] },
     markColors: { light: "#c8102e", dark: "#ce1b33" },
     titles: [],
+    firstSeason: 2026,
   },
   PHX: {
     espnId: 11,
@@ -171,6 +189,7 @@ export const TEAMS = {
     chartColors: { light: ["#772d5e", "#4c5d79"], dark: ["#ab7d98", "#b3c7e7"] },
     markColors: { light: "#441e36", dark: "#875c76" },
     titles: [],
+    firstSeason: 2026,
   },
   WAS: {
     espnId: 16,
@@ -186,3 +205,15 @@ export const TEAMS = {
 };
 
 export const findTeamCodeByEspnId = createTeamFinder(TEAMS, "espnId");
+
+/**
+ * The codes of the teams that play in a season.
+ * @param {number} season
+ */
+export const listTeamCodes = (season) =>
+  Object.entries(TEAMS)
+    .filter(
+      ([, { firstSeason = -Infinity, lastSeason = Infinity }]) =>
+        firstSeason <= season && season <= lastSeason,
+    )
+    .map(([code]) => code);

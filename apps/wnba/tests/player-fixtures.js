@@ -4,7 +4,7 @@ import { readPlayerName } from "../../../shared/worker/player-name.js";
 import { indexRosters } from "../worker/src/player-index.js";
 import { listSeasonTotals } from "../worker/src/adapters/player.js";
 import { describeAverages, listLeaders } from "../worker/src/season-averages.js";
-import { TEAMS, findTeamCodeByEspnId } from "../page/js/teams.js";
+import { findTeamCodeByEspnId, listTeamCodes } from "../page/js/teams.js";
 import { nameEspnRosterRequest, nameEspnStatsRequest } from "../worker/src/adapters/espn-roster.js";
 import { nameInjuriesRequest } from "../worker/src/injuries.js";
 
@@ -73,7 +73,7 @@ export function listPlayerAnswers() {
   const answers = {};
   for (const [season, answer] of Object.entries(ESPN_TOTALS.totals))
     answers[nameEspnStatsRequest(Number(season), 1)] = answer;
-  for (const team of Object.keys(TEAMS))
+  for (const team of listTeamCodes(2026))
     answers[nameEspnRosterRequest(team, 2026)] = ESPN_ROSTERS.rosters[`${team}:2026`];
   answers[nameInjuriesRequest()] = INJURIES.report;
   return answers;
@@ -86,7 +86,7 @@ export function listPlayerAnswers() {
 function indexKeptIdsByEspnId() {
   const keptIds = indexKeptIds();
   const listed = [
-    ...Object.keys(TEAMS).flatMap((team) =>
+    ...listTeamCodes(2026).flatMap((team) =>
       ESPN_ROSTERS.rosters[`${team}:2026`].athletes.map((/** @type {any} */ athlete) => ({
         team,
         athlete,

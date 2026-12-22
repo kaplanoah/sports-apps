@@ -8,7 +8,7 @@ import { readGameDay } from "./days.js";
 import { LEAGUE_WORDS } from "./league-words.js";
 import { isPutOff } from "#shared/nearest-games.js";
 import { ROUNDS } from "./snapshot.js";
-import { TEAMS } from "./teams.js";
+import { TEAMS, listTeamCodes } from "./teams.js";
 
 /** @typedef {import("#shared/game-search.js").SearchTerms} SearchTerms */
 /** @typedef {import("#shared/game-search.js").SearchGame} SearchGame */
@@ -22,6 +22,7 @@ const HOME_CITIES = {
   CON: "Uncasville",
   DAL: "Arlington",
   GSV: "San Francisco",
+  HOU: "Houston",
   IND: "Indianapolis",
   LAS: "Los Angeles",
   LVA: "Las Vegas",
@@ -54,7 +55,8 @@ const SHORT_NAMES = {
   LAS: ["LA Sparks"],
 };
 
-// The places a search can name, each with the arena cities in it.
+// The places teams play at home, each with the arena cities in it. A search can name one in a
+// season a team plays there.
 /** @type {SearchPlace[]} */
 const PLACES = [
   {
@@ -80,6 +82,7 @@ const PLACES = [
   { name: "Phoenix", words: ["phoenix"], cities: ["Phoenix"] },
   { name: "Portland", words: ["portland"], cities: ["Portland"] },
   { name: "Toronto", words: ["toronto"], cities: ["Toronto"] },
+  { name: "Houston", words: ["houston"], cities: ["Houston"] },
 ];
 
 const ROUND_WORDS = {
@@ -114,14 +117,25 @@ const ARENA_WORD = /\s+(center|arena|fieldhouse|coliseum|garden)$/i;
 const listArenas = (games) => games.flatMap((game) => (game.arena ? [game.arena] : []));
 
 /**
+ * The places a season's teams play at home.
+ * @param {string[]} codes
+ */
+function listHomePlaces(codes) {
+  const homeCities = new Set(codes.map((code) => HOME_CITIES[code]));
+  return PLACES.filter((place) => place.cities.some((city) => homeCities.has(city)));
+}
+
+/**
  * The WNBA's terms for a season's search, with each team's conference from its standings.
- * @param {{ games: Game[], standings?: { team: string, conference: string }[] }} season
+ * @param {{ season: number, games: Game[], standings?: { team: string, conference: string }[] }} season
  * @returns {SearchTerms}
  */
-export function createSearchTerms({ games, standings = [] }) {
+export function createSearchTerms({ season, games, standings = [] }) {
+  const codes = listTeamCodes(season);
+  const homePlaces = listHomePlaces(codes);
   const conferences = new Map(standings.map((row) => [row.team, row.conference]));
   return {
-    teams: Object.keys(TEAMS).map((code) => ({
+    teams: codes.map((code) => ({
       code,
       name: TEAMS[code].name,
       words: listTeamWords(code),
@@ -129,7 +143,7 @@ export function createSearchTerms({ games, standings = [] }) {
       homeCity: HOME_CITIES[code],
       conference: conferences.get(code) ?? "",
     })),
-    places: [...PLACES, ...listVenuePlaces(listArenas(games), PLACES, ARENA_WORD)],
+    places: [...homePlaces, ...listVenuePlaces(listArenas(games), homePlaces, ARENA_WORD)],
     rounds: Object.entries(ROUNDS).map(([round, { name }]) => ({
       round: Number(round),
       name,

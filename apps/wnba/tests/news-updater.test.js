@@ -451,7 +451,7 @@ test("Claude answers in the schema, and a run whose answer Claude didn't finish 
 // with this hash.
 test("the WNBA's prompt is the one its stories were last judged by", () => {
   const hash = createHash("sha256").update(LABEL_PROMPT).digest("hex").slice(0, 16);
-  assert.equal(hash, "2bb0ad1e7203fb81");
+  assert.equal(hash, "d5b125786a5afc75");
 });
 
 /** @param {{ stored: Map<string, any> }} docs */

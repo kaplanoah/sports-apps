@@ -251,6 +251,7 @@ test("a league reads each season game with ESPN's part of the season, kind of ga
       competitionType: "SEMI",
       gameNumber: 3,
       teamNames: { home: "Las Vegas", away: "Indiana" },
+      hasUnknownTeam: false,
     });
   assert.deepEqual(findEvent(trimNetworkAnswer(month), PLAYOFF_ID).competitions[0].notes, [
     { headline: "Semifinals - Game 3" },
@@ -262,6 +263,7 @@ test("a league reads each season game with ESPN's part of the season, kind of ga
     competitionType: null,
     gameNumber: null,
     teamNames: { home: "Las Vegas", away: "Indiana" },
+    hasUnknownTeam: false,
   });
 });
 

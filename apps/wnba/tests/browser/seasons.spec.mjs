@@ -4,8 +4,28 @@ import { listStrayPeriods } from "../../../../tests/browser/stray-periods.mjs";
 import { readYearTracking } from "../../../../tests/browser/title-row.mjs";
 import { SETTINGS, openSettings } from "../../../../tests/browser/settings.mjs";
 import { ONE_PAST_SEASON } from "./past-season.mjs";
+import { findInput, findRows } from "./search-page.mjs";
 
 test.use({ contextOptions: { reducedMotion: "reduce" } });
+
+/**
+ * Moves the store on to a 2027 season with nothing played, and waits for the page to show it.
+ * @param {import("@playwright/test").Page} page
+ * @param {Awaited<ReturnType<typeof openApp>>} app
+ */
+async function startNextSeason(page, app) {
+  await app.writeDocument("seasons/2027", {
+    games: [],
+    series: [],
+    standings: [],
+    leaders: [],
+    missing: [],
+    version: SNAPSHOT_VERSION,
+    year: 2027,
+  });
+  await app.writeDocument("live/current", { season: 2027 });
+  await expect(page.locator(".series")).toHaveCount(0);
+}
 
 /**
  * @param {import("@playwright/test").Page} page
@@ -30,19 +50,32 @@ test("a new season the store moves on to joins the list, and the page shows it",
   page,
 }) => {
   const app = await openApp(page, ONE_PAST_SEASON);
-  const emptySeason = { games: [], series: [], standings: [], leaders: [], missing: [] };
-  await app.writeDocument("seasons/2027", {
-    ...emptySeason,
-    version: SNAPSHOT_VERSION,
-    season: 2027,
-  });
-  await app.writeDocument("live/current", { season: 2027 });
-  await expect(page.locator(".series")).toHaveCount(0);
+  await startNextSeason(page, app);
 
   await openSettings(page);
   const picker = page.getByRole("combobox", { name: "Season" });
   await expect(picker.locator("option")).toHaveText(["2027", "2026", "2025"]);
   await expect(picker).toHaveValue("2027");
+});
+
+test("search lists the teams of the season shown: the Comets in 2027, and the Sun, who became them, in 2026", async ({
+  page,
+}) => {
+  const app = await openApp(page, ONE_PAST_SEASON);
+  await startNextSeason(page, app);
+  await page.locator("#tab-search").click();
+
+  await findInput(page).fill("comets");
+  await expect(findRows(page).first()).toContainText("Comets");
+  await findInput(page).fill("sun");
+  await expect(findRows(page).filter({ hasText: "Sun" })).toHaveCount(0);
+
+  await chooseSeason(page, 2026);
+  await page.locator("#tab-search").click();
+  await findInput(page).fill("sun");
+  await expect(findRows(page).first()).toContainText("Sun");
+  await findInput(page).fill("comets");
+  await expect(findRows(page).filter({ hasText: "Comets" })).toHaveCount(0);
 });
 
 test("a past season's Games tab opens on its last day, and the current season's on today", async ({
