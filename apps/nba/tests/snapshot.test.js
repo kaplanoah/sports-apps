@@ -1,7 +1,14 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 import { nba } from "../worker/src/espn-season.js";
-import { SEASON, buildSeason, nameGameId, readStandings, rewindSeason } from "./espn-fake.js";
+import {
+  GAME_IDS,
+  SEASON,
+  buildSeason,
+  nameGameId,
+  readStandings,
+  rewindSeason,
+} from "./espn-fake.js";
 
 const { choosePollDelay } = nba;
 
@@ -9,8 +16,6 @@ const MONTHS = Object.values(SEASON.months);
 const EVENTS = MONTHS.flatMap((month) => month.events);
 const FINALS = ["401859963", "401859964", "401859965", "401859966", "401859967"];
 const AFTER_FINALS_OPENER = Date.parse("2026-06-05T12:00Z");
-
-const GAME_IDS = new Map(EVENTS.map((event) => [event.id, nameGameId(event.id)]));
 
 /** @param {number} now */
 const rewindMonths = (now) => Object.values(rewindSeason(now));

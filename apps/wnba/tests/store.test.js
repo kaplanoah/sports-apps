@@ -3,7 +3,6 @@ import assert from "node:assert/strict";
 import { BACKGROUND_JOBS } from "../page/js/background-jobs.js";
 import { describeEspnBoxScore } from "../worker/src/adapters/espn-box-score.js";
 import { nameScoreboardRequest, nameSummaryRequest } from "../worker/src/adapters/lead.js";
-import { wnba } from "../worker/src/espn-season.js";
 import { SeasonStore } from "../worker/src/store.js";
 import { createDeferred } from "../../../tests/deferred.js";
 import { createDurableObjectContext } from "../../../tests/durable-object-context.js";
@@ -11,7 +10,7 @@ import { ESPN_MONTH_READ_MS } from "../../../shared/worker/espn-months.js";
 import { FAILED_FEED_WAIT_MS } from "../../../shared/worker/feed-keeper.js";
 import { createLeagueStore, listSavedGameIds } from "../../../tests/espn-store.js";
 import { isMintedId, nameSchedulePath, nameSeasonPath } from "../../../shared/page/store-path.js";
-import { rewindSeason, SEASON } from "./espn-fake.js";
+import { buildSeason, rewindSeason, SEASON } from "./espn-fake.js";
 import { ESPN_WNBA } from "./espn-league.js";
 import {
   ESPN_BOX_SCORES,
@@ -198,12 +197,7 @@ test("failed standings retry on the store's schedule, keep what was saved, and r
 
 test("feed deadlines preserve faster live polling and do not turn unrelated failures into retries", async () => {
   const now = AFTER_FINALS_GAME_5;
-  const espn = wnba.readEspnSeason(Object.values(rewindSeason(now)), []);
-  const gameIds = new Map(espn.games.map((game) => [game.id, `game-${game.id}`]));
-  const snapshot = wnba.buildSnapshot(
-    { espn, standings: SEASON.standings },
-    { season: 2026, gameIds, now },
-  );
+  const snapshot = buildSeason({ months: Object.values(rewindSeason(now)) }, { now });
   for (const { games, failures, nextReadAt, delay } of [
     { games: [], failures: {}, delay: DAY_MS },
     { games: [], failures: { days: "idle" }, delay: DAY_MS },

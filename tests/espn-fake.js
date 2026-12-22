@@ -134,8 +134,8 @@ export function rewindEspnMonths(months, now) {
 export const nameGameId = (espnId) => `game-${espnId}`;
 
 /**
- * A builder of a league's recorded season's snapshot from ESPN's answers, each game named by
- * `nameGameId`, as of `now` unless the build's options say when.
+ * A builder of a league's recorded season's snapshot from ESPN's answers, as of `now` unless the
+ * build's options say when, and the store's id it gives each of ESPN's games, by `nameGameId`.
  * @param {EspnLeague} league
  * @param {{ months: Record<string, any>, standings: any }} recorded ESPN's scoreboard of each month of
  *   the season, and its standings
@@ -152,7 +152,7 @@ export function createSeasonBuilder(league, recorded, { season, now }) {
    * @param {{ months?: any[], days?: any[], standings?: any }} [reads]
    * @param {Partial<Parameters<EspnLeague["buildSnapshot"]>[1]>} [options]
    */
-  return (
+  const buildSeason = (
     { months = recordedMonths, days = [], standings = recorded.standings } = {},
     options = {},
   ) =>
@@ -160,6 +160,7 @@ export function createSeasonBuilder(league, recorded, { season, now }) {
       { espn: league.readEspnSeason(months, days), standings },
       { season, gameIds, now: Date.parse(now), ...options },
     );
+  return { buildSeason, gameIds };
 }
 
 /**

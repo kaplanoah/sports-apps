@@ -283,15 +283,31 @@ const listPlayed = (stats, ids) =>
       .map((player) => /** @type {string} */ (ids.get(player.id))),
   );
 
+/** @typedef {{ read: any, boxScore: any }} KeptBoxScore */
+
 /**
- * Whether the box scores a run kept are of this season, each final, and read under the same finals
- * and reads of them.
- * @param {{ season: number, finalsRead: any, isWhole: boolean }} kept
- * @param {number} season
- * @param {any} finalsRead
+ * Whether a final's box score a run kept still stands: final, and kept since the game-details job
+ * last read the game, since a final box score changes only by a read that job records.
+ * @param {KeptBoxScore | undefined} kept
+ * @param {any} read the game-details job's record of its reads of the game, or null
+ * @returns {kept is KeptBoxScore}
  */
-const isKeptWhole = (kept, season, finalsRead) =>
-  kept.isWhole && kept.season === season && isSameJson(kept.finalsRead, finalsRead);
+const isKeptFinal = (kept, read) =>
+  kept !== undefined && isFinalBoxScore(kept.boxScore) && isSameJson(kept.read, read);
+
+/**
+ * A final's box score as the store keeps it, or the one a run kept while that still stands.
+ * @param {RunContext} context
+ * @param {string} id the store's id for the game
+ * @param {{ read: any, kept: KeptBoxScore | undefined }} known the game-details job's record of its
+ *   reads of the game, and the box score the last run kept
+ * @returns {Promise<KeptBoxScore>}
+ */
+async function readFinalBoxScore(context, id, { read, kept }) {
+  if (isKeptFinal(kept, read)) return kept;
+  const details = await context.docs.read(nameGameDetailsKey(id));
+  return { read, boxScore: details?.boxScore ?? null };
+}
 
 /** One store's update, with what it keeps between runs while it stays in memory. */
 function createStoreUpdate(historyOnly = false) {
@@ -299,7 +315,7 @@ function createStoreUpdate(historyOnly = false) {
   let keeper = null;
   const savedDocs = createSavedDocs();
 
-  /** @type {{ season: number, finalsRead: any, boxScores: Map<string, any>, isWhole: boolean } | null} */
+  /** @type {{ season: number, games: Map<string, KeptBoxScore> } | null} */
   let keptBoxScores = null;
 
   /** @type {{ season: number, debuts: Map<string, number> } | null} */
@@ -318,30 +334,24 @@ function createStoreUpdate(historyOnly = false) {
 
   /**
    * Each counted final's box score the store keeps, by the store's id for the game. The last run's
-   * are reused only while each was final and neither the season's finals nor the game-details
-   * job's reads of them have changed, since a final box score changes only by a read that job
-   * records. A sheet's read can save one the job gave up on, so a season missing any is read again.
+   * box score of a final is reused while it was final and the game-details job hasn't read the game
+   * since. Any other is read again each run, since a sheet's read can save one the job gave up on.
    * @param {RunContext} context
    * @param {number} season
    * @param {Game[]} games
    */
   async function readBoxScores(context, season, games) {
     const finals = games.filter((game) => game.state === "final" && !game.allStar);
-    const finalsRead = {
-      finals: finals.map((game) => game.id),
-      reads: (await context.storage.get(nameReadsKey(season))) ?? null,
-    };
-    const kept = keptBoxScores;
-    if (kept && isKeptWhole(kept, season, finalsRead)) return kept.boxScores;
-    const details = await Promise.all(
-      finals.map((game) => context.docs.read(nameGameDetailsKey(game.id))),
+    const reads = (await context.storage.get(nameReadsKey(season))) ?? {};
+    const kept = keptBoxScores?.season === season ? keptBoxScores.games : new Map();
+    const ids = finals.map((game) => game.id);
+    const boxScores = await Promise.all(
+      ids.map((id) =>
+        readFinalBoxScore(context, id, { read: reads[id] ?? null, kept: kept.get(id) }),
+      ),
     );
-    const boxScores = new Map(
-      finals.map((game, index) => [game.id, details[index]?.boxScore ?? null]),
-    );
-    const isWhole = [...boxScores.values()].every(isFinalBoxScore);
-    keptBoxScores = { season, finalsRead, boxScores, isWhole };
-    return boxScores;
+    keptBoxScores = { season, games: new Map(ids.map((id, index) => [id, boxScores[index]])) };
+    return new Map(ids.map((id, index) => [id, boxScores[index].boxScore]));
   }
 
   /**

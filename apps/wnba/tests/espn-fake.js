@@ -45,7 +45,7 @@ export const readStandings = createStandingsReader(wnba, SEASON.months);
 export { nameGameId } from "../../../tests/espn-fake.js";
 
 // The recorded season's snapshot, as of after the Finals.
-export const buildSeason = createSeasonBuilder(wnba, SEASON, {
+export const { buildSeason } = createSeasonBuilder(wnba, SEASON, {
   season: 2026,
   now: "2026-12-20T12:00Z",
 });

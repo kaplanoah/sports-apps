@@ -41,8 +41,8 @@ export const readStandings = createStandingsReader(nba, SEASON.months);
 
 export { nameGameId } from "../../../tests/espn-fake.js";
 
-// The recorded season's snapshot, as of after the Finals.
-export const buildSeason = createSeasonBuilder(nba, SEASON, {
+// The recorded season's snapshot, as of after the Finals, and the store's id for each game.
+export const { buildSeason, gameIds: GAME_IDS } = createSeasonBuilder(nba, SEASON, {
   season: 2025,
   now: "2026-12-16T12:00Z",
 });

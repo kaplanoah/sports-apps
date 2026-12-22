@@ -311,6 +311,19 @@ test("the route turns away an id that isn't MLB's, and says when MLB doesn't ans
   assert.match(await assertErrorAnswer(unknown, 502, "upstream_error"), /^Couldn't read MLB: /);
 });
 
+test("the route says the store isn't ready, reading nothing from MLB, while the store keeps no current season", async () => {
+  const mlb = createMlbFetch();
+  const server = createHighlightsServer({ fetchImpl: mlb.fetchImpl });
+
+  const response = await server.serveHighlights(
+    new URL(`https://app.test/highlights?id=${BREWERS_AT_PADRES}`),
+    async () => null,
+  );
+
+  await assertErrorAnswer(response, 503, "not_ready");
+  assert.deepEqual(mlb.requests, []);
+});
+
 /**
  * The store's job over the evening's slate, with its own storage and documents.
  * @param {ReturnType<typeof createMlbFetch>} mlb

@@ -503,7 +503,7 @@ function countBoxScoreReads(docs) {
   return boxScoreReads;
 }
 
-test("a run reads the finals' box scores again only once a game ends or the game-details job reads one", async () => {
+test("a run reads again only the box score of a final the game-details job has read since", async () => {
   const playoff = FINALS[2];
   const { docs, storage, runJob, wait } = createRun();
   await runJob();
@@ -517,7 +517,26 @@ test("a run reads the finals' box scores again only once a game ends or the game
   await runJob();
 
   assert.equal(readsBeforeDetails, 0);
-  assert.equal(boxScoreReads.length, FINALS.length);
+  assert.deepEqual(boxScoreReads, [nameGameDetailsKey(playoff.game.id)]);
+});
+
+test("a final the store keeps no box score of is read again each run, alone", async () => {
+  const playoff = FINALS[2];
+  const { docs, runJob, wait } = createRun({
+    docs: { [nameGameDetailsKey(playoff.game.id)]: null },
+  });
+  await runJob();
+  const boxScoreReads = countBoxScoreReads(docs);
+
+  wait(5);
+  await runJob();
+  wait(5);
+  await runJob();
+
+  assert.deepEqual(boxScoreReads, [
+    nameGameDetailsKey(playoff.game.id),
+    nameGameDetailsKey(playoff.game.id),
+  ]);
 });
 
 test("a final's box score a sheet saves after the game-details job gave up on it gives its players their game", async () => {
