@@ -77,6 +77,11 @@ const readPaintedBackground = (locator) =>
     return `#${[red, green, blue].map((channel) => channel.toString(16).padStart(2, "0")).join("")}`;
   });
 
+// A sheet draws its box score while the lead still loads, and the lead's answer draws every part
+// under it again, so a measure taken before then can read a part the page has since replaced.
+/** @param {import("@playwright/test").Locator} sheet */
+const waitForLead = (sheet) => expect(sheet.locator(".lead-tile.pending")).toHaveCount(0);
+
 test("a game's title is a heading, over its series and day as details", async ({ page }) => {
   await openApp(page);
   const sheet = await openGameSheet(page, ACES_AT_FEVER);
@@ -314,6 +319,7 @@ test("a box score's and a preview's two teams line their numbers up column for c
   ]) {
     const sheet = await openGameSheet(page, name);
     await expect(sheet.getByText(player)).toBeVisible();
+    await waitForLead(sheet);
     const columns = await sheet.locator("table.players .players-head").evaluateAll((heads) =>
       heads.map((head) =>
         [...head.querySelectorAll("th")].map((cell) => {
@@ -342,6 +348,7 @@ test("a box score's names rise a pixel beside the numbers, and a fouled-out chip
   const name = sheet.locator('table.players th[scope="row"]', { hasText: "Caitlin Clark" });
   await expect(name.locator(".foul-chip")).toHaveText("Fouled out");
   await expect(name).toHaveCSS("top", "-1px");
+  await waitForLead(sheet);
   const [{ bottom: nameBaseline }, { bottom: chipBaseline }, row] = await Promise.all([
     readCapitals(name),
     readCapitals(name.locator(".foul-chip")),
@@ -564,6 +571,7 @@ test.describe("on a phone, with less motion", () => {
     const sheet = await openGameSheet(page, ACES_AT_FEVER);
     const label = sheet.locator(".tape-label", { hasText: "Points in the paint" });
     await expect(label).toBeVisible();
+    await waitForLead(sheet);
 
     expect(groupLines(await readWordTops(label))).toEqual(["Points in", "the paint"]);
   });
