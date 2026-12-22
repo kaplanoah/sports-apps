@@ -376,7 +376,7 @@ export function createIdentityDocuments(storage, policy, now = Date.now) {
     let retry = false;
     for (const [path] of errors) {
       const key = decodeURIComponent(path.slice(FAILED_PREFIX.length));
-      if (!(await forgetSource(key))) retry = true;
+      if (!(await forgetSource(key).catch(() => false))) retry = true;
     }
     return retry;
   }

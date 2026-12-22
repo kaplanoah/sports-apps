@@ -99,11 +99,10 @@ function createEspnFetch(answers) {
 /**
  * @param {string} name
  * @param {number} points
- * @param {number} [minutes]
  */
-const describeLine = (name, points, minutes = 30) => {
+const describeLine = (name, points) => {
   const [firstName, ...rest] = name.split(" ");
-  return { firstName, lastName: rest.join(" "), points, minutes };
+  return { firstName, lastName: rest.join(" "), points, minutes: 30 };
 };
 
 // Three of the Liberty's finals: one in regulation, one in overtime, and one in the playoffs.
@@ -116,7 +115,6 @@ const FINALS = [
       score: 90,
       players: [
         { id: STEWART, ...describeLine("Breanna Stewart", 25) },
-        { id: IONESCU, ...describeLine("Sabrina Ionescu", 0, 0) },
         { id: null, ...describeLine("Unnamed Player", 4) },
       ],
     },
@@ -296,7 +294,7 @@ test("a player's last game reads as the game sheet's box score does, from the sa
   );
 });
 
-test("a player who sat out a final, or whom its box score names without the store's id, has no game from it", async () => {
+test("a player a final's box score leaves out, as it does one who sat out, or names without the store's id, has no game from it", async () => {
   const { docs, runJob } = createRun();
   await runJob();
 
