@@ -56,6 +56,21 @@ function readGameEvidence(game, scope) {
   };
 }
 
+const isAdmittedCompetition = (game) => game.sport === 1 && LISTED_GAME_TYPES.has(game.gameType);
+
+/** @param {any} game @param {string} requestPath @param {number} season */
+export function readCatalogGameEvidence(game, requestPath, season) {
+  const scope = readCatalogScope({
+    provider: "mlb-stats",
+    selection: "configured-season",
+    requestPath,
+  });
+  if (!scope || scope.season !== season) return null;
+  const evidence = readGameEvidence(game, scope);
+  if (!evidence || !isAdmittedCompetition(evidence)) return null;
+  return { matchupAvailable: !!readClubId(evidence.away) && !!readClubId(evidence.home) };
+}
+
 /** @param {any} candidate @param {any[]} catalogs @param {number[]} admittedSeasons */
 export function classifyCandidate(candidate, catalogs, admittedSeasons) {
   const evidence = [];
@@ -75,7 +90,7 @@ export function classifyCandidate(candidate, catalogs, admittedSeasons) {
   const signatures = new Set(evidence.map((game) => JSON.stringify(game)));
   if (signatures.size !== 1) return describeUnresolved("conflicting_provider_records");
   const game = evidence[0];
-  if (game.sport !== 1 || !LISTED_GAME_TYPES.has(game.gameType)) {
+  if (!isAdmittedCompetition(game)) {
     return { classification: "excluded competition", reason: "outside_admitted_mlb_competition" };
   }
   if (!admittedSeasons.includes(game.season))
@@ -102,12 +117,15 @@ export function classifyCandidate(candidate, catalogs, admittedSeasons) {
     if (!agrees) inconsistentFields.push(field);
   }
   if (!comparedFields.length) return describeUnresolved("retained_facts_unavailable");
+  const missingRetainedFields = ["season", "date", "away", "home"].filter(
+    (field) => candidate.facts?.[field] === undefined,
+  );
+  if (missingRetainedFields.length)
+    return { ...describeUnresolved("retained_facts_incomplete"), missingRetainedFields };
   return {
     classification: inconsistentFields.length ? "inconsistent supported" : "coherent supported",
     comparedFields,
     inconsistentFields,
-    missingRetainedFields: ["season", "date", "away", "home"].filter(
-      (field) => candidate.facts?.[field] === undefined,
-    ),
+    missingRetainedFields,
   };
 }

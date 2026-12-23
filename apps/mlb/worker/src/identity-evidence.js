@@ -1,12 +1,14 @@
 import {
   IDENTITY_AUDIT_VERSION,
   IDENTITY_WORK_PER_RUN,
+  IDENTITY_WORK_PER_DAY,
   IDENTITY_WORK_INTERVAL_MS,
   reserveIdentityWork,
 } from "../../../../shared/worker/identity-backfill.js";
 import {
   IDENTITY_BACKFILL_KEY,
   IDENTITY_COVERAGE_KEY,
+  IDENTITY_ERROR_PREFIX,
   nameIdentityEntityPrefix,
   nameIdentityModeKey,
 } from "../../../../shared/worker/identity.js";
@@ -17,14 +19,16 @@ import { forwardToStore } from "../../../../shared/worker/season-store.js";
 import { SEASON_PARAM } from "./mlb.js";
 import { listMlbRequests } from "./adapters/feed-requests.js";
 import { identityPolicy } from "./identity-policy.js";
-import { classifyCandidate } from "./identity-evidence-classification.js";
+import { classifyCandidate, readCatalogGameEvidence } from "./identity-evidence-classification.js";
 
 export const IDENTITY_EVIDENCE_PATH = "/identity-evidence";
 const SESSION_MS = 15 * 60 * 1000;
 const MAX_CATALOG_BYTES = 1_000_000;
 const MAX_CATALOG_GAMES = 10_000;
 // Admission, catalog reads and the lookahead row share the same reserved slice.
-const PAGE_SIZE = Math.max(1, IDENTITY_WORK_PER_RUN - 8);
+const PAGE_SIZE = Math.max(1, IDENTITY_WORK_PER_RUN - 10);
+// Diagnostics cannot consume the allowance retained for required audit and recovery work.
+const DIAGNOSTIC_ALLOWANCE_CEILING = IDENTITY_WORK_PER_DAY / 20;
 const GAME_PREFIX = nameIdentityEntityPrefix("mlb", "game");
 const createCounts = () => ({
   "coherent supported": 0,
@@ -70,7 +74,7 @@ function projectCatalogGame(game) {
 }
 
 /** @param {any} record @param {number} at */
-async function describeCatalog(record, at) {
+async function describeCatalog(record, at, season, requestPath) {
   if (!record?.answer?.data || !Number.isFinite(record.answer.at) || record.answer.at > at)
     return null;
   const days = record.answer.data.dates;
@@ -83,7 +87,21 @@ async function describeCatalog(record, at) {
   }
   const serialized = JSON.stringify({ at: record.answer.at, games });
   if (new TextEncoder().encode(serialized).byteLength > MAX_CATALOG_BYTES) return null;
-  return { digest: await hashTextInFull(serialized), at: record.answer.at, games };
+  let usableGames = 0;
+  let unavailableMatchups = 0;
+  for (const game of games) {
+    const evidence = readCatalogGameEvidence(game, requestPath, season);
+    if (!evidence) return null;
+    if (evidence.matchupAvailable) usableGames += 1;
+    else unavailableMatchups += 1;
+  }
+  if (!usableGames) return null;
+  return {
+    digest: await hashTextInFull(serialized),
+    at: record.answer.at,
+    games,
+    unavailableMatchups,
+  };
 }
 
 /**
@@ -95,15 +113,25 @@ export function createIdentityEvidenceRead({ storage, now }) {
   let session = null;
   let queue = Promise.resolve();
   let deferredUntil = 0;
+  let revisionChanged = false;
+  let admittedRevision = null;
 
   async function mayCollect(transaction) {
     const progress = await transaction.get(IDENTITY_BACKFILL_KEY);
     const revision = await transaction.get(IDENTITY_COVERAGE_KEY);
     const mode = await transaction.get(nameIdentityModeKey("mlb"));
+    revisionChanged = !!session && session.coverageRevision !== (revision ?? null);
+    if (revisionChanged) return false;
+    admittedRevision = revision ?? null;
+    const errors = await transaction.list({ prefix: IDENTITY_ERROR_PREFIX, limit: 1 });
     return (
       progress?.complete === true &&
       progress.version === IDENTITY_AUDIT_VERSION + identityPolicy.auditVersionOffset &&
       (progress.coverageRevision ?? null) === (revision ?? null) &&
+      !progress.missingEntries &&
+      !progress.missingFacts &&
+      !progress.conflicts &&
+      errors.size === 0 &&
       (mode ?? "vendor") === "vendor"
     );
   }
@@ -111,7 +139,14 @@ export function createIdentityEvidenceRead({ storage, now }) {
   /** @param {any} state */
   async function collectPage(state) {
     return storage.transaction(async (transaction) => {
-      const current = await describeCatalog(await transaction.get(state.catalogKey), now());
+      const revision = (await transaction.get(IDENTITY_COVERAGE_KEY)) ?? null;
+      if (revision !== state.coverageRevision) return { reason: "coverage_changed_restart" };
+      const current = await describeCatalog(
+        await transaction.get(state.catalogKey),
+        now(),
+        state.season,
+        state.requestPath,
+      );
       if (!current || current.digest !== state.catalog.digest) return null;
       const entries = await transaction.list({
         prefix: GAME_PREFIX,
@@ -120,6 +155,7 @@ export function createIdentityEvidenceRead({ storage, now }) {
       });
       const rows = [...entries];
       const counts = { ...state.counts };
+      const reasons = { ...state.reasons };
       for (const [, entry] of rows.slice(0, PAGE_SIZE)) {
         const result =
           entry?.league === "mlb" &&
@@ -139,10 +175,13 @@ export function createIdentityEvidenceRead({ storage, now }) {
               )
             : { classification: "unresolved" };
         counts[result.classification] += 1;
+        if (result.reason) reasons[result.reason] = (reasons[result.reason] ?? 0) + 1;
       }
       const selected = rows.slice(0, PAGE_SIZE);
       return {
+        coverageRevision: revision,
         counts,
+        reasons,
         examined: state.examined + selected.length,
         after: selected.at(-1)?.[0] ?? state.after,
         exhausted: rows.length <= PAGE_SIZE,
@@ -170,13 +209,31 @@ export function createIdentityEvidenceRead({ storage, now }) {
     if (token && (!session || (token !== session.nextToken && token !== session.lastToken)))
       return describeUnavailable("continuation_unavailable", 410);
     if (session) session.lastUsedAt = now();
-    if (token && token === session.lastToken) return respondJson(session.lastBody);
-    if (!token && session?.season === season) return respondJson(session.lastBody);
+    if (token && token === session.lastToken)
+      return respondJson(
+        {
+          available: false,
+          reason: "continuation_consumed",
+          continuation: session.nextToken,
+          acceptanceEstablished: false,
+        },
+        409,
+      );
     if (!token && session && !session.exhausted)
       return describeUnavailable("session_in_progress", 409);
     if (now() < deferredUntil) return describeUnavailable("audit_or_allowance_deferred", 429);
     try {
-      if (!(await reserveIdentityWork(storage, now(), { mayReserve: mayCollect }))) {
+      if (
+        !(await reserveIdentityWork(storage, now(), {
+          mayReserve: mayCollect,
+          maximumUsed: DIAGNOSTIC_ALLOWANCE_CEILING,
+        }))
+      ) {
+        if (revisionChanged) {
+          session = null;
+          revisionChanged = false;
+          return describeUnavailable("coverage_changed_restart", 409);
+        }
         deferredUntil = now() + IDENTITY_WORK_INTERVAL_MS;
         return describeUnavailable("audit_or_allowance_deferred", 429);
       }
@@ -184,7 +241,12 @@ export function createIdentityEvidenceRead({ storage, now }) {
       if (!token) {
         const requestPath = listMlbRequests(season, now()).seasonGames;
         const catalogKey = nameStoredFeedKey(await nameFeedKey("seasonGames", requestPath));
-        const catalog = await describeCatalog(await storage.get(catalogKey), now());
+        const catalog = await describeCatalog(
+          await storage.get(catalogKey),
+          now(),
+          season,
+          requestPath,
+        );
         if (!catalog) return describeUnavailable("retained_catalog_unavailable");
         session = {
           season,
@@ -193,6 +255,8 @@ export function createIdentityEvidenceRead({ storage, now }) {
           catalog,
           lastUsedAt: now(),
           counts: createCounts(),
+          reasons: {},
+          coverageRevision: admittedRevision,
           examined: 0,
           after: "",
           batches: 0,
@@ -200,9 +264,9 @@ export function createIdentityEvidenceRead({ storage, now }) {
       }
       const state = session;
       const result = await collectPage(state);
-      if (!result) {
+      if (!result || result.reason) {
         session = null;
-        return describeUnavailable("catalog_changed_restart", 409);
+        return describeUnavailable(result?.reason ?? "catalog_changed_restart", 409);
       }
       Object.assign(state, result, { batches: state.batches + 1 });
       const nextToken = result.exhausted ? null : crypto.randomUUID();
@@ -210,6 +274,7 @@ export function createIdentityEvidenceRead({ storage, now }) {
         available: true,
         examined: result.examined,
         classifications: result.counts,
+        reasons: result.reasons,
         continuation: nextToken,
         population: {
           exhausted: result.exhausted,
@@ -221,6 +286,7 @@ export function createIdentityEvidenceRead({ storage, now }) {
           season: state.season,
           capturedAt: state.catalog.at,
           games: state.catalog.games.length,
+          unavailableMatchups: state.catalog.unavailableMatchups,
           coverage: "one_configured_season",
           completeness: "not_established",
           freshness: "retained_not_refetched",
@@ -228,7 +294,7 @@ export function createIdentityEvidenceRead({ storage, now }) {
         observedAt: now(),
         acceptanceEstablished: false,
       };
-      Object.assign(state, { nextToken, lastToken: token, lastBody: body });
+      Object.assign(state, { nextToken, lastToken: token });
       return respondJson(body);
     } catch {
       deferredUntil = now() + IDENTITY_WORK_INTERVAL_MS;

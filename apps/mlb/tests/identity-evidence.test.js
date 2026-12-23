@@ -17,9 +17,12 @@ import {
   IDENTITY_WORK_PER_DAY,
   IDENTITY_WORK_INTERVAL_MS,
   reserveIdentityWork,
+  createIdentityBackfill,
 } from "../../../shared/worker/identity-backfill.js";
 import {
   IDENTITY_BACKFILL_KEY,
+  IDENTITY_COVERAGE_KEY,
+  IDENTITY_ERROR_PREFIX,
   IDENTITY_WORK_KEY,
   nameIdentityModeKey,
   nameIdentityEntityPrefix,
@@ -106,7 +109,7 @@ async function createHarness(count = 1) {
         ...inner,
         get: wrapRead(inner.get),
         list: async (options) => {
-          assert.equal(options.prefix, prefix);
+          assert.ok([prefix, IDENTITY_ERROR_PREFIX].includes(options.prefix));
           assert.ok(options.limit <= IDENTITY_WORK_PER_RUN);
           const rows = await inner.list(options);
           calls.rows += rows.size;
@@ -231,7 +234,7 @@ test("rapid repeats and concurrent continuations are idempotent and paced", asyn
   const h = await createHarness(30);
   const first = await (await h.request()).json();
   const before = h.calls.puts.length;
-  assert.deepEqual(await (await h.request()).json(), first);
+  assert.equal((await h.request()).status, 409);
   assert.equal(h.calls.puts.length, before);
   const reads = h.calls.reads;
   const rows = h.calls.rows;
@@ -243,7 +246,11 @@ test("rapid repeats and concurrent continuations are idempotent and paced", asyn
     h.request(`cursor=${first.continuation}`),
     h.request(`cursor=${first.continuation}`),
   ]);
-  assert.deepEqual(await left.json(), await right.json());
+  assert.deepEqual([left.status, right.status].sort(), [200, 409]);
+  const consumed = await (right.status === 409 ? right : left).json();
+  assert.equal(consumed.available, false);
+  assert.equal(consumed.reason, "continuation_consumed");
+  assert.ok(!("classifications" in consumed));
   assert.equal(h.calls.puts.length, before + 1);
   assertPreserved(h);
 });
@@ -519,4 +526,188 @@ test("unrelated cached roster fields are neither exported nor used as game ident
   assert.ok(!JSON.stringify(body).includes("private-"));
   assert.equal(body.acceptanceEstablished, false);
   assertPreserved(h);
+});
+
+test("failed-source recovery and incomplete structural checks retain priority over diagnostics", async () => {
+  for (const patch of [
+    { missingEntries: 1 },
+    { missingFacts: 1 },
+    { conflicts: 1 },
+    { retryAfter: 0, failed: true },
+  ]) {
+    const h = await createHarness();
+    const { failed, ...progress } = patch;
+    h.stored.set(IDENTITY_BACKFILL_KEY, { ...h.stored.get(IDENTITY_BACKFILL_KEY), ...progress });
+    if (failed) h.stored.set(`${IDENTITY_ERROR_PREFIX}failed:private-source`, 1);
+    h.before = structuredClone([...h.stored]);
+    const response = await h.request();
+    assert.equal(response.status, 429);
+    assert.equal(h.calls.puts.length, 0);
+    assert.equal(await reserveIdentityWork(h.ctx.storage, h.clock.now), true);
+    assertPreserved(h);
+  }
+});
+
+test("all viewers together can spend at most the first five percent and leave required audit headroom", async () => {
+  const h = await createHarness();
+  let accepted = 0;
+  for (let attempt = 0; attempt <= IDENTITY_WORK_PER_DAY / IDENTITY_WORK_PER_RUN; attempt++) {
+    const response = await h.request();
+    if (response.status !== 200) {
+      assert.equal(response.status, 429);
+      break;
+    }
+    accepted += 1;
+    h.clock.now += IDENTITY_WORK_INTERVAL_MS;
+  }
+  assert.equal(accepted * IDENTITY_WORK_PER_RUN, IDENTITY_WORK_PER_DAY / 20);
+  const progress = h.stored.get(IDENTITY_BACKFILL_KEY);
+  h.stored.set(IDENTITY_BACKFILL_KEY, { ...progress, complete: false });
+  h.before = structuredClone([...h.stored].filter(([key]) => key !== IDENTITY_WORK_KEY));
+  assert.equal(await reserveIdentityWork(h.ctx.storage, h.clock.now), true);
+  assert.equal(
+    h.stored.get(IDENTITY_WORK_KEY).used,
+    IDENTITY_WORK_PER_DAY / 20 + IDENTITY_WORK_PER_RUN,
+  );
+  assertPreserved(h);
+});
+
+test("a coverage revision changed and re-audited between batches cannot combine old counts", async () => {
+  const h = await createHarness(30);
+  const first = await (await h.request()).json();
+  h.stored.set(IDENTITY_COVERAGE_KEY, "private-new-revision");
+  h.stored.set(IDENTITY_BACKFILL_KEY, {
+    ...h.stored.get(IDENTITY_BACKFILL_KEY),
+    coverageRevision: "private-new-revision",
+  });
+  h.clock.now += IDENTITY_WORK_INTERVAL_MS;
+  const writes = h.calls.puts.length;
+  const response = await h.request(`cursor=${first.continuation}`);
+  const body = await response.json();
+  assert.equal(response.status, 409);
+  assert.equal(body.reason, "coverage_changed_restart");
+  assert.ok(!("classifications" in body));
+  assert.ok(!JSON.stringify(body).includes("private-"));
+  assert.equal(h.calls.puts.length, writes);
+});
+
+test("a revision changing after admission and before collection invalidates the reserved batch", async () => {
+  const h = await createHarness();
+  const get = h.ctx.storage.get;
+  h.ctx.storage.get = async (key) => {
+    const value = await get(key);
+    if (key === h.catalogKey) h.stored.set(IDENTITY_COVERAGE_KEY, "private-raced-revision");
+    return value;
+  };
+  const response = await h.request();
+  assert.equal(response.status, 409);
+  assert.equal((await response.json()).reason, "coverage_changed_restart");
+  assert.equal(h.calls.puts.length, 1);
+});
+
+test("consumed tokens return no stale evidence after catalog or ledger inputs change", async () => {
+  const h = await createHarness(30);
+  const first = await (await h.request()).json();
+  h.clock.now += IDENTITY_WORK_INTERVAL_MS;
+  const second = await (await h.request(`cursor=${first.continuation}`)).json();
+  h.stored.set(IDENTITY_COVERAGE_KEY, "private-change");
+  const writes = h.calls.puts.length;
+  const replay = await (await h.request(`cursor=${first.continuation}`)).json();
+  assert.equal(replay.available, false);
+  assert.equal(replay.continuation, second.continuation);
+  assert.ok(!("classifications" in replay));
+  assert.equal(h.calls.puts.length, writes);
+});
+
+test("empty, malformed or wrong-competition retained catalogs cannot produce evidence", async () => {
+  for (const games of [
+    [],
+    [{ ...game, officialDate: undefined }],
+    [{ ...game, gameType: "S" }],
+    [{ ...game, season: fixture.season - 1 }],
+  ]) {
+    const h = await createHarness();
+    const record = h.stored.get(h.catalogKey);
+    record.answer.data.dates[0].games = games;
+    h.stored.set(h.catalogKey, record);
+    h.before = structuredClone([...h.stored]);
+    const response = await h.request();
+    assert.equal(response.status, 503);
+    assert.equal((await response.json()).available, false);
+    assertPreserved(h);
+  }
+  for (const patch of [{ officialDate: undefined }, { gameType: "S" }]) {
+    const h = await createHarness();
+    const record = h.stored.get(h.catalogKey);
+    record.answer.data.dates[0].games.push({ ...game, ...patch });
+    h.stored.set(h.catalogKey, record);
+    assert.equal((await h.request()).status, 503);
+  }
+});
+
+test("missing retained facts remain unresolved in aggregate output", async () => {
+  const h = await createHarness();
+  delete h.stored.get(prefix + "849845").facts.away;
+  h.before = structuredClone([...h.stored]);
+  const body = await (await h.request()).json();
+  assert.equal(body.classifications["coherent supported"], 0);
+  assert.equal(body.classifications.unresolved, 1);
+  assert.equal(body.reasons.retained_facts_incomplete, 1);
+  assertPreserved(h);
+});
+
+test("actual complete-but-failed audit recovery wins while diagnostic collection is refused", async () => {
+  const { ctx, stored } = createDurableObjectContext();
+  const now = () => Date.parse(fixture.now);
+  stored.set(IDENTITY_BACKFILL_KEY, {
+    version: IDENTITY_AUDIT_VERSION + identityPolicy.auditVersionOffset,
+    complete: true,
+    coverageRevision: null,
+  });
+  stored.set(`${IDENTITY_ERROR_PREFIX}failed:private-source`, 1);
+  const audit = createIdentityBackfill(
+    ctx.storage,
+    {
+      lookup: {},
+      auditVersionOffset: identityPolicy.auditVersionOffset,
+      isInternalMode: async () => false,
+      describeSource: async () => null,
+      hasFailedSources: async () => true,
+      forgetSource: async () => false,
+      registerObservations: async () => [],
+    },
+    now,
+  );
+  const diagnostic = createIdentityEvidenceRead({ storage: ctx.storage, now });
+  const [response] = await Promise.all([
+    diagnostic(new Request(`https://store/identity-evidence?season=${fixture.season}`)),
+    audit.backfillWhenDue({}),
+  ]);
+  assert.equal(response.status, 429);
+  assert.equal(stored.get(IDENTITY_WORK_KEY).used, IDENTITY_WORK_PER_RUN);
+  assert.equal(stored.get(IDENTITY_BACKFILL_KEY).recoveryAttempt, 1);
+  assert.equal(stored.get(IDENTITY_BACKFILL_KEY).complete, false);
+});
+
+test("initial nonempty coverage revision is pinned without disclosing it", async () => {
+  const h = await createHarness();
+  h.stored.set(IDENTITY_COVERAGE_KEY, "private-initial-revision");
+  h.stored.get(IDENTITY_BACKFILL_KEY).coverageRevision = "private-initial-revision";
+  h.before = structuredClone([...h.stored]);
+  const response = await h.request();
+  const body = await response.json();
+  assert.equal(response.status, 200);
+  assert.ok(!JSON.stringify(body).includes("private-"));
+  assertPreserved(h);
+});
+
+test("catalogs with no independently usable matchup remain unavailable", async () => {
+  const h = await createHarness();
+  const record = h.stored.get(h.catalogKey);
+  record.answer.data.dates[0].games[0].teams = {
+    away: { team: { id: 900001 } },
+    home: { team: { id: 900002 } },
+  };
+  h.stored.set(h.catalogKey, record);
+  assert.equal((await h.request()).status, 503);
 });

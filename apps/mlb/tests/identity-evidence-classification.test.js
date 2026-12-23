@@ -119,6 +119,8 @@ test("conflicting independent records do not select whichever agrees", () => {
 test("retained facts are compared separately and absent facts are explicit", () => {
   assert.equal(classify({ ...candidate, facts: {} }).classification, "unresolved");
   const result = classify({ ...candidate, facts: { season: fixture.season } });
+  assert.equal(result.classification, "unresolved");
+  assert.equal(result.reason, "retained_facts_incomplete");
   assert.deepEqual(result.missingRetainedFields, ["date", "away", "home"]);
 });
 
