@@ -240,6 +240,59 @@ test("a listing that arrives after a newer one is dropped", async () => {
   assert.deepEqual(seen, [["2026-09-25-01"]]);
 });
 
+test("a pushed document is kept when a read that started before the push answers after it", async () => {
+  const { store, reads, openSocket, hear } = startStore();
+  const seen = [];
+  store.doc("seasons/2026").onSnapshot((snapshot) => seen.push(snapshot.data().ranking));
+  openSocket();
+  assert.equal(reads.length, 1);
+
+  hear({ path: "seasons/2026", data: { ranking: ["TOR"] } });
+  reads[0].answer({ data: { ranking: ["NYY"] } });
+  await settle();
+
+  assert.deepEqual(seen, [["TOR"]]);
+});
+
+test("a pushed document joins a listing that started before the push and answers after it", async () => {
+  const { store, reads, openSocket, hear } = startStore();
+  const seen = [];
+  store
+    .collection("readings-2026")
+    .limit(10)
+    .onSnapshot(({ docs }) => seen.push(docs.map((doc) => `${doc.id}:${doc.data().runs}`)));
+  openSocket();
+  assert.equal(reads.length, 1);
+
+  hear({ path: "readings-2026/2026-09-24-01", data: { runs: 5 } });
+  hear({ path: "readings-2026/2026-09-25-01", data: { runs: 2 } });
+  reads[0].answer({ docs: [{ id: "2026-09-24-01", data: { runs: 3 } }] });
+  await settle();
+
+  assert.deepEqual(seen, [["2026-09-24-01:5", "2026-09-25-01:2"]]);
+});
+
+test("a document the Worker removes while a listing is read stays out of the listing that answers after", async () => {
+  const { store, reads, openSocket, hear } = startStore();
+  const seen = [];
+  store
+    .collection("readings-2026")
+    .limit(10)
+    .onSnapshot(({ docs }) => seen.push(docs.map((doc) => doc.id)));
+  openSocket();
+
+  hear({ path: "readings-2026/2026-09-25-01", data: null });
+  reads[0].answer({
+    docs: [
+      { id: "2026-09-24-01", data: {} },
+      { id: "2026-09-25-01", data: {} },
+    ],
+  });
+  await settle();
+
+  assert.deepEqual(seen, [["2026-09-24-01"]]);
+});
+
 test("a document the Worker removes leaves a watched collection, and its listeners hear it", async () => {
   const { store, reads, sockets, openSocket } = startStore();
   const seen = [];
