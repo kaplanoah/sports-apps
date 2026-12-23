@@ -293,6 +293,27 @@ test("a document the Worker removes while a listing is read stays out of the lis
   assert.deepEqual(seen, [["2026-09-24-01"]]);
 });
 
+test("a push heard before a later listing began does not replace what that listing reads", async () => {
+  const { store, reads, openSocket, hear } = startStore();
+  const seen = [];
+  store
+    .collection("readings-2026")
+    .limit(10)
+    .onSnapshot(({ docs }) => seen.push(docs.map((doc) => `${doc.id}:${doc.data().runs}`)));
+  openSocket();
+  reads[0].answer({ docs: [{ id: "2026-09-24-01", data: { runs: 3 } }] });
+  await settle();
+  hear({ path: "readings-2026/2026-09-24-01", data: { runs: 5 } });
+
+  store.catchUp();
+  openSocket();
+  assert.equal(reads.length, 2);
+  reads[1].answer({ docs: [{ id: "2026-09-24-01", data: { runs: 7 } }] });
+  await settle();
+
+  assert.deepEqual(seen.at(-1), ["2026-09-24-01:7"]);
+});
+
 test("a document the Worker removes leaves a watched collection, and its listeners hear it", async () => {
   const { store, reads, sockets, openSocket } = startStore();
   const seen = [];
