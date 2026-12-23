@@ -6,6 +6,7 @@ import { keepInOtherTab } from "../../../../tests/browser/other-tab.mjs";
 import { countTextLines } from "../../../../tests/browser/capitals.mjs";
 import { SETTINGS } from "../../../../tests/browser/settings.mjs";
 import { THEMES } from "../../../../tests/browser/theme-layout.mjs";
+import { letPressesGo } from "../../../../tests/browser/tap-states.mjs";
 
 test.use({ contextOptions: { reducedMotion: "reduce" } });
 
@@ -440,6 +441,7 @@ test("a story's Read button looks the same after it's opened, and after a reload
   const popup = page.waitForEvent("popup");
   await espn.click();
   await (await popup).close();
+  await letPressesGo(page);
 
   await expect(espn.locator(".read-arrow")).toBeVisible();
   expect(await espn.evaluate((button) => button.outerHTML)).toBe(before);
