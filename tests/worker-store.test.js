@@ -945,6 +945,8 @@ test("a caught-up store whose socket drops holds what it hears of the store's up
 test("a caught-up store whose socket drops stops holding once the store's update takes too long", async () => {
   const started = await startCaughtUpOnSeason({ isShowing: () => true });
   const { seen, hear, reads } = started;
+  const changes = [];
+  started.store.watchCatchUp((isCaughtUp) => changes.push(isCaughtUp));
 
   reconnectAfterDroppedSocket(started);
   hear({ updating: true });
@@ -954,6 +956,7 @@ test("a caught-up store whose socket drops stops holding once the store's update
 
   mock.timers.tick(UPDATING_WAIT_MS);
   assert.deepEqual(seen, [3, 8]);
+  assert.deepEqual(changes, [true, false, true]);
 });
 
 test("a store with nothing drawn whose socket drops takes what it hears at once", async () => {
