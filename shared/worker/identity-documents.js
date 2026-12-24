@@ -65,6 +65,7 @@ const hasIdentifier = (value) =>
  * @property {string[]} gameFactFields
  * @property {(record: any, season: number | null) => object} readGameFacts
  * @property {(id: string) => object} readSeriesFacts
+ * @property {import("./identity-backfill.js").EvidencePolicy} [evidence]
  */
 
 /**
@@ -387,6 +388,7 @@ export function createIdentityDocuments(storage, policy, now = Date.now) {
     {
       lookup,
       auditVersionOffset: policy.auditVersionOffset,
+      evidence: policy.evidence,
       isInternalMode,
       describeSource: describeBackfillSource,
       hasFailedSources,

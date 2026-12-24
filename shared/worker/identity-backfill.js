@@ -11,6 +11,7 @@ import {
   IDENTITY_COVERAGE_KEY,
   IDENTITY_BACKFILL_KEY,
   IDENTITY_WORK_KEY,
+  IDENTITY_ERROR_PREFIX,
   saveIdentitySourceProblems,
   saveIdentityError,
 } from "./identity.js";
@@ -19,6 +20,9 @@ export const IDENTITY_AUDIT_VERSION = 5;
 export const IDENTITY_WORK_PER_RUN = 20;
 export const IDENTITY_WORK_PER_DAY = 10_000;
 export const IDENTITY_WORK_INTERVAL_MS = 60_000;
+export const EVIDENCE_READ_LIMIT = IDENTITY_WORK_PER_RUN / 2;
+export const EVIDENCE_SOURCE_LIMIT = 32;
+export const EVIDENCE_ALLOWANCE_CEILING = IDENTITY_WORK_PER_DAY / 10;
 const DAY_MS = 24 * 60 * 60 * 1000;
 const RETRY_DELAY_MS = 60_000;
 const MAX_RETRY_MS = 60 * 60 * 1000;
@@ -45,6 +49,17 @@ const chooseWorkAllowance = (previous, at) => {
   const day = Math.floor(at / DAY_MS);
   return previous?.day >= day ? previous : { day, used: 0, nextAt: 0 };
 };
+
+const canReserveWork = (budget, at, ceiling) =>
+  !(budget.nextAt > at || budget.used + IDENTITY_WORK_PER_RUN > ceiling);
+
+function describeWorkReservation(budget, at) {
+  return {
+    day: budget.day,
+    used: budget.used + IDENTITY_WORK_PER_RUN,
+    nextAt: at + IDENTITY_WORK_INTERVAL_MS,
+  };
+}
 
 function describeWorkAllowance(previous, at) {
   const allowance = chooseWorkAllowance(previous, at);
@@ -78,9 +93,14 @@ function describeCheckpoint(progress, current) {
 
 const countMissingNatives = (pending) => pending.nativeMissingEntries ?? 0;
 
+/** @typedef {{get: (key: string) => Promise<any>, list: (options: any) => Promise<Map<string, any>>}} EvidenceReader */
+/** @typedef {(reader: EvidenceReader, after: any, at: number) => Promise<any>} EvidenceCohort */
+/** @typedef {(reason: string, at: number) => any} EvidenceUnavailable */
+/** @typedef {{read: EvidenceCohort, unavailable: EvidenceUnavailable}} EvidencePolicy */
+
 /**
  * @param {any} storage
- * @param {{ lookup: any, auditVersionOffset?: number, isInternalMode: (reader: any) => Promise<boolean>, describeSource: (key: string, value: any, phase: string, docs: any) => Promise<any>, hasFailedSources: () => Promise<boolean>, forgetSource: (key: string) => Promise<boolean>, registerObservations: (observations: any[], source: import("./identity.js").IdentitySource) => Promise<any[]> }} options
+ * @param {{ lookup: any, auditVersionOffset?: number, evidence?: EvidencePolicy, isInternalMode: (reader: any) => Promise<boolean>, describeSource: (key: string, value: any, phase: string, docs: any) => Promise<any>, hasFailedSources: () => Promise<boolean>, forgetSource: (key: string) => Promise<boolean>, registerObservations: (observations: any[], source: import("./identity.js").IdentitySource) => Promise<any[]> }} options
  * @param {() => number} now
  */
 export function createIdentityBackfill(storage, options, now) {
@@ -120,13 +140,8 @@ export function createIdentityBackfill(storage, options, now) {
       if (!isActive()) return false;
       const previous = await transaction.get(IDENTITY_WORK_KEY);
       const budget = chooseWorkAllowance(previous, at);
-      if (budget.nextAt > at || budget.used + IDENTITY_WORK_PER_RUN > IDENTITY_WORK_PER_DAY)
-        return false;
-      await transaction.put(IDENTITY_WORK_KEY, {
-        day: budget.day,
-        used: budget.used + IDENTITY_WORK_PER_RUN,
-        nextAt: at + IDENTITY_WORK_INTERVAL_MS,
-      });
+      if (!canReserveWork(budget, at, IDENTITY_WORK_PER_DAY)) return false;
+      await transaction.put(IDENTITY_WORK_KEY, describeWorkReservation(budget, at));
       return true;
     });
   }
@@ -349,7 +364,110 @@ export function createIdentityBackfill(storage, options, now) {
     await saveProgress(previous, progress, isActive);
   }
 
+  async function readEvidenceAdmission(transaction, isActive, at) {
+    const progress = await transaction.get(IDENTITY_BACKFILL_KEY);
+    const revision = (await transaction.get(IDENTITY_COVERAGE_KEY)) ?? null;
+    if (
+      !isActive() ||
+      !progress?.complete ||
+      progress.version !== auditVersion ||
+      (progress.coverageRevision ?? null) !== revision ||
+      progress.evidenceDone ||
+      [progress.missingEntries ?? 0, progress.missingFacts ?? 0, progress.conflicts ?? 0].some(
+        (value) => readOptionalCount(value) !== 0,
+      ) ||
+      (await isInternalMode(transaction))
+    )
+      return null;
+    if ((await transaction.list({ prefix: IDENTITY_ERROR_PREFIX, limit: 1 })).size) return null;
+    const seen = progress.evidenceSources ?? 0;
+    if (!Number.isSafeInteger(seen) || seen < 0 || seen >= EVIDENCE_SOURCE_LIMIT) return null;
+    const previous = await transaction.get(IDENTITY_WORK_KEY);
+    if (
+      previous &&
+      (!Number.isSafeInteger(previous.day) ||
+        previous.day < 0 ||
+        previous.day > Math.floor(at / DAY_MS))
+    )
+      return null;
+    const budget = chooseWorkAllowance(previous, at);
+    if (
+      !Number.isSafeInteger(budget.used) ||
+      budget.used < 0 ||
+      !Number.isFinite(budget.nextAt) ||
+      budget.nextAt < 0 ||
+      !canReserveWork(budget, at, EVIDENCE_ALLOWANCE_CEILING)
+    )
+      return null;
+    return { progress, seen, budget };
+  }
+
+  function createEvidenceReader(transaction) {
+    let remaining = EVIDENCE_READ_LIMIT;
+    const consume = (count) => {
+      if (!Number.isSafeInteger(count) || count < 1 || remaining < count)
+        throw new RangeError("Evidence read limit");
+      remaining -= count;
+    };
+    const reader = {
+      get: async (name) => {
+        consume(1);
+        return transaction.get(name);
+      },
+      list: async (query) => {
+        consume(query.limit);
+        return transaction.list(query);
+      },
+    };
+    return reader;
+  }
+
+  /** @param {any} transaction @param {any} after @param {number} at @param {EvidencePolicy} policy */
+  async function readEvidenceResult(transaction, after, at, policy) {
+    try {
+      const result = await policy.read(createEvidenceReader(transaction), after, at);
+      if (
+        !result ||
+        typeof result.done !== "boolean" ||
+        !result.receipt ||
+        typeof result.receipt !== "object"
+      )
+        throw new TypeError("Invalid evidence result");
+      return result;
+    } catch {
+      return { done: true, receipt: policy.unavailable("evidence_read_failed", at) };
+    }
+  }
+
+  async function collectEvidenceWhenIdle(isActive) {
+    const policy = options.evidence;
+    if (!policy || !isActive()) return;
+    const at = now();
+    await storage.transaction(async (transaction) => {
+      const admitted = await readEvidenceAdmission(transaction, isActive, at);
+      if (!admitted) return;
+      const { progress, seen, budget } = admitted;
+      await transaction.put(IDENTITY_WORK_KEY, describeWorkReservation(budget, at));
+      const result = await readEvidenceResult(
+        transaction,
+        progress.evidenceCursor ?? "",
+        at,
+        policy,
+      );
+      if (!isActive()) return;
+      const sources = seen + 1;
+      await transaction.put(IDENTITY_BACKFILL_KEY, {
+        ...progress,
+        evidenceCursor: result.cursor ?? progress.evidenceCursor ?? "",
+        evidenceSources: sources,
+        evidenceDone: result.done || sources >= EVIDENCE_SOURCE_LIMIT,
+        evidence: result.receipt,
+      });
+    });
+  }
+
   async function readStatus(errors) {
+    const policy = options.evidence;
     const progress = await storage.get(IDENTITY_BACKFILL_KEY);
     const coverageRevision = (await storage.get(IDENTITY_COVERAGE_KEY)) ?? null;
     const current =
@@ -375,6 +493,19 @@ export function createIdentityBackfill(storage, options, now) {
         checkpoint: describeCheckpoint(progress, current),
         allowance: describeWorkAllowance(allowance, now()),
       },
+      ...(policy && {
+        evidence: current
+          ? (progress?.evidence ?? policy.unavailable("not_examined", now()))
+          : policy.unavailable("audit_obsolete", now()),
+        evidenceSearch: current
+          ? {
+              attempts: readOptionalCount(progress?.evidenceSources ?? 0),
+              limit: EVIDENCE_SOURCE_LIMIT,
+              stopped: progress?.evidenceDone === true,
+              populationComplete: false,
+            }
+          : null,
+      }),
     };
   }
 
@@ -383,7 +514,10 @@ export function createIdentityBackfill(storage, options, now) {
     backfillWhenDue: async (docs, isActive = () => true) => {
       if (!isActive()) return;
       const current = await readDueProgress();
-      if (!current) return;
+      if (!current) {
+        await collectEvidenceWhenIdle(isActive);
+        return;
+      }
       if (isActive() && (await reserveWork(isActive))) await backfill(docs, isActive, current);
     },
     readStatus,

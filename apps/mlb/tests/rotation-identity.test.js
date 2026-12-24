@@ -49,9 +49,9 @@ function createRotation(count = 1) {
   });
 }
 
-async function finishAudit(context) {
+async function finishAudit(context, options = OPTIONS) {
   for (let step = 0; step < 500; step += 1) {
-    const store = new SeasonStore(context.ctx, {}, OPTIONS);
+    const store = new SeasonStore(context.ctx, {}, options);
     if ((await store.identities.readStatus()).backfill.complete) return store;
     await store.identities.backfill(store.docs);
   }
@@ -189,6 +189,8 @@ test("rotation-specific classification leaves other game-bearing fields as games
 for (const version of [3, IDENTITY_AUDIT_VERSION]) {
   test(`MLB compatibility epoch restarts v${version} once and survives subsequent store starts`, async () => {
     const context = createDurableObjectContext();
+    const clock = { at: Date.parse("2026-10-09T18:00:00Z") };
+    const options = { ...OPTIONS, now: () => clock.at };
     context.stored.set(KEY, createRotation(30));
     context.stored.set("identity:backfill", {
       version,
@@ -196,20 +198,30 @@ for (const version of [3, IDENTITY_AUDIT_VERSION]) {
       phase: "vendors",
       checkedDocuments: 999,
     });
-    let store = new SeasonStore(context.ctx, {}, OPTIONS);
+    let store = new SeasonStore(context.ctx, {}, options);
     assert.equal((await store.identities.readStatus()).backfill.checkpoint.current, false);
     await store.identities.backfill(store.docs);
     const pending = structuredClone(context.stored.get("identity:backfill"));
     assert.equal(pending.version, IDENTITY_AUDIT_VERSION + identityPolicy.auditVersionOffset);
     assert.ok(pending.pending.offset > 0);
-    store = new SeasonStore(context.ctx, {}, OPTIONS);
+    store = new SeasonStore(context.ctx, {}, options);
     assert.equal((await store.identities.readStatus()).backfill.checkpoint.current, true);
     await store.identities.backfill(store.docs);
     assert.notDeepEqual(context.stored.get("identity:backfill"), pending);
-    store = await finishAudit(context);
+    store = await finishAudit(context, options);
     assert.equal((await store.identities.readStatus()).checks.verified, true);
+    const structural = structuredClone(context.stored.get("identity:backfill"));
+    await store.identities.backfillWhenDue(store.docs);
+    const observed = context.stored.get("identity:backfill");
+    assert.equal(observed.checkedDocuments, structural.checkedDocuments);
+    assert.equal(observed.version, structural.version);
+    assert.equal(observed.complete, true);
+    const receipt = (await store.identities.readStatus()).evidence;
+    assert.equal(receipt.reason, "current_season_unavailable");
+    assert.equal(receipt.acceptanceEstablished, false);
     const completed = structuredClone([...context.stored]);
-    store = new SeasonStore(context.ctx, {}, OPTIONS);
+    clock.at += IDENTITY_WORK_INTERVAL_MS;
+    store = new SeasonStore(context.ctx, {}, options);
     await store.identities.backfillWhenDue(store.docs);
     assert.deepEqual([...context.stored], completed);
   });

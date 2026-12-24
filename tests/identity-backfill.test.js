@@ -11,6 +11,10 @@ import {
   IDENTITY_WORK_PER_RUN,
   IDENTITY_WORK_PER_DAY,
   IDENTITY_WORK_INTERVAL_MS,
+  createIdentityBackfill,
+  EVIDENCE_READ_LIMIT,
+  EVIDENCE_SOURCE_LIMIT,
+  EVIDENCE_ALLOWANCE_CEILING,
 } from "../shared/worker/identity-backfill.js";
 import {
   createIdentityLookup,
@@ -20,11 +24,22 @@ import {
   nameIdentityModeKey,
   IDENTITY_CANDIDATE_PREFIX,
   IDENTITY_MIGRATION_KEY,
+  IDENTITY_WORK_KEY,
+  IDENTITY_BACKFILL_KEY,
+  IDENTITY_COVERAGE_KEY,
 } from "../shared/worker/identity.js";
 import { isMintedId } from "../shared/page/store-path.js";
 import { createDurableObjectContext } from "./durable-object-context.js";
 import { createGame, nameStoredGameId } from "./identity-fixtures.js";
 import { LEAGUE, LeagueStore } from "./league-store.js";
+
+const OPTIONAL_WORK_AT = Date.parse("2026-10-09T18:00:00Z");
+const describeOptionalUnavailable = (reason, observedAt) => ({
+  policy: "test-only",
+  available: false,
+  reason,
+  observedAt,
+});
 
 function createMeasuredContext() {
   const context = createDurableObjectContext();
@@ -712,6 +727,7 @@ function createExistingIdentities(context, variant) {
       ).identities
     : createIdentityDocuments(context.ctx.storage, {
         ...mlbIdentityPolicy,
+        evidence: undefined,
         league: "example",
         vendor: "example",
         auditVersionOffset: undefined,
@@ -751,6 +767,7 @@ test("a negative league epoch offset cannot accept coverage older than the share
   });
   const identities = createIdentityDocuments(context.ctx.storage, {
     ...mlbIdentityPolicy,
+    evidence: undefined,
     league: "example",
     vendor: "example",
     auditVersionOffset: -1,
@@ -758,6 +775,41 @@ test("a negative league epoch offset cannot accept coverage older than the share
   assert.equal((await identities.readStatus()).backfill.checkpoint.current, false);
   await identities.backfillWhenDue({});
   assert.equal(context.stored.get("identity:backfill").version, IDENTITY_AUDIT_VERSION);
+});
+
+test("optional evidence status is unknown before observation and becomes obsolete with coverage", async () => {
+  const { ctx, stored } = createDurableObjectContext();
+  stored.set("identity:backfill", {
+    version: IDENTITY_AUDIT_VERSION,
+    complete: true,
+    coverageRevision: null,
+  });
+  const audit = createIdentityBackfill(
+    ctx.storage,
+    {
+      lookup: {},
+      isInternalMode: async () => false,
+      describeSource: async () => null,
+      hasFailedSources: async () => false,
+      forgetSource: async () => false,
+      registerObservations: async () => [],
+      evidence: {
+        read: async () => assert.fail("Status cannot collect evidence"),
+        unavailable: describeOptionalUnavailable,
+      },
+    },
+    () => 1000,
+  );
+  assert.deepEqual(
+    (await audit.readStatus(0)).evidence,
+    describeOptionalUnavailable("not_examined", 1000),
+  );
+  stored.set("identity:coverage-revision", "changed");
+  assert.deepEqual(
+    (await audit.readStatus(0)).evidence,
+    describeOptionalUnavailable("audit_obsolete", 1000),
+  );
+  assert.equal(stored.get(IDENTITY_WORK_KEY), undefined);
 });
 
 for (const variant of ["shared", "WNBA"]) {
@@ -780,3 +832,149 @@ for (const variant of ["shared", "WNBA"]) {
     assert.equal(progress.phase, "vendors");
   });
 }
+
+function createEvidenceAudit(callback) {
+  const context = createDurableObjectContext();
+  let at = OPTIONAL_WORK_AT;
+  context.stored.set(IDENTITY_BACKFILL_KEY, {
+    version: IDENTITY_AUDIT_VERSION,
+    coverageRevision: null,
+    complete: true,
+    phase: "vendors",
+    checkedDocuments: 999,
+  });
+  const audit = createIdentityBackfill(
+    context.ctx.storage,
+    {
+      lookup: {},
+      isInternalMode: async () => false,
+      describeSource: async () => null,
+      hasFailedSources: async () => false,
+      forgetSource: async () => false,
+      registerObservations: async () => [],
+      evidence: { read: callback, unavailable: describeOptionalUnavailable },
+    },
+    () => at,
+  );
+  return {
+    ...context,
+    audit,
+    advance: () => {
+      at += IDENTITY_WORK_INTERVAL_MS;
+    },
+  };
+}
+
+test("read-only evidence capability and hard read bound fail closed without leaking storage errors", async () => {
+  let completed = 0;
+  const h = createEvidenceAudit(async (reader) => {
+    assert.deepEqual(Object.keys(reader).sort(), ["get", "list"]);
+    for (let i = 0; i < EVIDENCE_READ_LIMIT + 1; i++) {
+      await reader.get("private-source");
+      completed++;
+    }
+  });
+  await h.audit.backfillWhenDue({});
+  const body = (await h.audit.readStatus(0)).evidence;
+  assert.equal(completed, EVIDENCE_READ_LIMIT);
+  assert.equal(body.reason, "evidence_read_failed");
+  assert.deepEqual(body, describeOptionalUnavailable("evidence_read_failed", OPTIONAL_WORK_AT));
+  assert.ok(!JSON.stringify(body).includes("private-source"));
+  const before = structuredClone([...h.stored]);
+  h.advance();
+  await h.audit.backfillWhenDue({});
+  assert.deepEqual([...h.stored], before);
+});
+
+test("interrupted evidence keeps its reservation without publishing a partial receipt", async () => {
+  let active = true;
+  const h = createEvidenceAudit(async () => {
+    active = false;
+    return { done: true, receipt: { available: true } };
+  });
+  const before = structuredClone(h.stored.get(IDENTITY_BACKFILL_KEY));
+  await h.audit.backfillWhenDue({}, () => active);
+  assert.deepEqual(h.stored.get(IDENTITY_BACKFILL_KEY), before);
+  assert.equal(h.stored.get(IDENTITY_WORK_KEY).used, IDENTITY_WORK_PER_RUN);
+  assert.equal((await h.audit.readStatus(0)).evidence.reason, "not_examined");
+});
+
+test("finite search stops after its source cap and never restarts a completed structural pass", async () => {
+  let calls = 0;
+  const h = createEvidenceAudit(async () => {
+    calls++;
+    return {
+      cursor: "retained-source",
+      done: false,
+      receipt: { available: false, populationComplete: false, acceptanceEstablished: false },
+    };
+  });
+  for (let i = 0; i < EVIDENCE_SOURCE_LIMIT + 8; i++) {
+    await h.audit.backfillWhenDue({});
+    h.advance();
+  }
+  assert.equal(calls, EVIDENCE_SOURCE_LIMIT);
+  assert.equal(h.stored.get(IDENTITY_WORK_KEY).used, EVIDENCE_SOURCE_LIMIT * IDENTITY_WORK_PER_RUN);
+  assert.equal(h.stored.get(IDENTITY_BACKFILL_KEY).checkedDocuments, 999);
+  assert.equal(h.stored.get(IDENTITY_BACKFILL_KEY).complete, true);
+});
+
+test("the evidence ceiling cannot block the normal required audit reservation", async () => {
+  const h = createEvidenceAudit(async () => ({ done: true, receipt: { available: true } }));
+  h.stored.set(IDENTITY_WORK_KEY, {
+    day: Math.floor(OPTIONAL_WORK_AT / 86400000),
+    used: EVIDENCE_ALLOWANCE_CEILING,
+    nextAt: 0,
+  });
+  h.stored.get(IDENTITY_BACKFILL_KEY).complete = false;
+  await h.audit.backfillWhenDue({});
+  assert.equal(
+    h.stored.get(IDENTITY_WORK_KEY).used,
+    EVIDENCE_ALLOWANCE_CEILING + IDENTITY_WORK_PER_RUN,
+  );
+  assert.equal(h.stored.get(IDENTITY_BACKFILL_KEY).evidence, undefined);
+});
+
+test("a new required pass, version or revision wins the admission race", async () => {
+  for (const kind of ["complete", "version", "revision"]) {
+    const h = createEvidenceAudit(async () => ({ done: true, receipt: { available: true } }));
+    const transaction = h.ctx.storage.transaction;
+    let raced = false;
+    h.ctx.storage.transaction = (callback) =>
+      transaction(async (inner) => {
+        if (!raced) {
+          raced = true;
+          if (kind === "complete") h.stored.get(IDENTITY_BACKFILL_KEY).complete = false;
+          if (kind === "version") h.stored.get(IDENTITY_BACKFILL_KEY).version = 3;
+          if (kind === "revision") h.stored.set(IDENTITY_COVERAGE_KEY, "private-new-revision");
+        }
+        return callback(inner);
+      });
+    await h.audit.backfillWhenDue({});
+    assert.equal(h.stored.get(IDENTITY_WORK_KEY), undefined, kind);
+    assert.equal(h.stored.get(IDENTITY_BACKFILL_KEY).evidence, undefined, kind);
+  }
+});
+
+test("malformed admission counters are not reset or spent by optional evidence", async () => {
+  for (const patch of [
+    { day: "unknown" },
+    { day: -1 },
+    { day: Math.floor(OPTIONAL_WORK_AT / 86400000) + 1 },
+    { used: -1 },
+    { used: Number.NaN },
+    { nextAt: -1 },
+    { nextAt: Number.NaN },
+  ]) {
+    const h = createEvidenceAudit(async () => ({ done: true, receipt: { available: true } }));
+    const budget = { day: Math.floor(OPTIONAL_WORK_AT / 86400000), used: 0, nextAt: 0, ...patch };
+    h.stored.set(IDENTITY_WORK_KEY, budget);
+    await h.audit.backfillWhenDue({});
+    assert.deepEqual(h.stored.get(IDENTITY_WORK_KEY), budget);
+    assert.equal(h.stored.get(IDENTITY_BACKFILL_KEY).evidence, undefined);
+  }
+  const h = createEvidenceAudit(async () => ({ done: true, receipt: { available: true } }));
+  h.stored.get(IDENTITY_BACKFILL_KEY).evidenceSources = EVIDENCE_SOURCE_LIMIT;
+  await h.audit.backfillWhenDue({});
+  assert.equal(h.stored.get(IDENTITY_WORK_KEY), undefined);
+});
