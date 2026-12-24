@@ -8,7 +8,7 @@ import { readScheduleRevision } from "./season-updater.js";
 import { classifyCandidate } from "./identity-evidence-classification.js";
 import {
   readCatalog,
-  describeRoles,
+  isListedStarter,
   readRotationScope,
   selectRotationCandidates,
 } from "./adapters/identity-evidence.js";
@@ -145,7 +145,6 @@ export async function readEvidenceCohort(reader, after, at) {
     return result(describeUnavailableEvidence("independent_identity_unavailable", at, scope));
   const id = ordered[offset];
   const nextCursor = offset + 1 < ordered.length ? { key, offset: offset + 1, token } : key;
-  const roles = catalogs.map((catalog) => describeRoles(catalog.games, id));
   const counts = { selected: 1, unexamined: rotationScope.ids.length - 1 };
   const snapshot = {
     available: true,
@@ -200,7 +199,7 @@ export async function readEvidenceCohort(reader, after, at) {
       inconsistentFields: evidence.inconsistentFields ?? [],
       unresolvedFields: evidence.unresolvedFields ?? [],
       missingRetainedFields: evidence.missingRetainedFields ?? [],
-      providerStarterObserved: roles.some((role) => role.starter),
+      providerStarterObserved: catalogs.some((catalog) => isListedStarter(catalog.games, id)),
       selection: "rotation_starter_with_typed_game_association",
       consistency: "same_transaction",
     },

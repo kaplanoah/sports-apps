@@ -1,7 +1,7 @@
 import { SEASON_PARAM, isCalendarDay } from "../mlb.js";
 import { LISTED_GAME_TYPES, normalizeGame, listScheduledGames } from "./feed-games.js";
 import { listSeasonListings } from "./feed-schedule.js";
-import { readClubId, readMlbTeamId } from "../../../page/js/mlb-ids.js";
+import { readMlbTeamId } from "../../../page/js/mlb-ids.js";
 import { ROTATION_KEY_PREFIX } from "./rotations.js";
 
 export const MAX_CATALOG_BYTES = 2_000_000;
@@ -98,24 +98,13 @@ export function readCatalog(record, at, requestPath, season) {
 }
 
 /** @param {any[]} games @param {string} id */
-export function describeRoles(games, id) {
-  const clubs = new Set();
-  let game = false;
-  let starter = false;
-  for (const row of games) {
-    const isGame = Number.isSafeInteger(row?.gamePk) && String(row.gamePk) === id;
-    if (isGame) game = true;
-    for (const side of [row?.teams?.away, row?.teams?.home]) {
-      const isStarter =
-        Number.isSafeInteger(side?.probablePitcher?.id) && String(side.probablePitcher.id) === id;
-      if (isStarter) starter = true;
-      if (isGame || isStarter) {
-        const club = readClubId(side?.team?.id);
-        if (club) clubs.add(club);
-      }
-    }
-  }
-  return { game, starter, clubs: [...clubs].sort() };
+export function isListedStarter(games, id) {
+  return games.some((row) =>
+    [row?.teams?.away, row?.teams?.home].some(
+      (side) =>
+        Number.isSafeInteger(side?.probablePitcher?.id) && String(side.probablePitcher.id) === id,
+    ),
+  );
 }
 
 /** @param {any} catalog @param {string} id */

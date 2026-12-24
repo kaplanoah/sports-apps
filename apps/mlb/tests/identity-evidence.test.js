@@ -188,6 +188,7 @@ test("a rotation-number overlap supports a legitimate same-number game without d
   const before = structuredClone([...h.stored]);
   const body = await h.read();
   assert.equal(body.classification, "coherent supported");
+  assert.equal(body.providerStarterObserved, false);
   assert.equal(body.scope, "one_retained_rotation_document");
   assert.equal(body.consistency, "same_transaction");
   assert.equal(body.selected, 1);
@@ -565,12 +566,6 @@ test("full recorded catalog, both source roles and remapped internal IDs preserv
   const h = await createHarness();
   h.stored.get(h.catalogKey).answer.data = structuredClone(fixture.responses.seasonGames);
   assert.equal((await h.read()).classification, "coherent supported");
-  h.stored.get(h.catalogKey).answer.data = {
-    dates: [{ date: game.officialDate, games: [structuredClone(game)] }],
-  };
-  h.stored.get(h.catalogKey).answer.data.dates[0].games[0].teams.away.probablePitcher = {
-    id: Number(h.id),
-  };
   await h.store.identities.lookup.save([
     {
       type: "game",
@@ -582,10 +577,17 @@ test("full recorded catalog, both source roles and remapped internal IDs preserv
       evidence: { method: "existing-id" },
     },
   ]);
-  const body = await h.read();
-  assert.equal(body.classification, "coherent supported");
-  assert.equal(body.providerStarterObserved, true);
-  assertPrivate(body);
+  for (const side of ["away", "home"]) {
+    const row = structuredClone(game);
+    row.teams[side].probablePitcher = { id: Number(h.id) };
+    h.stored.get(h.catalogKey).answer.data = {
+      dates: [{ date: game.officialDate, games: [row] }],
+    };
+    const body = await h.read();
+    assert.equal(body.classification, "coherent supported");
+    assert.equal(body.providerStarterObserved, true);
+    assertPrivate(body);
+  }
 });
 
 test("missing game source and malformed rotation evidence remain explicit uncertainty", async () => {
