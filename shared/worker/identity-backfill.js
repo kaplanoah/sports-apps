@@ -19,6 +19,7 @@ export const IDENTITY_AUDIT_VERSION = 5;
 export const IDENTITY_WORK_PER_RUN = 20;
 export const IDENTITY_WORK_PER_DAY = 10_000;
 export const IDENTITY_WORK_INTERVAL_MS = 60_000;
+const EVIDENCE_READ_LIMIT = IDENTITY_WORK_PER_RUN / 2;
 const DAY_MS = 24 * 60 * 60 * 1000;
 const RETRY_DELAY_MS = 60_000;
 const MAX_RETRY_MS = 60 * 60 * 1000;
@@ -64,49 +65,6 @@ function describeWorkAllowance(previous, at) {
   };
 }
 
-/**
- * Reserves the shared optional-work slice before reading sources, even if the later read fails.
- * @param {any} storage
- * @param {number} at
- * @param {{ isActive?: () => boolean, mayReserve?: (transaction: any) => Promise<boolean>, maximumUsed?: number }} [options]
- */
-export async function reserveIdentityWork(
-  storage,
-  at,
-  {
-    isActive = () => true,
-    mayReserve = async () => true,
-    maximumUsed = IDENTITY_WORK_PER_DAY,
-  } = {},
-) {
-  return storage.transaction(async (transaction) => {
-    if (!isActive() || !(await mayReserve(transaction))) return false;
-    const previous = await transaction.get(IDENTITY_WORK_KEY);
-    if (previous && (!Number.isSafeInteger(previous.day) || previous.day < 0)) return false;
-    const budget = chooseWorkAllowance(previous, at);
-    if (
-      !Number.isSafeInteger(budget.used) ||
-      budget.used < 0 ||
-      !Number.isFinite(budget.nextAt) ||
-      budget.nextAt < 0
-    )
-      return false;
-    if (
-      !Number.isSafeInteger(maximumUsed) ||
-      maximumUsed < 0 ||
-      budget.nextAt > at ||
-      budget.used + IDENTITY_WORK_PER_RUN > Math.min(maximumUsed, IDENTITY_WORK_PER_DAY)
-    )
-      return false;
-    await transaction.put(IDENTITY_WORK_KEY, {
-      day: budget.day,
-      used: budget.used + IDENTITY_WORK_PER_RUN,
-      nextAt: at + IDENTITY_WORK_INTERVAL_MS,
-    });
-    return true;
-  });
-}
-
 function describeCheckpoint(progress, current) {
   const pending = progress?.pending;
   return {
@@ -123,7 +81,7 @@ const countMissingNatives = (pending) => pending.nativeMissingEntries ?? 0;
 
 /**
  * @param {any} storage
- * @param {{ lookup: any, auditVersionOffset?: number, isInternalMode: (reader: any) => Promise<boolean>, describeSource: (key: string, value: any, phase: string, docs: any) => Promise<any>, hasFailedSources: () => Promise<boolean>, forgetSource: (key: string) => Promise<boolean>, registerObservations: (observations: any[], source: import("./identity.js").IdentitySource) => Promise<any[]> }} options
+ * @param {{ lookup: any, auditVersionOffset?: number, readGameEvidence?: (reader: {get: (key: string) => Promise<any>}, entry: any, at: number) => Promise<any>, isInternalMode: (reader: any) => Promise<boolean>, describeSource: (key: string, value: any, phase: string, docs: any) => Promise<any>, hasFailedSources: () => Promise<boolean>, forgetSource: (key: string) => Promise<boolean>, registerObservations: (observations: any[], source: import("./identity.js").IdentitySource) => Promise<any[]> }} options
  * @param {() => number} now
  */
 export function createIdentityBackfill(storage, options, now) {
@@ -157,7 +115,22 @@ export function createIdentityBackfill(storage, options, now) {
     });
   }
 
-  const reserveWork = (isActive) => reserveIdentityWork(storage, now(), { isActive });
+  async function reserveWork(isActive) {
+    const at = now();
+    return storage.transaction(async (transaction) => {
+      if (!isActive()) return false;
+      const previous = await transaction.get(IDENTITY_WORK_KEY);
+      const budget = chooseWorkAllowance(previous, at);
+      if (budget.nextAt > at || budget.used + IDENTITY_WORK_PER_RUN > IDENTITY_WORK_PER_DAY)
+        return false;
+      await transaction.put(IDENTITY_WORK_KEY, {
+        day: budget.day,
+        used: budget.used + IDENTITY_WORK_PER_RUN,
+        nextAt: at + IDENTITY_WORK_INTERVAL_MS,
+      });
+      return true;
+    });
+  }
 
   async function registerNativeBatch(source, pending, work) {
     const batch = source.observations.slice(pending.offset, pending.offset + work.remaining);
@@ -242,6 +215,14 @@ export function createIdentityBackfill(storage, options, now) {
       else await registerNativeBatch(source, pending, work);
     }
     if (!isActive() || pending.stage !== AUDIT_STAGES.done) return false;
+    const readsEvidence =
+      !!options.readGameEvidence &&
+      !progress.evidence &&
+      isIdentityEntityKey(key) &&
+      value?.type === "game";
+    if (readsEvidence && work.remaining < EVIDENCE_READ_LIMIT) return false;
+    if (readsEvidence) work.remaining -= EVIDENCE_READ_LIMIT;
+    let evidence;
     const latest = await storage.get(key);
     let published = isSameJson(latest, value);
     if (published && source.kind === "document" && !isSameJson(source.document, value)) {
@@ -261,6 +242,30 @@ export function createIdentityBackfill(storage, options, now) {
       published &&
       (await storage.transaction(async (transaction) => {
         if (!isActive() || !isSameJson(await transaction.get(key), expected)) return false;
+        if (readsEvidence) {
+          let reads = 0;
+          const reader = {
+            get: async (name) => {
+              if (reads >= EVIDENCE_READ_LIMIT) throw new RangeError("Evidence read limit");
+              reads += 1;
+              return transaction.get(name);
+            },
+          };
+          try {
+            evidence = await options.readGameEvidence(reader, expected, now());
+          } catch {
+            evidence = {
+              available: false,
+              reason: "evidence_read_failed",
+              selected: 1,
+              examined: 0,
+              unexamined: 1,
+              unresolved: 1,
+              observedAt: now(),
+              acceptanceEstablished: false,
+            };
+          }
+        }
         if (source.kind !== "mappings") {
           if (await isInternalMode(transaction))
             await saveIdentitySourceProblems(
@@ -278,6 +283,7 @@ export function createIdentityBackfill(storage, options, now) {
       progress.pending = null;
       return false;
     }
+    if (readsEvidence) progress.evidence = evidence;
     if (progress.phase !== AUDIT_PHASES.facts) await saveIdentityError(storage, key, 0, "failed");
     progress.missingEntries += pending.missingEntries;
     if (progress.phase === AUDIT_PHASES.facts)
@@ -403,6 +409,11 @@ export function createIdentityBackfill(storage, options, now) {
         checkpoint: describeCheckpoint(progress, current),
         allowance: describeWorkAllowance(allowance, now()),
       },
+      ...(options.readGameEvidence && {
+        evidence: current
+          ? (progress?.evidence ?? { available: false, reason: "not_examined" })
+          : { available: false, reason: "audit_obsolete" },
+      }),
     };
   }
 

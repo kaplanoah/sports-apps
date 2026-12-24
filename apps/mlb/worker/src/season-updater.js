@@ -288,6 +288,17 @@ export function describeSnapshotStatus(snapshot) {
 /** @param {number} year */
 const nameScheduleRevisionKey = (year) => `schedule-revisions/${year}`;
 
+/** @param {{read: (key: string) => Promise<any>}} docs @param {number} year */
+export async function readScheduleRevision(docs, year) {
+  const revision = await docs.read(nameScheduleRevisionKey(year));
+  return revision?.isWhole === true &&
+    revision.edition === SCHEDULE_EDITION &&
+    Number.isSafeInteger(revision.revision) &&
+    revision.revision >= 0
+    ? `${revision.edition}:${revision.revision}`
+    : null;
+}
+
 /**
  * Reads a completed schedule's small publication revision. Legacy complete schedules acquire
  * their initial revision once; a missing or obsolete schedule remains unfilled.

@@ -1,4 +1,3 @@
-import { forwardIdentityEvidence, IDENTITY_EVIDENCE_PATH } from "./identity-evidence.js";
 import { DETAIL_READS } from "./detail-reads.js";
 import { createDetailForwards } from "../../../../shared/worker/detail-reads.js";
 import PAGE_FILES from "#page-files/mlb";
@@ -10,10 +9,7 @@ export default createAppWorker({
   pageFiles: PAGE_FILES,
   forwardToStore,
   readStoreHealth,
-  reads: {
-    ...createDetailForwards(DETAIL_READS, forwardToStore),
-    [IDENTITY_EVIDENCE_PATH]: forwardIdentityEvidence,
-  },
+  reads: createDetailForwards(DETAIL_READS, forwardToStore),
 });
 
 export { SeasonStore };

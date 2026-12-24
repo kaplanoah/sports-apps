@@ -65,6 +65,7 @@ const hasIdentifier = (value) =>
  * @property {string[]} gameFactFields
  * @property {(record: any, season: number | null) => object} readGameFacts
  * @property {(id: string) => object} readSeriesFacts
+ * @property {(reader: {get: (key: string) => Promise<any>}, entry: any, at: number) => Promise<any>} [readGameEvidence]
  */
 
 /**
@@ -387,6 +388,7 @@ export function createIdentityDocuments(storage, policy, now = Date.now) {
     {
       lookup,
       auditVersionOffset: policy.auditVersionOffset,
+      readGameEvidence: policy.readGameEvidence,
       isInternalMode,
       describeSource: describeBackfillSource,
       hasFailedSources,

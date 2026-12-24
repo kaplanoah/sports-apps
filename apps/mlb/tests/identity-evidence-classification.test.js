@@ -45,6 +45,12 @@ test("real game existence does not clear an overlaid date or season", () => {
   });
   assert.equal(result.classification, "inconsistent supported");
   assert.deepEqual(result.inconsistentFields, ["season", "date"]);
+  const partial = classify({
+    ...candidate,
+    facts: { season: fixture.season - 1, date: "2025-01-01" },
+  });
+  assert.equal(partial.classification, "inconsistent supported");
+  assert.deepEqual(partial.missingRetainedFields, ["away", "home"]);
 });
 test("same-number legitimate game and input documents remain untouched", () => {
   const snapshot = structuredClone({ candidate, catalog });

@@ -1,4 +1,3 @@
-import { createIdentityEvidenceRead, IDENTITY_EVIDENCE_PATH } from "./identity-evidence.js";
 import { identityPolicy } from "./identity-policy.js";
 import { createReadDetail } from "./detail-reads.js";
 import { OFF_DAY_CHECK_MS } from "#shared/poll-schedule.js";
@@ -28,9 +27,6 @@ export { forwardToStore, readStoreHealth } from "../../../../shared/worker/seaso
  */
 const league = {
   identity: identityPolicy,
-  createReadDiagnostics: (context) => ({
-    [IDENTITY_EVIDENCE_PATH]: createIdentityEvidenceRead(context),
-  }),
   release: readReleaseCommit(PAGE_FILES),
   createLoadSnapshot: (storage, fetchImpl) =>
     createSnapshotLoader({ storage, fetchImpl }).loadSnapshot,

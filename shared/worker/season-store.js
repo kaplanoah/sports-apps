@@ -147,7 +147,6 @@ import { describeError, respondError, respondJson, respondMethodNotAllowed } fro
  * @property {(options: { fetchImpl: typeof fetch, recordIds: import("./identity.js").RecordIds, identityLookup: ReturnType<typeof import("./identity.js").createIdentityLookup> | null }) => (id: string, snapshot: Snapshot, stored: any) => Promise<object | null>} [createLoadDetails]
  *   reads a game's details, or answers null while it needs none
  * @property {(context: DetailContext) => (url: URL) => Promise<Response | null>} [createReadDetail]
- * @property {(context: { storage: any, now: () => number }) => Record<string, (request: Request) => Promise<Response>>} [createReadDiagnostics]
  * @property {Record<string, BackgroundJob>} [backgroundJobs]
  * @property {import("./identity-documents.js").IdentityPolicy} [identity]
  * @property {import("./identity-migration.js").StoreRecordRename[]} [recordRenames] how each of
@@ -283,7 +282,6 @@ export function createSeasonStore(league) {
       } = {},
     ) {
       this.ctx = ctx;
-      this.readDiagnostics = league.createReadDiagnostics?.({ storage: ctx.storage, now }) ?? {};
       this.identities = league.identity
         ? createIdentityDocuments(ctx.storage, league.identity, now)
         : null;
@@ -376,8 +374,6 @@ export function createSeasonStore(league) {
     }
 
     async fetch(request) {
-      const diagnostic = this.readDiagnostics[new URL(request.url).pathname];
-      if (diagnostic) return diagnostic(request);
       await this.startUpdating();
       const { pathname, searchParams } = new URL(request.url);
       if (pathname === "/watch") return this.acceptWatcher(request);
