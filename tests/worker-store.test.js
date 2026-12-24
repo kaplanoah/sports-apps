@@ -901,6 +901,73 @@ test("a page coming back waits no longer for the store's update than it takes to
   assert.deepEqual(seen, [3, 8, 9]);
 });
 
+/**
+ * A store, caught up on the season, that has not been told to catch up again.
+ * @param {{ isShowing: () => boolean }} options
+ */
+async function startCaughtUpOnSeason({ isShowing }) {
+  const started = startStore({ isShowing });
+  const seen = [];
+  started.store.doc("seasons/2026").onSnapshot((snapshot) => seen.push(snapshot.data().inning));
+  started.openSocket();
+  started.hear({ updating: false });
+  started.reads.at(-1).answer({ data: { inning: 3 } });
+  await settle();
+  return { ...started, seen };
+}
+
+/** @param {ReturnType<typeof startStore>} started */
+function reconnectAfterDroppedSocket({ sockets, openSocket }) {
+  sockets[0].close();
+  mock.timers.tick(RECONNECT_FIRST_MS);
+  openSocket();
+}
+
+test("a caught-up store whose socket drops holds what it hears of the store's update until the update is done", async () => {
+  const started = await startCaughtUpOnSeason({ isShowing: () => true });
+  const { seen, hear, reads } = started;
+  const changes = [];
+  started.store.watchCatchUp((isCaughtUp) => changes.push(isCaughtUp));
+
+  reconnectAfterDroppedSocket(started);
+  hear({ updating: true });
+  hear({ path: "seasons/2026", data: { inning: 9 } });
+  reads.at(-1).answer({ data: { inning: 8 } });
+  await settle();
+  assert.deepEqual(seen, [3]);
+  assert.deepEqual(changes, [true, false]);
+
+  hear({ updating: false });
+  assert.deepEqual(seen, [3, 9]);
+  assert.deepEqual(changes, [true, false, true]);
+});
+
+test("a caught-up store whose socket drops stops holding once the store's update takes too long", async () => {
+  const started = await startCaughtUpOnSeason({ isShowing: () => true });
+  const { seen, hear, reads } = started;
+
+  reconnectAfterDroppedSocket(started);
+  hear({ updating: true });
+  reads.at(-1).answer({ data: { inning: 8 } });
+  await settle();
+  assert.deepEqual(seen, [3]);
+
+  mock.timers.tick(UPDATING_WAIT_MS);
+  assert.deepEqual(seen, [3, 8]);
+});
+
+test("a store with nothing drawn whose socket drops takes what it hears at once", async () => {
+  const started = await startCaughtUpOnSeason({ isShowing: () => false });
+  const { seen, hear, reads } = started;
+
+  reconnectAfterDroppedSocket(started);
+  hear({ updating: true });
+  reads.at(-1).answer({ data: { inning: 8 } });
+  await settle();
+
+  assert.deepEqual(seen, [3, 8]);
+});
+
 test("a page that opens with nothing drawn takes what it watches at once, even once it has drawn from a read of its own", async () => {
   let isDrawn = false;
   const { store, reads, openSocket, hear } = startStore({ isShowing: () => isDrawn });
