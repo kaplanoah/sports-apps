@@ -2,7 +2,7 @@ import { MLB_API } from "./adapters/mlb.js";
 import { createSeasonParam, LAST_SEASON } from "../../../../shared/worker/seasons.js";
 import { fetchFeedJson } from "../../../../shared/worker/upstream.js";
 
-const FIRST_SEASON = 1995;
+export const FIRST_SEASON = 1995;
 // MLB's live feed changes with every pitch, so a read of it is reused only moments.
 export const LIVE_FEED_CACHE_SECONDS = 5;
 const MLB_HEADERS = { accept: "application/json", "user-agent": "mlb-postseason-page/1.0" };

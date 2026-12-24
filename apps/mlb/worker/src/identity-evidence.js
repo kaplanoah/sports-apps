@@ -141,12 +141,11 @@ export async function readEvidenceCohort(reader, after, at) {
       done: true,
       receipt: describeUnavailableEvidence("evidence_checkpoint_unavailable", at, scope),
     };
+  if (!ordered.length)
+    return result(describeUnavailableEvidence("independent_identity_unavailable", at, scope));
   const id = ordered[offset];
   const nextCursor = offset + 1 < ordered.length ? { key, offset: offset + 1, token } : key;
   const roles = catalogs.map((catalog) => describeRoles(catalog.games, id));
-  const providerGameObserved = roles.some((role) => role.game);
-  if (!providerGameObserved)
-    return result(describeUnavailableEvidence("independent_identity_unavailable", at, scope));
   const counts = { selected: 1, unexamined: rotationScope.ids.length - 1 };
   const snapshot = {
     available: true,
@@ -201,7 +200,6 @@ export async function readEvidenceCohort(reader, after, at) {
       inconsistentFields: evidence.inconsistentFields ?? [],
       unresolvedFields: evidence.unresolvedFields ?? [],
       missingRetainedFields: evidence.missingRetainedFields ?? [],
-      providerGameObserved,
       providerStarterObserved: roles.some((role) => role.starter),
       selection: "rotation_starter_with_typed_game_association",
       consistency: "same_transaction",

@@ -199,5 +199,5 @@ export function selectRotationCandidates(ids, catalogs) {
       if (evidence && isAdmittedCompetition(evidence)) games.add(evidence.id);
     }
   }
-  return [...ids.filter((id) => games.has(id)), ...ids.filter((id) => !games.has(id))];
+  return ids.filter((id) => games.has(id));
 }

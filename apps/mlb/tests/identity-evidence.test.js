@@ -4,7 +4,7 @@ import { readFileSync } from "node:fs";
 import worker from "../worker/src/index.js";
 import { SeasonStore } from "../worker/src/store.js";
 import { identityPolicy } from "../worker/src/identity-policy.js";
-import { isCalendarDay, readDateParam } from "../worker/src/mlb.js";
+import { FIRST_SEASON, isCalendarDay, readDateParam } from "../worker/src/mlb.js";
 import { LAST_SEASON } from "../../../shared/worker/seasons.js";
 import { createSnapshotLoader } from "../worker/src/snapshot.js";
 import { readEvidenceCohort } from "../worker/src/identity-evidence.js";
@@ -188,7 +188,6 @@ test("a rotation-number overlap supports a legitimate same-number game without d
   const before = structuredClone([...h.stored]);
   const body = await h.read();
   assert.equal(body.classification, "coherent supported");
-  assert.equal(body.providerGameObserved, true);
   assert.equal(body.scope, "one_retained_rotation_document");
   assert.equal(body.consistency, "same_transaction");
   assert.equal(body.selected, 1);
@@ -209,7 +208,6 @@ test("provider game overlap is prioritized over unrelated starter numbers and mu
   assert.deepEqual(body.inconsistentFields, ["season"]);
   assert.equal(body.selected, 1);
   assert.equal(body.unexamined, 1);
-  assert.equal(body.providerGameObserved, true);
   assertPrivate(body);
 });
 
@@ -468,6 +466,41 @@ test("an unassociated first starter resumes within its rotation to find the late
   assert.equal(last.evidenceSearch.attempts, 2);
   assert.equal(last.evidenceSearch.stopped, true);
   assert.equal(last.backfill.checkedDocuments, 999);
+  assertPrivate(last.evidence);
+});
+
+test("an absent last matched association advances past the unmatched starter tail", async () => {
+  const h = await createHarness();
+  seedComplete(h);
+  prependUnassociatedStarter(h);
+  const rotation = h.stored.get(nameRotationKey(2025, "PHI"));
+  h.stored.set(nameRotationKey(2024, "ATL"), {
+    club: "ATL",
+    games: [rotation.games[0], { id: 1, date: "2024-01-01" }],
+  });
+  const before = structuredClone([...h.stored]);
+  await h.store.identities.backfillWhenDue(h.store.docs);
+  const first = await h.store.identities.readStatus();
+  assert.equal(first.evidence.reason, "no_typed_game_association");
+  assert.equal(first.evidence.unexamined, 1);
+  assert.equal(first.evidenceSearch.attempts, 1);
+  assert.equal(h.stored.get(IDENTITY_BACKFILL_KEY).evidenceCursor, nameRotationKey(2024, "ATL"));
+  h.clock.at += IDENTITY_WORK_INTERVAL_MS;
+  await h.store.identities.backfillWhenDue(h.store.docs);
+  assert.equal(
+    (await h.store.identities.readStatus()).evidence.reason,
+    "no_typed_game_association",
+  );
+  h.clock.at += IDENTITY_WORK_INTERVAL_MS;
+  await h.store.identities.backfillWhenDue(h.store.docs);
+  const last = await h.store.identities.readStatus();
+  assert.equal(last.evidence.classification, "coherent supported");
+  assert.equal(last.evidenceSearch.attempts, 3);
+  assert.equal(last.evidenceSearch.stopped, true);
+  assert.equal(h.stored.get(IDENTITY_WORK_KEY).used, 3 * IDENTITY_WORK_PER_RUN);
+  for (const [key, value] of before)
+    if (key !== IDENTITY_BACKFILL_KEY && key !== IDENTITY_WORK_KEY)
+      assert.deepEqual(h.stored.get(key), value);
   assertPrivate(last.evidence);
 });
 
@@ -823,7 +856,7 @@ test("rotation and catalog row caps refuse oversized work independently of the b
 
 test("route dates and retained catalog dates use the same real-day validity rule", () => {
   for (const date of [
-    "1995-01-01",
+    `${FIRST_SEASON}-01-01`,
     "2000-02-29",
     "2024-02-29",
     "2026-12-31",
@@ -841,7 +874,7 @@ test("route dates and retained catalog dates use the same real-day validity rule
       null,
     );
   }
-  for (const date of ["0000-01-01", "1994-12-31", `${LAST_SEASON + 1}-01-01`]) {
+  for (const date of ["0000-01-01", `${FIRST_SEASON - 1}-12-31`, `${LAST_SEASON + 1}-01-01`]) {
     assert.equal(isCalendarDay(date), true);
     assert.equal(readDateParam(new URLSearchParams({ date })), null);
   }
