@@ -4,6 +4,7 @@ import { readFileSync } from "node:fs";
 import worker from "../worker/src/index.js";
 import { SeasonStore } from "../worker/src/store.js";
 import { identityPolicy } from "../worker/src/identity-policy.js";
+import { createSnapshotLoader } from "../worker/src/snapshot.js";
 import {
   readEvidenceCohort,
   describeUnavailableEvidence,
@@ -265,6 +266,71 @@ test("a missing-marker read does not create the legacy marker", async () => {
   assert.equal(reads, 1);
 });
 
+test("the real archived snapshot loader retains the exact catalog key used after eviction", async () => {
+  const h = await createHarness();
+  h.clock.at = Date.parse("2027-01-02T18:00:00Z");
+  h.stored.set(CURRENT_SEASON_PATH, { season: 2027 });
+  const captured = JSON.parse(
+    readFileSync(new URL("./fixtures/2026-09-24-evening.json", import.meta.url), "utf8"),
+  );
+  captured.responses.seasonGames = fixture.responses.seasonGames;
+  const retained = new Map();
+  const storage = {
+    get: async (key) => retained.get(nameStoredFeedKey(key)),
+    put: async (key, value) => {
+      retained.set(nameStoredFeedKey(key), structuredClone(value));
+    },
+    delete: async (key) => retained.delete(nameStoredFeedKey(key)),
+  };
+  const paths = listMlbRequests(2026, h.clock.at);
+  const fetchImpl = async (input) => {
+    const url = new URL(input);
+    const name = Object.keys(paths).find((name) => paths[name] === url.pathname + url.search);
+    const answer = name ? captured.responses[name] : { people: [] };
+    return Response.json(answer);
+  };
+  const first = createSnapshotLoader({ storage, fetchImpl, now: () => h.clock.at });
+  await first.loadSnapshot(2026);
+  assert.ok(retained.has(h.catalogKey));
+  const restarted = createSnapshotLoader({
+    storage,
+    now: () => h.clock.at,
+    fetchImpl: async () => assert.fail("Retained archived feeds survive loader eviction"),
+  });
+  await restarted.loadSnapshot(2026);
+  h.stored.set(h.catalogKey, retained.get(h.catalogKey));
+  const before = structuredClone([...h.stored]);
+  const body = await h.read();
+  assert.equal(body.classification, "coherent supported");
+  assert.deepEqual(body.source.availableYears, [2026]);
+  assertPrivate(body);
+  assert.deepEqual([...h.stored], before);
+});
+
+test("failed retained catalogs stay unknown and globally unavailable evidence stops once", async () => {
+  for (const kind of ["failed", "missing", "current"]) {
+    const h = await createHarness();
+    seedComplete(h);
+    if (kind === "failed") {
+      h.stored.get(h.catalogKey).failedAt = BASE_TIME - 100;
+      h.stored.get(h.catalogKey).reason = "private-failure-detail";
+    }
+    if (kind === "missing") h.stored.delete(h.catalogKey);
+    if (kind === "current") h.stored.delete(CURRENT_SEASON_PATH);
+    await h.store.identities.backfillWhenDue(h.store.docs);
+    const status = await h.store.identities.readStatus();
+    assert.equal(status.evidence.available, false, kind);
+    assert.equal(status.evidence.unresolved, null, kind);
+    assert.equal(status.evidenceSearch.stopped, true, kind);
+    if (kind === "failed") assert.deepEqual(status.evidence.source.failedYears, [2026]);
+    assertPrivate(status.evidence);
+    const before = structuredClone([...h.stored]);
+    h.clock.at += IDENTITY_WORK_INTERVAL_MS;
+    await h.store.identities.backfillWhenDue(h.store.docs);
+    assert.deepEqual([...h.stored], before, kind);
+  }
+});
+
 test("actual catalog and ledger content are bound even while metadata markers remain unchanged", async () => {
   const h = await createHarness();
   const first = await h.read();
@@ -358,6 +424,78 @@ test("bounded search advances to a rotation with a real typed game overlap witho
   assert.equal(h.stored.get(IDENTITY_BACKFILL_KEY).evidenceDone, true);
   assert.equal(h.stored.get(IDENTITY_WORK_KEY).used, 40);
   assertPrivate(status.evidence);
+});
+
+function prependUnassociatedStarter(h) {
+  const first = fixture.responses.seasonGames.dates
+    .flatMap((day) => day.games)
+    .find((row) => String(row.gamePk) < h.id);
+  assert.ok(first);
+  h.stored.get(nameRotationKey(2025, "PHI")).games.unshift({
+    id: first.gamePk,
+    date: first.officialDate,
+  });
+  h.stored.get(h.catalogKey).answer.data.dates.unshift({
+    date: first.officialDate,
+    games: [structuredClone(first)],
+  });
+}
+
+test("an unassociated first starter resumes within its rotation to find the later typed game", async () => {
+  const h = await createHarness();
+  seedComplete(h);
+  prependUnassociatedStarter(h);
+  await h.store.identities.backfillWhenDue(h.store.docs);
+  const pending = h.stored.get(IDENTITY_BACKFILL_KEY).evidenceCursor;
+  assert.equal(pending.offset, 1);
+  const first = await h.store.identities.readStatus();
+  assert.equal(first.evidence.examined, 0);
+  assert.ok(!JSON.stringify(first).includes(pending.token));
+  h.clock.at += IDENTITY_WORK_INTERVAL_MS;
+  h.stored.get("identity:entity:mlb:game:" + h.id).facts.season = 2025;
+  await h.store.identities.backfillWhenDue(h.store.docs);
+  const last = await h.store.identities.readStatus();
+  assert.equal(last.evidence.classification, "inconsistent supported");
+  assert.equal(last.evidence.selected, 1);
+  assert.equal(last.evidence.examined, 1);
+  assert.equal(last.evidence.absentAssociations, 0);
+  assert.equal(last.evidence.unexamined, 1);
+  assert.equal(last.evidenceSearch.attempts, 2);
+  assert.equal(last.evidenceSearch.stopped, true);
+  assert.equal(last.backfill.checkedDocuments, 999);
+  assertPrivate(last.evidence);
+});
+
+test("continuation refuses changed retained inputs even when old publication metadata stays whole", async () => {
+  for (const kind of ["rotation", "catalog", "capture", "revision", "checkpoint", "offset"]) {
+    const h = await createHarness();
+    seedComplete(h);
+    prependUnassociatedStarter(h);
+    await h.store.identities.backfillWhenDue(h.store.docs);
+    if (kind === "rotation")
+      h.stored.get(nameRotationKey(2025, "PHI")).games[0].date = "2025-01-01";
+    if (kind === "catalog")
+      h.stored.get(h.catalogKey).answer.data.dates[0].games[0].gameDate = "2026-01-01T18:00:00Z";
+    if (kind === "capture") h.stored.get(h.catalogKey).answer.at -= 1;
+    if (kind === "revision") h.stored.get(marker).revision += 1;
+    if (kind === "checkpoint")
+      h.stored.get(IDENTITY_BACKFILL_KEY).evidenceCursor.token = "private-bad-token";
+    if (kind === "offset") h.stored.get(IDENTITY_BACKFILL_KEY).evidenceCursor.offset = 2;
+    h.clock.at += IDENTITY_WORK_INTERVAL_MS;
+    await h.store.identities.backfillWhenDue(h.store.docs);
+    const status = await h.store.identities.readStatus();
+    assert.equal(status.evidence.available, false, kind);
+    assert.equal(
+      status.evidence.reason,
+      ["checkpoint", "offset"].includes(kind)
+        ? "evidence_checkpoint_unavailable"
+        : "evidence_inputs_changed",
+      kind,
+    );
+    assert.equal(status.evidence.unresolved, null, kind);
+    assert.equal(status.evidenceSearch.stopped, true, kind);
+    assertPrivate(status.evidence);
+  }
 });
 
 test("required and failed-source recovery work retain priority and diagnostic spending preserves headroom", async () => {

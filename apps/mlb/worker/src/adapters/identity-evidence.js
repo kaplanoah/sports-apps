@@ -72,6 +72,7 @@ export const isAdmittedCompetition = (game) =>
 
 /** @param {any} record @param {number} at @param {string} requestPath @param {number} season */
 export function readCatalog(record, at, requestPath, season) {
+  if (record?.failedAt !== undefined) return null;
   if (!Number.isFinite(record?.answer?.at) || record.answer.at < 0 || record.answer.at > at)
     return null;
   const scope = readCatalogScope({
@@ -210,5 +211,5 @@ export function selectRotationCandidates(ids, catalogs) {
       if (evidence && isAdmittedCompetition(evidence)) games.add(evidence.id);
     }
   }
-  return [...ids.filter((id) => games.has(id)), ...ids.filter((id) => !games.has(id))].slice(0, 1);
+  return [...ids.filter((id) => games.has(id)), ...ids.filter((id) => !games.has(id))];
 }

@@ -91,7 +91,7 @@ function describeCheckpoint(progress, current) {
 const countMissingNatives = (pending) => pending.nativeMissingEntries ?? 0;
 
 /** @typedef {{get: (key: string) => Promise<any>, list: (options: any) => Promise<Map<string, any>>}} EvidenceReader */
-/** @typedef {(reader: EvidenceReader, after: string, at: number) => Promise<any>} EvidenceCohort */
+/** @typedef {(reader: EvidenceReader, after: any, at: number) => Promise<any>} EvidenceCohort */
 /** @typedef {(reason: string, at: number) => any} EvidenceUnavailable */
 
 /**
