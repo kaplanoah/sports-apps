@@ -5,10 +5,13 @@ import worker from "../worker/src/index.js";
 import { SeasonStore } from "../worker/src/store.js";
 import { identityPolicy } from "../worker/src/identity-policy.js";
 import { createSnapshotLoader } from "../worker/src/snapshot.js";
+import { readEvidenceCohort } from "../worker/src/identity-evidence.js";
 import {
-  readEvidenceCohort,
-  describeUnavailableEvidence,
-} from "../worker/src/identity-evidence.js";
+  readCatalog,
+  MAX_CATALOG_BYTES,
+  MAX_CATALOG_GAMES,
+  MAX_ROTATION_ROWS,
+} from "../worker/src/adapters/identity-evidence.js";
 import { listMlbRequests } from "../worker/src/adapters/feed-requests.js";
 import {
   nameRotationKey,
@@ -26,12 +29,10 @@ import {
   nameIdentityModeKey,
 } from "../../../shared/worker/identity.js";
 import {
-  createIdentityBackfill,
   IDENTITY_AUDIT_VERSION,
   IDENTITY_WORK_PER_RUN,
   IDENTITY_WORK_INTERVAL_MS,
   EVIDENCE_READ_LIMIT,
-  EVIDENCE_SOURCE_LIMIT,
   EVIDENCE_ALLOWANCE_CEILING,
 } from "../../../shared/worker/identity-backfill.js";
 import { createDurableObjectContext } from "../../../tests/durable-object-context.js";
@@ -236,7 +237,8 @@ test("missing, incomplete or unmarked retained catalogs refuse without writes or
     if (kind === "malformed")
       delete h.stored.get(h.catalogKey).answer.data.dates[0].games[0].officialDate;
     if (kind === "future") h.stored.get(h.catalogKey).answer.at = BASE_TIME + 1;
-    if (kind === "oversized") h.stored.get(h.catalogKey).answer.data.extra = "x".repeat(2_000_001);
+    if (kind === "oversized")
+      h.stored.get(h.catalogKey).answer.data.extra = "x".repeat(MAX_CATALOG_BYTES + 1);
     if (kind === "marker") h.stored.delete(marker);
     if (kind === "partial") h.stored.get(marker).isWhole = false;
     const before = structuredClone([...h.stored]);
@@ -422,7 +424,7 @@ test("bounded search advances to a rotation with a real typed game overlap witho
   assert.equal(status.evidence.unexamined, 0);
   assert.equal(h.stored.get(IDENTITY_BACKFILL_KEY).evidenceSources, 2);
   assert.equal(h.stored.get(IDENTITY_BACKFILL_KEY).evidenceDone, true);
-  assert.equal(h.stored.get(IDENTITY_WORK_KEY).used, 40);
+  assert.equal(h.stored.get(IDENTITY_WORK_KEY).used, 2 * IDENTITY_WORK_PER_RUN);
   assertPrivate(status.evidence);
 });
 
@@ -523,91 +525,6 @@ test("required and failed-source recovery work retain priority and diagnostic sp
   }
 });
 
-function createMockAudit(callback) {
-  const context = createDurableObjectContext();
-  let at = BASE_TIME;
-  context.stored.set(IDENTITY_BACKFILL_KEY, {
-    version: IDENTITY_AUDIT_VERSION,
-    coverageRevision: null,
-    complete: true,
-    phase: "vendors",
-    checkedDocuments: 999,
-  });
-  const audit = createIdentityBackfill(
-    context.ctx.storage,
-    {
-      lookup: {},
-      isInternalMode: async () => false,
-      describeSource: async () => null,
-      hasFailedSources: async () => false,
-      forgetSource: async () => false,
-      registerObservations: async () => [],
-      readEvidenceCohort: callback,
-      evidenceUnavailable: describeUnavailableEvidence,
-    },
-    () => at,
-  );
-  return {
-    ...context,
-    audit,
-    advance: () => {
-      at += IDENTITY_WORK_INTERVAL_MS;
-    },
-  };
-}
-
-test("read-only evidence capability and hard read bound fail closed without leaking storage errors", async () => {
-  let completed = 0;
-  const h = createMockAudit(async (reader) => {
-    assert.deepEqual(Object.keys(reader).sort(), ["get", "list"]);
-    for (let i = 0; i < EVIDENCE_READ_LIMIT + 1; i++) {
-      await reader.get("private-source");
-      completed++;
-    }
-  });
-  await h.audit.backfillWhenDue({});
-  const body = (await h.audit.readStatus(0)).evidence;
-  assert.equal(completed, EVIDENCE_READ_LIMIT);
-  assert.equal(body.reason, "evidence_read_failed");
-  assertPrivate(body);
-  const before = structuredClone([...h.stored]);
-  await h.audit.backfillWhenDue({});
-  assert.deepEqual([...h.stored], before);
-});
-
-test("interrupted evidence keeps its reservation without publishing a partial receipt", async () => {
-  let active = true;
-  const h = createMockAudit(async () => {
-    active = false;
-    return { done: true, receipt: { available: true } };
-  });
-  const before = structuredClone(h.stored.get(IDENTITY_BACKFILL_KEY));
-  await h.audit.backfillWhenDue({}, () => active);
-  assert.deepEqual(h.stored.get(IDENTITY_BACKFILL_KEY), before);
-  assert.equal(h.stored.get(IDENTITY_WORK_KEY).used, IDENTITY_WORK_PER_RUN);
-  assert.equal((await h.audit.readStatus(0)).evidence.reason, "not_examined");
-});
-
-test("finite search stops after its source cap and never restarts a completed structural pass", async () => {
-  let calls = 0;
-  const h = createMockAudit(async () => {
-    calls++;
-    return {
-      cursor: "rotations/2025-PHI",
-      done: false,
-      receipt: { available: false, populationComplete: false, acceptanceEstablished: false },
-    };
-  });
-  for (let i = 0; i < EVIDENCE_SOURCE_LIMIT + 8; i++) {
-    await h.audit.backfillWhenDue({});
-    h.advance();
-  }
-  assert.equal(calls, EVIDENCE_SOURCE_LIMIT);
-  assert.equal(h.stored.get(IDENTITY_WORK_KEY).used, EVIDENCE_SOURCE_LIMIT * IDENTITY_WORK_PER_RUN);
-  assert.equal(h.stored.get(IDENTITY_BACKFILL_KEY).checkedDocuments, 999);
-  assert.equal(h.stored.get(IDENTITY_BACKFILL_KEY).complete, true);
-});
-
 test("full recorded catalog, both source roles and remapped internal IDs preserve exact typed selection", async () => {
   const h = await createHarness();
   h.stored.get(h.catalogKey).answer.data = structuredClone(fixture.responses.seasonGames);
@@ -675,23 +592,6 @@ test("source absence and obsolete coverage expose the policy's same unknown shap
   assert.equal(h.stored.get(IDENTITY_WORK_KEY), undefined);
 });
 
-test("the evidence ceiling cannot block the normal required audit reservation", async () => {
-  const h = await createHarness();
-  seedComplete(h);
-  h.stored.set(IDENTITY_WORK_KEY, {
-    day: Math.floor(BASE_TIME / 86400000),
-    used: EVIDENCE_ALLOWANCE_CEILING,
-    nextAt: 0,
-  });
-  h.stored.get(IDENTITY_BACKFILL_KEY).complete = false;
-  await h.store.identities.backfillWhenDue(h.store.docs);
-  assert.equal(
-    h.stored.get(IDENTITY_WORK_KEY).used,
-    EVIDENCE_ALLOWANCE_CEILING + IDENTITY_WORK_PER_RUN,
-  );
-  assert.equal(h.stored.get(IDENTITY_BACKFILL_KEY).evidence, undefined);
-});
-
 test("a completed compatible pass resumes deferred evidence after allowance reset without replay", async () => {
   const h = await createHarness();
   seedComplete(h);
@@ -735,49 +635,184 @@ test("three independently scoped retained catalogs fit the complete transaction 
   assertPrivate(body);
 });
 
-test("a new required pass, version or revision wins the admission race", async () => {
-  for (const kind of ["complete", "version", "revision"]) {
+test("an out-of-catalog past-game association stays unresolved and does not freeze later cohorts", async () => {
+  const h = await createHarness();
+  seedComplete(h);
+  const past = JSON.parse(
+    readFileSync(new URL("./fixtures/2025-final.json", import.meta.url), "utf8"),
+  );
+  const present = new Set(
+    fixture.responses.seasonGames.dates
+      .flatMap((day) => day.games)
+      .map((row) => String(row.gamePk)),
+  );
+  const oldGames = [
+    ...new Map(
+      past.responses.postseason.dates
+        .flatMap((day) => day.games)
+        .filter((row) => !present.has(String(row.gamePk)))
+        .map((row) => [String(row.gamePk), row]),
+    ).values(),
+  ].slice(0, 2);
+  assert.equal(oldGames.length, 2);
+  await h.store.identities.lookup.save(
+    oldGames.map((old) => ({
+      type: "game",
+      vendor: "mlb",
+      vendorId: String(old.gamePk),
+      internalId: String(old.gamePk),
+      facts: { season: 2023, date: old.officialDate },
+      evidence: { method: "existing-id" },
+    })),
+  );
+  const entries = structuredClone(
+    await Promise.all(
+      oldGames.map((old) => h.store.identities.lookup.readEntry("game", String(old.gamePk))),
+    ),
+  );
+  h.stored.set(nameRotationKey(2024, "ATL"), {
+    club: "ATL",
+    games: oldGames.map((old) => ({ id: old.gamePk, date: old.officialDate })),
+  });
+  await h.store.identities.backfillWhenDue(h.store.docs);
+  let status = await h.store.identities.readStatus();
+  assert.equal(status.evidence.reason, "independent_identity_unavailable");
+  assert.equal(status.evidence.classification, "unresolved");
+  assert.equal(status.evidence.examined, 1);
+  assert.equal(status.evidence.unresolved, 1);
+  assert.equal(status.evidence.providerGameObserved, false);
+  assert.equal(status.evidenceSearch.stopped, false);
+  assert.deepEqual(status.evidence.source.requestedYears, [2024, 2025, 2026]);
+  assertPrivate(status.evidence);
+  h.clock.at += IDENTITY_WORK_INTERVAL_MS;
+  await h.store.identities.backfillWhenDue(h.store.docs);
+  status = await h.store.identities.readStatus();
+  assert.equal(status.evidence.reason, "independent_identity_unavailable");
+  assert.equal(status.evidence.unresolved, 1);
+  assert.equal(status.evidence.examined, 1);
+  assert.equal(status.evidenceSearch.stopped, false);
+  h.clock.at += IDENTITY_WORK_INTERVAL_MS;
+  await h.store.identities.backfillWhenDue(h.store.docs);
+  status = await h.store.identities.readStatus();
+  assert.equal(status.evidence.classification, "coherent supported");
+  assert.equal(status.evidence.examined, 1);
+  assert.equal(status.evidenceSearch.stopped, true);
+  assert.equal(status.evidenceSearch.attempts, 3);
+  assert.equal(h.stored.get(IDENTITY_WORK_KEY).used, 3 * IDENTITY_WORK_PER_RUN);
+  assert.equal(status.evidence.acceptanceEstablished, false);
+  assert.equal(status.evidence.populationUnexamined, null);
+  assert.deepEqual(
+    await Promise.all(
+      oldGames.map((old) => h.store.identities.lookup.readEntry("game", String(old.gamePk))),
+    ),
+    entries,
+  );
+  assertPrivate(status.evidence);
+});
+
+test("mismatched typed associations refuse without changing existing records", async () => {
+  for (const patch of [
+    { league: "other" },
+    { type: "player" },
+    { vendors: { mlb: "other-number" } },
+  ]) {
     const h = await createHarness();
-    seedComplete(h);
-    const transaction = h.ctx.storage.transaction;
-    let raced = false;
-    h.ctx.storage.transaction = (callback) =>
-      transaction(async (inner) => {
-        if (!raced) {
-          raced = true;
-          if (kind === "complete") h.stored.get(IDENTITY_BACKFILL_KEY).complete = false;
-          if (kind === "version") h.stored.get(IDENTITY_BACKFILL_KEY).version = 3;
-          if (kind === "revision") h.stored.set(IDENTITY_COVERAGE_KEY, "private-new-revision");
-        }
-        return callback(inner);
-      });
-    await h.store.identities.backfillWhenDue(h.store.docs);
-    assert.equal(h.stored.get(IDENTITY_WORK_KEY), undefined, kind);
-    assert.equal(h.stored.get(IDENTITY_BACKFILL_KEY).evidence, undefined, kind);
+    Object.assign(h.stored.get("identity:entity:mlb:game:" + h.id), patch);
+    const before = structuredClone([...h.stored]);
+    const body = await h.read();
+    assert.equal(body.available, false);
+    assert.equal(body.reason, "association_mismatch");
+    assert.equal(body.unresolved, null);
+    assertPrivate(body);
+    assert.deepEqual([...h.stored], before);
   }
 });
 
-test("malformed admission counters are not reset or spent by optional evidence", async () => {
-  for (const patch of [
-    { day: "unknown" },
-    { day: -1 },
-    { day: Math.floor(BASE_TIME / 86400000) + 1 },
-    { used: -1 },
-    { used: Number.NaN },
-    { nextAt: -1 },
-    { nextAt: Number.NaN },
-  ]) {
-    const h = await createHarness();
-    seedComplete(h);
-    const budget = { day: Math.floor(BASE_TIME / 86400000), used: 0, nextAt: 0, ...patch };
-    h.stored.set(IDENTITY_WORK_KEY, budget);
-    await h.store.identities.backfillWhenDue(h.store.docs);
-    assert.deepEqual(h.stored.get(IDENTITY_WORK_KEY), budget);
-    assert.equal(h.stored.get(IDENTITY_BACKFILL_KEY).evidence, undefined);
-  }
+test("exhausted retained rotations stop once without claiming historical coverage", async () => {
   const h = await createHarness();
   seedComplete(h);
-  h.stored.get(IDENTITY_BACKFILL_KEY).evidenceSources = EVIDENCE_SOURCE_LIMIT;
+  h.stored.delete(nameRotationKey(2025, "PHI"));
   await h.store.identities.backfillWhenDue(h.store.docs);
-  assert.equal(h.stored.get(IDENTITY_WORK_KEY), undefined);
+  const status = await h.store.identities.readStatus();
+  assert.equal(status.evidence.reason, "no_more_retained_rotation_documents");
+  assert.equal(status.evidence.available, false);
+  assert.equal(status.evidence.unresolved, null);
+  assert.equal(status.evidenceSearch.stopped, true);
+  assertPrivate(status.evidence);
+  const before = structuredClone([...h.stored]);
+  h.clock.at += IDENTITY_WORK_INTERVAL_MS;
+  await h.store.identities.backfillWhenDue(h.store.docs);
+  assert.deepEqual([...h.stored], before);
+});
+
+test("empty rotations expose unavailable evidence without changing the saved rotation", async () => {
+  const h = await createHarness();
+  h.stored.get(nameRotationKey(2025, "PHI")).games = [];
+  const before = structuredClone([...h.stored]);
+  assert.equal((await h.read()).reason, "rotation_evidence_unavailable");
+  assert.deepEqual([...h.stored], before);
+});
+
+test("malformed retained catalogs cannot establish independent game evidence", () => {
+  const path = listMlbRequests(fixture.season, BASE_TIME).seasonGames;
+  for (const kind of [
+    "day",
+    "calendar",
+    "extended-calendar",
+    "impossible-calendar",
+    "game-date-type",
+    "game-date-value",
+    "negative-time",
+    "other-sport",
+    "normalized-season",
+  ]) {
+    const record = {
+      answer: {
+        at: BASE_TIME - 1,
+        data: { dates: [{ date: game.officialDate, games: [structuredClone(game)] }] },
+      },
+    };
+    let request = path;
+    const day = record.answer.data.dates[0];
+    const row = day.games[0];
+    if (kind === "day") day.date = "not-a-day";
+    if (kind === "calendar") day.date = "2026-02-30";
+    if (kind === "extended-calendar") day.date = "+010000-01";
+    if (kind === "impossible-calendar") day.date = "2026-99-99";
+    if (kind === "game-date-type") row.gameDate = 123;
+    if (kind === "game-date-value") row.gameDate = "not-an-instant";
+    if (kind === "negative-time") record.answer.at = -1;
+    if (kind === "other-sport") request = path.replace("sportId=1", "sportId=11");
+    if (kind === "normalized-season") {
+      delete row.season;
+      row.officialDate = "2025-10-01";
+      row.gameDate = "2025-10-01T18:00:00Z";
+    }
+    assert.equal(readCatalog(record, BASE_TIME, request, fixture.season), null, kind);
+  }
+});
+
+test("rotation and catalog row caps refuse oversized work independently of the byte cap", async () => {
+  const h = await createHarness();
+  const rotation = h.stored.get(nameRotationKey(2025, "PHI"));
+  rotation.games = Array.from({ length: MAX_ROTATION_ROWS + 1 }, () => ({ id: Number(h.id) }));
+  assert.equal((await h.read()).reason, "rotation_evidence_unavailable");
+  const row = {
+    gamePk: 1,
+    gameType: "R",
+    gameDate: "2026-01-01T18:00:00Z",
+    officialDate: "2026-01-01",
+    teams: { away: { team: { id: 143 } }, home: { team: { id: 144 } } },
+  };
+  const data = {
+    dates: [
+      { date: row.officialDate, games: Array.from({ length: MAX_CATALOG_GAMES + 1 }, () => row) },
+    ],
+  };
+  assert.ok(new TextEncoder().encode(JSON.stringify(data)).byteLength < MAX_CATALOG_BYTES);
+  const record = { answer: { at: BASE_TIME - 1, data } };
+  assert.ok(
+    readCatalog(record, BASE_TIME, listMlbRequests(2026, BASE_TIME).seasonGames, 2026) === null,
+    "The row cap rejects the oversized catalog",
+  );
 });

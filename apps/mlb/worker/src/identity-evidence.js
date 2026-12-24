@@ -141,74 +141,68 @@ export async function readEvidenceCohort(reader, after, at) {
       done: true,
       receipt: describeUnavailableEvidence("evidence_checkpoint_unavailable", at, scope),
     };
-  const candidates = ordered.slice(offset, offset + 1);
+  const id = ordered[offset];
+  const nextCursor = offset + 1 < ordered.length ? { key, offset: offset + 1, token } : key;
+  const snapshot = {
+    available: true,
+    observedAt: at,
+    ...scope,
+    selected: 1,
+    unexamined: rotationScope.ids.length - 1,
+    populationUnexamined: null,
+    populationComplete: false,
+    acceptanceEstablished: false,
+  };
   const lookup = createIdentityLookup(reader, "mlb");
-  let selected = 0;
-  for (const id of candidates) {
-    selected++;
-    const internalId = await lookup.read("game", "mlb", id);
-    if (!internalId) continue;
-    const entry = await lookup.readEntry("game", internalId);
-    if (entry?.league !== "mlb" || entry.type !== "game" || entry.vendors?.mlb !== id)
-      return {
-        cursor: key,
-        done: true,
-        receipt: describeUnavailableEvidence("association_mismatch", at, { ...scope, selected }),
-      };
-    const evidence = classifyCandidate(
-      { vendorId: id, facts: entry.facts },
-      catalogs,
-      requestedYears,
+  const internalId = await lookup.read("game", "mlb", id);
+  if (!internalId)
+    return result(
+      {
+        ...snapshot,
+        examined: 0,
+        absentAssociations: 1,
+        unresolved: 0,
+        reason: "no_typed_game_overlap_in_selected_candidates",
+      },
+      nextCursor,
     );
-    const roles = catalogs.map((catalog) => describeRoles(catalog.games, id));
+  const entry = await lookup.readEntry("game", internalId);
+  if (entry?.league !== "mlb" || entry.type !== "game" || entry.vendors?.mlb !== id)
     return {
       cursor: key,
       done: true,
-      receipt: {
-        available: true,
-        observedAt: at,
-        ...scope,
-        selected,
-        examined: 1,
-        absentAssociations: selected - 1,
-        unexamined: rotationScope.ids.length - selected,
-        unresolved: Number(
-          !!(
-            evidence.classification === "unresolved" ||
-            evidence.unresolvedFields?.length ||
-            evidence.missingRetainedFields?.length
-          ),
-        ),
-        classification: evidence.classification,
-        reason: evidence.reason ?? null,
-        inconsistentFields: evidence.inconsistentFields ?? [],
-        unresolvedFields: evidence.unresolvedFields ?? [],
-        missingRetainedFields: evidence.missingRetainedFields ?? [],
-        providerGameObserved: roles.some((role) => role.game),
-        providerStarterObserved: roles.some((role) => role.starter),
-        selection: "rotation_starter_with_typed_game_association",
-        consistency: "same_transaction",
-        populationUnexamined: null,
-        populationComplete: false,
-        acceptanceEstablished: false,
-      },
+      receipt: describeUnavailableEvidence("association_mismatch", at, { ...scope, selected: 1 }),
     };
-  }
-  return result(
-    {
-      available: true,
-      observedAt: at,
-      ...scope,
-      selected,
-      examined: 0,
-      absentAssociations: selected,
-      unexamined: rotationScope.ids.length - selected,
-      unresolved: 0,
-      reason: "no_typed_game_overlap_in_selected_candidates",
-      populationUnexamined: null,
-      populationComplete: false,
-      acceptanceEstablished: false,
-    },
-    offset + 1 < ordered.length ? { key, offset: offset + 1, token } : key,
+  const evidence = classifyCandidate(
+    { vendorId: id, facts: entry.facts },
+    catalogs,
+    requestedYears,
   );
+  const roles = catalogs.map((catalog) => describeRoles(catalog.games, id));
+  const providerGameObserved = roles.some((role) => role.game);
+  return {
+    cursor: providerGameObserved ? key : nextCursor,
+    done: providerGameObserved,
+    receipt: {
+      ...snapshot,
+      examined: 1,
+      absentAssociations: 0,
+      unresolved: Number(
+        !!(
+          evidence.classification === "unresolved" ||
+          evidence.unresolvedFields?.length ||
+          evidence.missingRetainedFields?.length
+        ),
+      ),
+      classification: evidence.classification,
+      reason: evidence.reason ?? null,
+      inconsistentFields: evidence.inconsistentFields ?? [],
+      unresolvedFields: evidence.unresolvedFields ?? [],
+      missingRetainedFields: evidence.missingRetainedFields ?? [],
+      providerGameObserved,
+      providerStarterObserved: roles.some((role) => role.starter),
+      selection: "rotation_starter_with_typed_game_association",
+      consistency: "same_transaction",
+    },
+  };
 }

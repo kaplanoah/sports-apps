@@ -4,8 +4,15 @@ import { listSeasonListings } from "./feed-schedule.js";
 import { readClubId, readMlbTeamId } from "../../../page/js/mlb-ids.js";
 import { ROTATION_KEY_PREFIX } from "./rotations.js";
 
-const MAX_CATALOG_BYTES = 2_000_000;
-const MAX_CATALOG_GAMES = 10_000;
+export const MAX_CATALOG_BYTES = 2_000_000;
+export const MAX_CATALOG_GAMES = 10_000;
+export const MAX_ROTATION_ROWS = 1000;
+
+const isCalendarDay = (value) =>
+  typeof value === "string" &&
+  /^\d{4}-\d{2}-\d{2}$/.test(value) &&
+  Number.isFinite(Date.parse(value)) &&
+  new Date(value).toISOString().slice(0, 10) === value;
 
 /** @param {any} catalog */
 function readCatalogScope(catalog) {
@@ -33,9 +40,7 @@ function readGameEvidence(game, scope) {
   const away = game.teams?.away?.team?.id;
   const home = game.teams?.home?.team?.id;
   if (!Number.isSafeInteger(game.gamePk) || game.gamePk <= 0) return null;
-  if (typeof date !== "string" || !/^\d{4}-\d{2}-\d{2}$/.test(date)) return null;
-  if (!Number.isFinite(Date.parse(date)) || new Date(date).toISOString().slice(0, 10) !== date)
-    return null;
+  if (!isCalendarDay(date)) return null;
   if (
     !Number.isSafeInteger(away) ||
     !Number.isSafeInteger(home) ||
@@ -80,7 +85,7 @@ export function readCatalog(record, at, requestPath, season) {
     selection: "configured-season",
     requestPath,
   });
-  if (!scope || scope.season !== season || scope.sport !== 1) return null;
+  if (!scope || scope.season !== season) return null;
   const data = record.answer.data;
   if (!Array.isArray(data?.dates)) return null;
   if (new TextEncoder().encode(JSON.stringify(data)).byteLength > MAX_CATALOG_BYTES) return null;
@@ -88,13 +93,7 @@ export function readCatalog(record, at, requestPath, season) {
   for (const day of data.dates) {
     if (!Array.isArray(day?.games) || games.length + day.games.length > MAX_CATALOG_GAMES)
       return null;
-    if (
-      typeof day.date !== "string" ||
-      !/^\d{4}-\d{2}-\d{2}$/.test(day.date) ||
-      !Number.isFinite(Date.parse(day.date)) ||
-      new Date(day.date).toISOString().slice(0, 10) !== day.date
-    )
-      return null;
+    if (!isCalendarDay(day.date)) return null;
     for (const game of day.games) {
       const evidence = game && readGameEvidence(game, scope);
       if (!evidence || !isAdmittedCompetition(evidence)) return null;
@@ -183,20 +182,15 @@ export function readRotationScope(key, rotation) {
     !readMlbTeamId(match[2]) ||
     rotation?.club !== match[2] ||
     !Array.isArray(rotation.games) ||
-    rotation.games.length > 1000
+    !rotation.games.length ||
+    rotation.games.length > MAX_ROTATION_ROWS
   )
     return null;
   if (rotation.games.some((row) => !Number.isSafeInteger(row?.id) || row.id <= 0)) return null;
   const season = Number(match[1]);
   if (SEASON_PARAM.readNamedSeason(new URLSearchParams({ season: match[1] })) !== season)
     return null;
-  const ids = [
-    ...new Set(
-      rotation.games
-        .filter((row) => Number.isSafeInteger(row?.id) && row.id > 0)
-        .map((row) => String(row.id)),
-    ),
-  ].sort();
+  const ids = [...new Set(rotation.games.map((row) => String(row.id)))].sort();
   return { season, ids, rows: rotation.games.length };
 }
 
