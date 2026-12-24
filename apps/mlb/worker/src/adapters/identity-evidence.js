@@ -1,4 +1,4 @@
-import { SEASON_PARAM } from "../mlb.js";
+import { SEASON_PARAM, isCalendarDay } from "../mlb.js";
 import { LISTED_GAME_TYPES, normalizeGame, listScheduledGames } from "./feed-games.js";
 import { listSeasonListings } from "./feed-schedule.js";
 import { readClubId, readMlbTeamId } from "../../../page/js/mlb-ids.js";
@@ -7,12 +7,6 @@ import { ROTATION_KEY_PREFIX } from "./rotations.js";
 export const MAX_CATALOG_BYTES = 2_000_000;
 export const MAX_CATALOG_GAMES = 10_000;
 export const MAX_ROTATION_ROWS = 1000;
-
-const isCalendarDay = (value) =>
-  typeof value === "string" &&
-  /^\d{4}-\d{2}-\d{2}$/.test(value) &&
-  Number.isFinite(Date.parse(value)) &&
-  new Date(value).toISOString().slice(0, 10) === value;
 
 /** @param {any} catalog */
 function readCatalogScope(catalog) {

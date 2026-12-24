@@ -143,12 +143,16 @@ export async function readEvidenceCohort(reader, after, at) {
     };
   const id = ordered[offset];
   const nextCursor = offset + 1 < ordered.length ? { key, offset: offset + 1, token } : key;
+  const roles = catalogs.map((catalog) => describeRoles(catalog.games, id));
+  const providerGameObserved = roles.some((role) => role.game);
+  if (!providerGameObserved)
+    return result(describeUnavailableEvidence("independent_identity_unavailable", at, scope));
+  const counts = { selected: 1, unexamined: rotationScope.ids.length - 1 };
   const snapshot = {
     available: true,
     observedAt: at,
     ...scope,
-    selected: 1,
-    unexamined: rotationScope.ids.length - 1,
+    ...counts,
     populationUnexamined: null,
     populationComplete: false,
     acceptanceEstablished: false,
@@ -162,7 +166,7 @@ export async function readEvidenceCohort(reader, after, at) {
         examined: 0,
         absentAssociations: 1,
         unresolved: 0,
-        reason: "no_typed_game_overlap_in_selected_candidates",
+        reason: "no_typed_game_association",
       },
       nextCursor,
     );
@@ -171,18 +175,16 @@ export async function readEvidenceCohort(reader, after, at) {
     return {
       cursor: key,
       done: true,
-      receipt: describeUnavailableEvidence("association_mismatch", at, { ...scope, selected: 1 }),
+      receipt: describeUnavailableEvidence("association_mismatch", at, { ...scope, ...counts }),
     };
   const evidence = classifyCandidate(
     { vendorId: id, facts: entry.facts },
     catalogs,
     requestedYears,
   );
-  const roles = catalogs.map((catalog) => describeRoles(catalog.games, id));
-  const providerGameObserved = roles.some((role) => role.game);
   return {
-    cursor: providerGameObserved ? key : nextCursor,
-    done: providerGameObserved,
+    cursor: key,
+    done: true,
     receipt: {
       ...snapshot,
       examined: 1,

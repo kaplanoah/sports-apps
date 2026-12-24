@@ -881,6 +881,7 @@ test("read-only evidence capability and hard read bound fail closed without leak
   assert.deepEqual(body, describeOptionalUnavailable("evidence_read_failed", OPTIONAL_WORK_AT));
   assert.ok(!JSON.stringify(body).includes("private-source"));
   const before = structuredClone([...h.stored]);
+  h.advance();
   await h.audit.backfillWhenDue({});
   assert.deepEqual([...h.stored], before);
 });

@@ -4,6 +4,8 @@ import { readFileSync } from "node:fs";
 import worker from "../worker/src/index.js";
 import { SeasonStore } from "../worker/src/store.js";
 import { identityPolicy } from "../worker/src/identity-policy.js";
+import { isCalendarDay, readDateParam } from "../worker/src/mlb.js";
+import { LAST_SEASON } from "../../../shared/worker/seasons.js";
 import { createSnapshotLoader } from "../worker/src/snapshot.js";
 import { readEvidenceCohort } from "../worker/src/identity-evidence.js";
 import {
@@ -452,6 +454,7 @@ test("an unassociated first starter resumes within its rotation to find the late
   assert.equal(pending.offset, 1);
   const first = await h.store.identities.readStatus();
   assert.equal(first.evidence.examined, 0);
+  assert.equal(first.evidence.reason, "no_typed_game_association");
   assert.ok(!JSON.stringify(first).includes(pending.token));
   h.clock.at += IDENTITY_WORK_INTERVAL_MS;
   h.stored.get("identity:entity:mlb:game:" + h.id).facts.season = 2025;
@@ -556,8 +559,9 @@ test("missing game source and malformed rotation evidence remain explicit uncert
   const h = await createHarness();
   h.stored.get(h.catalogKey).answer.data.dates[0].games[0].gamePk += 1;
   const body = await h.read();
-  assert.equal(body.classification, "unresolved");
-  assert.equal(body.unresolved, 1);
+  assert.equal(body.available, false);
+  assert.equal(body.reason, "independent_identity_unavailable");
+  assert.equal(body.unresolved, null);
   const invalid = await createHarness();
   invalid.stored.get(nameRotationKey(2025, "PHI")).club = "ATL";
   assert.equal((await invalid.read()).reason, "rotation_evidence_unavailable");
@@ -635,7 +639,7 @@ test("three independently scoped retained catalogs fit the complete transaction 
   assertPrivate(body);
 });
 
-test("an out-of-catalog past-game association stays unresolved and does not freeze later cohorts", async () => {
+test("out-of-catalog starters stay unexamined and do not spend the search on their unmatched tail", async () => {
   const h = await createHarness();
   seedComplete(h);
   const past = JSON.parse(
@@ -672,33 +676,30 @@ test("an out-of-catalog past-game association stays unresolved and does not free
   );
   h.stored.set(nameRotationKey(2024, "ATL"), {
     club: "ATL",
-    games: oldGames.map((old) => ({ id: old.gamePk, date: old.officialDate })),
+    games: [
+      ...oldGames.map((old) => ({ id: old.gamePk, date: old.officialDate })),
+      ...Array.from({ length: 40 }, (_, index) => ({ id: index + 1, date: "2024-01-01" })),
+    ],
   });
   await h.store.identities.backfillWhenDue(h.store.docs);
   let status = await h.store.identities.readStatus();
   assert.equal(status.evidence.reason, "independent_identity_unavailable");
-  assert.equal(status.evidence.classification, "unresolved");
-  assert.equal(status.evidence.examined, 1);
-  assert.equal(status.evidence.unresolved, 1);
-  assert.equal(status.evidence.providerGameObserved, false);
+  assert.equal(status.evidence.available, false);
+  assert.equal(status.evidence.selected, 0);
+  assert.equal(status.evidence.examined, 0);
+  assert.equal(status.evidence.unexamined, 42);
+  assert.equal(status.evidence.unresolved, null);
   assert.equal(status.evidenceSearch.stopped, false);
   assert.deepEqual(status.evidence.source.requestedYears, [2024, 2025, 2026]);
   assertPrivate(status.evidence);
   h.clock.at += IDENTITY_WORK_INTERVAL_MS;
   await h.store.identities.backfillWhenDue(h.store.docs);
   status = await h.store.identities.readStatus();
-  assert.equal(status.evidence.reason, "independent_identity_unavailable");
-  assert.equal(status.evidence.unresolved, 1);
-  assert.equal(status.evidence.examined, 1);
-  assert.equal(status.evidenceSearch.stopped, false);
-  h.clock.at += IDENTITY_WORK_INTERVAL_MS;
-  await h.store.identities.backfillWhenDue(h.store.docs);
-  status = await h.store.identities.readStatus();
   assert.equal(status.evidence.classification, "coherent supported");
   assert.equal(status.evidence.examined, 1);
   assert.equal(status.evidenceSearch.stopped, true);
-  assert.equal(status.evidenceSearch.attempts, 3);
-  assert.equal(h.stored.get(IDENTITY_WORK_KEY).used, 3 * IDENTITY_WORK_PER_RUN);
+  assert.equal(status.evidenceSearch.attempts, 2);
+  assert.equal(h.stored.get(IDENTITY_WORK_KEY).used, 2 * IDENTITY_WORK_PER_RUN);
   assert.equal(status.evidence.acceptanceEstablished, false);
   assert.equal(status.evidence.populationUnexamined, null);
   assert.deepEqual(
@@ -717,11 +718,14 @@ test("mismatched typed associations refuse without changing existing records", a
     { vendors: { mlb: "other-number" } },
   ]) {
     const h = await createHarness();
+    h.stored.get(nameRotationKey(2025, "PHI")).games.push({ id: 1, date: "2025-01-01" });
     Object.assign(h.stored.get("identity:entity:mlb:game:" + h.id), patch);
     const before = structuredClone([...h.stored]);
     const body = await h.read();
     assert.equal(body.available, false);
     assert.equal(body.reason, "association_mismatch");
+    assert.equal(body.selected, 1);
+    assert.equal(body.unexamined, 1);
     assert.equal(body.unresolved, null);
     assertPrivate(body);
     assert.deepEqual([...h.stored], before);
@@ -815,4 +819,30 @@ test("rotation and catalog row caps refuse oversized work independently of the b
     readCatalog(record, BASE_TIME, listMlbRequests(2026, BASE_TIME).seasonGames, 2026) === null,
     "The row cap rejects the oversized catalog",
   );
+});
+
+test("route dates and retained catalog dates use the same real-day validity rule", () => {
+  for (const date of [
+    "1995-01-01",
+    "2000-02-29",
+    "2024-02-29",
+    "2026-12-31",
+    `${LAST_SEASON}-12-31`,
+  ]) {
+    assert.equal(isCalendarDay(date), true);
+    assert.equal(readDateParam(new URLSearchParams({ date })), date);
+  }
+  for (const date of ["", "2026-02-30", "2026-99-99", "+010000-01", "2026-1-1", "2026-02-29"]) {
+    assert.equal(isCalendarDay(date), false);
+    assert.equal(readDateParam(new URLSearchParams({ date })), null);
+    const record = { answer: { at: BASE_TIME - 1, data: { dates: [{ date, games: [game] }] } } };
+    assert.equal(
+      readCatalog(record, BASE_TIME, listMlbRequests(2026, BASE_TIME).seasonGames, 2026),
+      null,
+    );
+  }
+  for (const date of ["0000-01-01", "1994-12-31", `${LAST_SEASON + 1}-01-01`]) {
+    assert.equal(isCalendarDay(date), true);
+    assert.equal(readDateParam(new URLSearchParams({ date })), null);
+  }
 });
