@@ -4,7 +4,10 @@ import { readFileSync } from "node:fs";
 import worker from "../worker/src/index.js";
 import { SeasonStore } from "../worker/src/store.js";
 import { identityPolicy } from "../worker/src/identity-policy.js";
-import { readGameEvidence } from "../worker/src/identity-evidence.js";
+import {
+  readEvidenceCohort,
+  describeUnavailableEvidence,
+} from "../worker/src/identity-evidence.js";
 import { listMlbRequests } from "../worker/src/adapters/feed-requests.js";
 import {
   nameRotationKey,
@@ -16,25 +19,29 @@ import { SCHEDULE_EDITION } from "../page/js/snapshot.js";
 import { readClubId } from "../page/js/mlb-ids.js";
 import { nameFeedKey, nameStoredFeedKey } from "../../../shared/worker/feed-keeper.js";
 import {
-  createIdentityLookup,
   IDENTITY_BACKFILL_KEY,
   IDENTITY_WORK_KEY,
   IDENTITY_COVERAGE_KEY,
+  nameIdentityModeKey,
 } from "../../../shared/worker/identity.js";
 import {
   createIdentityBackfill,
   IDENTITY_AUDIT_VERSION,
   IDENTITY_WORK_PER_RUN,
   IDENTITY_WORK_INTERVAL_MS,
+  EVIDENCE_READ_LIMIT,
+  EVIDENCE_SOURCE_LIMIT,
+  EVIDENCE_ALLOWANCE_CEILING,
 } from "../../../shared/worker/identity-backfill.js";
 import { createDurableObjectContext } from "../../../tests/durable-object-context.js";
+import { CURRENT_SEASON_PATH } from "../../../shared/page/store-path.js";
 import { createAccessCookie } from "../../../shared/worker/access-gate.js";
 
 const originalFetch = globalThis.fetch;
 let networkCalls = 0;
 globalThis.fetch = async () => {
   networkCalls++;
-  throw Error("No diagnostic network transport");
+  assert.fail("No diagnostic network transport");
 };
 after(() => {
   globalThis.fetch = originalFetch;
@@ -82,13 +89,29 @@ async function createHarness(facts = {}) {
     await nameFeedKey("seasonGames", listMlbRequests(fixture.season, BASE_TIME).seasonGames),
   );
   context.stored.set(catalogKey, {
-    answer: { at: BASE_TIME - 1000, data: { dates: [{ games: [structuredClone(game)] }] } },
+    answer: {
+      at: BASE_TIME - 1000,
+      data: { dates: [{ date: game.officialDate, games: [structuredClone(game)] }] },
+    },
   });
+  context.stored.set(CURRENT_SEASON_PATH, { season: fixture.season });
   context.stored.set(marker, { edition: SCHEDULE_EDITION, revision: 1, isWhole: true });
   context.stored.set("push:reminder-games", { games: [{ id: "private-link", season: 2025 }] });
   context.stored.set("push:devices", {
     "private-device": { endpoint: "https://example.test/private" },
   });
+  const answer = structuredClone(rotationFixture);
+  for (const side of Object.values(answer.dates[0].games[0].teams))
+    if (side.team.id === 143) side.probablePitcher.id = Number(id);
+  const ids = listClubStarterIds(answer, "PHI");
+  const rotation = describeClubStarts({
+    club: "PHI",
+    from: "2025-01-01",
+    through: "2025-12-31",
+    schedule: answer,
+    pitchers: new Map(ids.map((id) => [id, { id, name: "Example", hand: "R", starts: [] }])),
+  });
+  context.stored.set(nameRotationKey(2025, "PHI"), rotation);
   const get = context.ctx.storage.get;
   context.ctx.storage.get = async (key) => {
     assert.ok(
@@ -97,22 +120,30 @@ async function createHarness(facts = {}) {
     );
     return get(key);
   };
+  const list = context.ctx.storage.list;
+  context.ctx.storage.list = async (query) => {
+    assert.notEqual(query.prefix, "rotations/", "Rotation reads stay inside the audit transaction");
+    return list(query);
+  };
   const read = () =>
     context.ctx.storage.transaction(async (transaction) => {
-      const current = await createIdentityLookup(transaction, "mlb").readEntry("game", id);
-      let gets = 0;
-      const body = await readGameEvidence(
+      let reads = 0;
+      const result = await readEvidenceCohort(
         {
           get: async (key) => {
-            gets++;
+            reads++;
             return transaction.get(key);
           },
+          list: async (query) => {
+            reads += query.limit;
+            return transaction.list(query);
+          },
         },
-        current,
+        "",
         clock.at,
       );
-      assert.ok(gets <= IDENTITY_WORK_PER_RUN / 2);
-      return body;
+      assert.ok(reads <= EVIDENCE_READ_LIMIT);
+      return result.receipt;
     });
   return { ...context, clock, store, entry, id, catalogKey, read };
 }
@@ -133,67 +164,62 @@ function assertPrivate(body) {
   assert.equal(body.populationComplete, false);
 }
 
-async function finishAudit(h) {
+function seedComplete(h) {
   h.stored.set(IDENTITY_BACKFILL_KEY, {
     version: IDENTITY_AUDIT_VERSION + identityPolicy.auditVersionOffset,
     coverageRevision: h.stored.get(IDENTITY_COVERAGE_KEY) ?? null,
-    complete: false,
+    complete: true,
     phase: "vendors",
     cursor: "",
-    checkedDocuments: 0,
+    checkedDocuments: 999,
+    missingEntries: 0,
+    missingFacts: 0,
+    conflicts: 0,
+    savedAt: BASE_TIME - 5000,
   });
-  for (let attempt = 0; attempt < 100; attempt++) {
-    await h.store.identities.backfillWhenDue(h.store.docs);
-    const status = await h.store.identities.readStatus();
-    if (status.backfill.complete) return status;
-    h.clock.at += IDENTITY_WORK_INTERVAL_MS;
-  }
-  assert.fail("Bounded audit did not finish");
 }
 
-test("same-transaction evidence supports a real same-number game without changing any stored value", async () => {
+test("a rotation-number overlap supports a legitimate same-number game without data writes", async () => {
   const h = await createHarness();
   const before = structuredClone([...h.stored]);
   const body = await h.read();
   assert.equal(body.classification, "coherent supported");
+  assert.equal(body.providerGameObserved, true);
+  assert.equal(body.scope, "one_retained_rotation_document");
   assert.equal(body.consistency, "same_transaction");
   assert.equal(body.selected, 1);
   assert.equal(body.examined, 1);
   assert.equal(body.unexamined, 0);
-  assert.equal(body.source.season, 2026);
-  assert.equal(body.source.sport, 1);
-  assert.equal(body.source.completeness, "not_established");
-  assert.equal(body.populationUnexamined, null);
+  assert.deepEqual(body.source.availableYears, [2026]);
+  assert.deepEqual(body.source.unavailableYears, [2025]);
   assertPrivate(body);
   assert.deepEqual([...h.stored], before);
   assert.equal(networkCalls, 0);
 });
 
-test("exact typed ID selects a 2026 game despite retained season and date overlaid by a 2025 rotation", async () => {
+test("provider game overlap is prioritized over unrelated starter numbers and mutable retained year", async () => {
   const h = await createHarness({ season: 2025, date: "2025-06-01" });
-  const answer = structuredClone(rotationFixture);
-  for (const side of Object.values(answer.dates[0].games[0].teams))
-    if (side.team.id === 143) side.probablePitcher.id = Number(h.id);
-  const ids = listClubStarterIds(answer, "PHI");
-  const rotation = describeClubStarts({
-    club: "PHI",
-    from: "2025-01-01",
-    through: "2025-12-31",
-    schedule: answer,
-    pitchers: new Map(ids.map((id) => [id, { id, name: "Example", hand: "R", starts: [] }])),
-  });
-  h.stored.set(nameRotationKey(2025, "PHI"), rotation);
-  const before = structuredClone([...h.stored]);
+  h.stored.get(nameRotationKey(2025, "PHI")).games.unshift({ id: 1, date: "2025-01-01" });
   const body = await h.read();
   assert.equal(body.classification, "inconsistent supported");
-  assert.deepEqual(body.inconsistentFields, ["season", "date"]);
-  assert.equal(body.rotations.matchingRows, 1);
-  assert.equal(body.source.game, true);
+  assert.deepEqual(body.inconsistentFields, ["season"]);
+  assert.equal(body.selected, 1);
+  assert.equal(body.unexamined, 1);
+  assert.equal(body.providerGameObserved, true);
   assertPrivate(body);
-  assert.deepEqual([...h.stored], before);
 });
 
-test("missing or incomplete retained cache and missing marker refuse without writes or refresh", async () => {
+test("several uncertain facts still count one unresolved examined association", async () => {
+  const h = await createHarness({ season: 2025, date: "2025-06-01", away: "NYM" });
+  const body = await h.read();
+  assert.equal(body.classification, "inconsistent supported");
+  assert.deepEqual(body.unresolvedFields.sort(), ["away", "date"]);
+  assert.equal(body.examined, 1);
+  assert.equal(body.unresolved, 1);
+  assertPrivate(body);
+});
+
+test("missing, incomplete or unmarked retained catalogs refuse without writes or refresh", async () => {
   for (const kind of [
     "missing",
     "empty",
@@ -216,70 +242,71 @@ test("missing or incomplete retained cache and missing marker refuse without wri
     const body = await h.read();
     assert.equal(body.available, false, kind);
     assert.equal(body.examined, 0);
-    assert.equal(body.unresolved, 1);
+    assert.equal(body.unresolved, null);
     assertPrivate(body);
     assert.deepEqual([...h.stored], before);
   }
 });
 
-test("a direct missing-marker read never calls the ensure helper or creates a marker", async () => {
+test("a missing-marker read does not create the legacy marker", async () => {
   let reads = 0;
-  const value = await readScheduleRevision(
-    {
-      read: async () => {
-        reads++;
-        return null;
+  assert.equal(
+    await readScheduleRevision(
+      {
+        read: async () => {
+          reads++;
+          return null;
+        },
       },
-    },
-    2026,
+      2026,
+    ),
+    null,
   );
-  assert.equal(value, null);
   assert.equal(reads, 1);
 });
 
-test("unavailable game identity and missing retained facts stay unresolved", async () => {
-  const h = await createHarness();
-  const record = h.stored.get(h.catalogKey);
-  record.answer.data.dates[0].games[0].gamePk = Number(h.id) + 1;
-  let body = await h.read();
-  assert.equal(body.classification, "unresolved");
-  assert.equal(body.unresolved, 1);
-  const missing = await createHarness();
-  delete missing.stored.get("identity:entity:mlb:game:" + missing.id).facts.away;
-  body = await missing.read();
-  assert.equal(body.classification, "unresolved");
-  assert.equal(body.reason, "retained_facts_incomplete");
-});
-
-test("actual catalog, ledger and rotation changes are freshly bound even when metadata stays unchanged", async () => {
+test("actual catalog and ledger content are bound even while metadata markers remain unchanged", async () => {
   const h = await createHarness();
   const first = await h.read();
   const revision = structuredClone(h.stored.get(marker));
-  h.stored.get(h.catalogKey).answer.data.dates[0].games[0].officialDate = "2026-01-01";
+  h.stored.get(h.catalogKey).answer.data.dates[0].date = "2026-01-01";
+  h.stored.get("identity:entity:mlb:game:" + h.id).facts.season = 2025;
   h.stored.get("identity:entity:mlb:game:" + h.id).facts.home = "NYM";
-  h.stored.set(nameRotationKey(2025, "PHI"), {
-    club: "PHI",
-    games: [{ id: Number(h.id), date: "2025-01-01" }],
-  });
-  const second = await h.read();
+  const body = await h.read();
   assert.equal(first.classification, "coherent supported");
-  assert.equal(second.classification, "inconsistent supported");
-  assert.deepEqual(second.inconsistentFields, ["date", "home"]);
-  assert.equal(second.rotations.matchingRows, 1);
+  assert.equal(body.classification, "inconsistent supported");
+  assert.deepEqual(body.inconsistentFields, ["season"]);
+  assert.deepEqual(body.unresolvedFields, ["date", "home"]);
   assert.deepEqual(h.stored.get(marker), revision);
-  assert.equal(second.selected, 1);
-  assert.equal(second.examined, 1);
-  assertPrivate(second);
+  assert.equal(body.examined, 1);
+  assertPrivate(body);
 });
 
-test("the natural audit owns evidence work; repeated public health and shared-cookie requests cannot start it", async () => {
-  const h = await createHarness({ date: "2026-01-01" });
-  const beforeEntry = structuredClone(await h.store.identities.lookup.readEntry("game", h.id));
-  const status = await finishAudit(h);
+test("the useful cohort executes after an already completed v6 pass without a reset", async () => {
+  const h = await createHarness({ season: 2025, date: "2025-01-01" });
+  seedComplete(h);
+  const progress = structuredClone(h.stored.get(IDENTITY_BACKFILL_KEY));
+  const entry = structuredClone(h.entry);
+  await h.store.identities.backfillWhenDue(h.store.docs);
+  const status = await h.store.identities.readStatus();
   assert.equal(status.evidence.classification, "inconsistent supported");
   assert.equal(status.backfill.complete, true);
-  assert.deepEqual(await h.store.identities.lookup.readEntry("game", h.id), beforeEntry);
-  assert.ok(h.stored.get(IDENTITY_WORK_KEY).used > 0);
+  assert.equal(status.backfill.checkedDocuments, 999);
+  assert.equal(status.backfill.checkpoint.current, true);
+  assert.equal(status.backfill.checkpoint.savedAt, progress.savedAt);
+  assert.equal(status.backfill.checkpoint.phase, "vendors");
+  assert.deepEqual(await h.store.identities.lookup.readEntry("game", h.id), entry);
+  assert.equal(h.stored.get(IDENTITY_WORK_KEY).used, IDENTITY_WORK_PER_RUN);
+  const saved = structuredClone([...h.stored]);
+  h.clock.at += IDENTITY_WORK_INTERVAL_MS;
+  await h.store.identities.backfillWhenDue(h.store.docs);
+  assert.deepEqual([...h.stored], saved);
+});
+
+test("health and shared-cookie requests can only read the retained receipt", async () => {
+  const h = await createHarness();
+  seedComplete(h);
+  await h.store.identities.backfillWhenDue(h.store.docs);
   const saved = structuredClone([...h.stored]);
   let sourceReads = 0;
   const get = h.ctx.storage.get;
@@ -301,94 +328,158 @@ test("the natural audit owns evidence work; repeated public health and shared-co
   const cookie = (await createAccessCookie(new Request(url), env, "/k3y")).split(";")[0];
   for (const headers of [{}, { cookie }])
     assert.equal((await worker.fetch(new Request(url, { headers }), env)).status, 404);
-  const health = await worker.fetch(new Request("https://example.test/health"), env);
-  const body = await health.json();
-  assert.equal(body.identity.evidence.selected, 1);
+  const body = await (await worker.fetch(new Request("https://example.test/health"), env)).json();
+  assert.equal(body.identity.evidence.examined, 1);
   assertPrivate(body.identity.evidence);
   assert.equal(sourceReads, 0);
   assert.deepEqual([...h.stored], saved);
 });
 
-test("audit transaction supplies a bounded read-only view and overreads fail closed without stalling coverage", async () => {
-  const { ctx, stored } = createDurableObjectContext();
-  const key = "identity:entity:mlb:game:849845";
-  stored.set(key, { type: "game", id: "849845", league: "mlb", vendors: { mlb: "849845" } });
-  stored.set(IDENTITY_BACKFILL_KEY, {
+test("bounded search advances to a rotation with a real typed game overlap without combining counts", async () => {
+  const h = await createHarness();
+  seedComplete(h);
+  h.stored.set(nameRotationKey(2025, "ATL"), {
+    club: "ATL",
+    games: [{ id: 1, date: "2025-01-01" }],
+  });
+  await h.store.identities.backfillWhenDue(h.store.docs);
+  let status = await h.store.identities.readStatus();
+  assert.equal(status.evidence.examined, 0);
+  const paced = structuredClone([...h.stored]);
+  await h.store.identities.backfillWhenDue(h.store.docs);
+  assert.deepEqual([...h.stored], paced);
+  h.clock.at += IDENTITY_WORK_INTERVAL_MS;
+  await h.store.identities.backfillWhenDue(h.store.docs);
+  status = await h.store.identities.readStatus();
+  assert.equal(status.evidence.examined, 1);
+  assert.equal(status.evidence.selected, 1);
+  assert.equal(status.evidence.unexamined, 0);
+  assert.equal(h.stored.get(IDENTITY_BACKFILL_KEY).evidenceSources, 2);
+  assert.equal(h.stored.get(IDENTITY_BACKFILL_KEY).evidenceDone, true);
+  assert.equal(h.stored.get(IDENTITY_WORK_KEY).used, 40);
+  assertPrivate(status.evidence);
+});
+
+test("required and failed-source recovery work retain priority and diagnostic spending preserves headroom", async () => {
+  for (const kind of ["budget", "failed", "missing", "entries", "conflicts", "internal"]) {
+    const h = await createHarness();
+    seedComplete(h);
+    if (kind === "budget")
+      h.stored.set(IDENTITY_WORK_KEY, {
+        day: Math.floor(BASE_TIME / 86400000),
+        used: EVIDENCE_ALLOWANCE_CEILING,
+        nextAt: 0,
+      });
+    if (kind === "failed") {
+      h.stored.set("identity:error:failed:private-source", 1);
+      h.stored.get(IDENTITY_BACKFILL_KEY).retryAfter = BASE_TIME + 60000;
+    }
+    if (kind === "missing") h.stored.get(IDENTITY_BACKFILL_KEY).missingFacts = 1;
+    if (kind === "entries") h.stored.get(IDENTITY_BACKFILL_KEY).missingEntries = 1;
+    if (kind === "conflicts") h.stored.get(IDENTITY_BACKFILL_KEY).conflicts = 1;
+    if (kind === "internal") h.stored.set(nameIdentityModeKey("mlb"), "internal");
+    const before = structuredClone(h.stored.get(IDENTITY_WORK_KEY));
+    await h.store.identities.backfillWhenDue(h.store.docs);
+    assert.deepEqual(h.stored.get(IDENTITY_WORK_KEY), before, kind);
+    assert.equal(h.stored.get(IDENTITY_BACKFILL_KEY).evidence, undefined, kind);
+  }
+});
+
+function createMockAudit(callback) {
+  const context = createDurableObjectContext();
+  let at = BASE_TIME;
+  context.stored.set(IDENTITY_BACKFILL_KEY, {
     version: IDENTITY_AUDIT_VERSION,
     coverageRevision: null,
-    complete: false,
+    complete: true,
     phase: "vendors",
-    cursor: "",
+    checkedDocuments: 999,
   });
-  let completed = 0;
   const audit = createIdentityBackfill(
-    ctx.storage,
+    context.ctx.storage,
     {
-      lookup: { indexCandidate: async () => {}, countMappingConflicts: async () => 0 },
+      lookup: {},
       isInternalMode: async () => false,
-      describeSource: async () => ({ kind: "mappings" }),
+      describeSource: async () => null,
       hasFailedSources: async () => false,
       forgetSource: async () => false,
       registerObservations: async () => [],
-      readGameEvidence: async (reader) => {
-        assert.deepEqual(Object.keys(reader), ["get"]);
-        for (let i = 0; i < 11; i++) {
-          await reader.get(key);
-          completed++;
-        }
-        return { available: true };
-      },
+      readEvidenceCohort: callback,
+      evidenceUnavailable: describeUnavailableEvidence,
     },
-    () => BASE_TIME,
+    () => at,
   );
-  await audit.backfillWhenDue({});
-  const status = await audit.readStatus(0);
-  assert.equal(completed, IDENTITY_WORK_PER_RUN / 2);
-  assert.equal(status.evidence.available, false);
-  assert.equal(status.evidence.reason, "evidence_read_failed");
-  assert.equal(stored.get(IDENTITY_WORK_KEY).used, IDENTITY_WORK_PER_RUN);
-});
-
-test("malformed typed associations and stored exceptions cannot widen collection or disclose inputs", async () => {
-  let reads = 0;
-  const unavailable = await readGameEvidence(
-    {
-      get: async () => {
-        reads++;
-        throw Error("private-source");
-      },
+  return {
+    ...context,
+    audit,
+    advance: () => {
+      at += IDENTITY_WORK_INTERVAL_MS;
     },
-    { type: "player", vendors: { mlb: "https://example.test" } },
-    BASE_TIME,
-  );
-  assert.equal(unavailable.available, false);
-  assert.equal(reads, 0);
-  assertPrivate(unavailable);
-});
-
-test("the complete recorded catalog fits the bounded source reader", async () => {
-  const h = await createHarness();
-  h.stored.get(h.catalogKey).answer.data = structuredClone(fixture.responses.seasonGames);
-  const body = await h.read();
-  assert.equal(body.classification, "coherent supported");
-  assertPrivate(body);
-});
-
-test("a legitimate game sharing a starter number remains supported with both source roles", async () => {
-  const h = await createHarness();
-  h.stored.get(h.catalogKey).answer.data.dates[0].games[0].teams.away.probablePitcher = {
-    id: Number(h.id),
   };
+}
+
+test("read-only evidence capability and hard read bound fail closed without leaking storage errors", async () => {
+  let completed = 0;
+  const h = createMockAudit(async (reader) => {
+    assert.deepEqual(Object.keys(reader).sort(), ["get", "list"]);
+    for (let i = 0; i < EVIDENCE_READ_LIMIT + 1; i++) {
+      await reader.get("private-source");
+      completed++;
+    }
+  });
+  await h.audit.backfillWhenDue({});
+  const body = (await h.audit.readStatus(0)).evidence;
+  assert.equal(completed, EVIDENCE_READ_LIMIT);
+  assert.equal(body.reason, "evidence_read_failed");
+  assertPrivate(body);
   const before = structuredClone([...h.stored]);
-  const body = await h.read();
-  assert.equal(body.classification, "coherent supported");
-  assert.equal(body.source.game, true);
-  assert.equal(body.source.starter, true);
+  await h.audit.backfillWhenDue({});
   assert.deepEqual([...h.stored], before);
 });
 
-test("vendor association ID rather than internal key or retained facts selects provider evidence", async () => {
+test("interrupted evidence keeps its reservation without publishing a partial receipt", async () => {
+  let active = true;
+  const h = createMockAudit(async () => {
+    active = false;
+    return { done: true, receipt: { available: true } };
+  });
+  const before = structuredClone(h.stored.get(IDENTITY_BACKFILL_KEY));
+  await h.audit.backfillWhenDue({}, () => active);
+  assert.deepEqual(h.stored.get(IDENTITY_BACKFILL_KEY), before);
+  assert.equal(h.stored.get(IDENTITY_WORK_KEY).used, IDENTITY_WORK_PER_RUN);
+  assert.equal((await h.audit.readStatus(0)).evidence.reason, "not_examined");
+});
+
+test("finite search stops after its source cap and never restarts a completed structural pass", async () => {
+  let calls = 0;
+  const h = createMockAudit(async () => {
+    calls++;
+    return {
+      cursor: "rotations/2025-PHI",
+      done: false,
+      receipt: { available: false, populationComplete: false, acceptanceEstablished: false },
+    };
+  });
+  for (let i = 0; i < EVIDENCE_SOURCE_LIMIT + 8; i++) {
+    await h.audit.backfillWhenDue({});
+    h.advance();
+  }
+  assert.equal(calls, EVIDENCE_SOURCE_LIMIT);
+  assert.equal(h.stored.get(IDENTITY_WORK_KEY).used, EVIDENCE_SOURCE_LIMIT * IDENTITY_WORK_PER_RUN);
+  assert.equal(h.stored.get(IDENTITY_BACKFILL_KEY).checkedDocuments, 999);
+  assert.equal(h.stored.get(IDENTITY_BACKFILL_KEY).complete, true);
+});
+
+test("full recorded catalog, both source roles and remapped internal IDs preserve exact typed selection", async () => {
   const h = await createHarness();
+  h.stored.get(h.catalogKey).answer.data = structuredClone(fixture.responses.seasonGames);
+  assert.equal((await h.read()).classification, "coherent supported");
+  h.stored.get(h.catalogKey).answer.data = {
+    dates: [{ date: game.officialDate, games: [structuredClone(game)] }],
+  };
+  h.stored.get(h.catalogKey).answer.data.dates[0].games[0].teams.away.probablePitcher = {
+    id: Number(h.id),
+  };
   await h.store.identities.lookup.save([
     {
       type: "game",
@@ -400,130 +491,155 @@ test("vendor association ID rather than internal key or retained facts selects p
       evidence: { method: "existing-id" },
     },
   ]);
-  const body = await h.ctx.storage.transaction(async (reader) =>
-    readGameEvidence(
-      reader,
-      await createIdentityLookup(reader, "mlb").readEntry("game", "example-minted"),
-      BASE_TIME,
-    ),
-  );
+  const body = await h.read();
   assert.equal(body.classification, "coherent supported");
+  assert.equal(body.providerStarterObserved, true);
   assertPrivate(body);
 });
 
-test("association mismatches, excessive rotation scope and malformed rotation records fail closed", async () => {
-  const mismatch = await createHarness();
-  const body = await mismatch.ctx.storage.transaction((reader) =>
-    readGameEvidence(reader, { ...mismatch.entry, id: "other" }, BASE_TIME),
-  );
-  assert.equal(body.reason, "association_mismatch");
-  const large = await createHarness();
-  const games = large.stored.get(large.catalogKey).answer.data.dates[0].games;
-  const extra = structuredClone(game);
-  extra.gamePk += 1;
-  extra.teams.home.team.id = 121;
-  extra.teams.home.probablePitcher = { id: Number(large.id) };
-  games.push(extra);
-  assert.equal((await large.read()).reason, "rotation_scope_exceeds_limit");
+test("missing game source and malformed rotation evidence remain explicit uncertainty", async () => {
+  const h = await createHarness();
+  h.stored.get(h.catalogKey).answer.data.dates[0].games[0].gamePk += 1;
+  const body = await h.read();
+  assert.equal(body.classification, "unresolved");
+  assert.equal(body.unresolved, 1);
   const invalid = await createHarness();
-  invalid.stored.set(nameRotationKey(2025, "PHI"), {
-    club: "PHI",
-    games: Array.from({ length: 1001 }, () => ({ id: 123 })),
-  });
+  invalid.stored.get(nameRotationKey(2025, "PHI")).club = "ATL";
   assert.equal((await invalid.read()).reason, "rotation_evidence_unavailable");
 });
 
-test("one cohort per pass cannot repeatedly spend work as later entities are visited", async () => {
-  const { ctx, stored } = createDurableObjectContext();
-  for (const id of ["849845", "849846", "849847"])
-    stored.set("identity:entity:mlb:game:" + id, {
-      type: "game",
-      id,
-      league: "mlb",
-      vendors: { mlb: id },
-    });
-  stored.set(IDENTITY_BACKFILL_KEY, {
-    version: IDENTITY_AUDIT_VERSION,
-    coverageRevision: null,
-    complete: false,
-    phase: "vendors",
-    cursor: "",
-  });
-  let calls = 0;
-  let at = BASE_TIME;
-  const audit = createIdentityBackfill(
-    ctx.storage,
-    {
-      lookup: { indexCandidate: async () => {}, countMappingConflicts: async () => 0 },
-      isInternalMode: async () => false,
-      describeSource: async () => ({ kind: "mappings" }),
-      hasFailedSources: async () => false,
-      forgetSource: async () => false,
-      registerObservations: async () => [],
-      readGameEvidence: async () => {
-        calls++;
-        return {
-          available: false,
-          reason: "not_available",
-          selected: 1,
-          examined: 0,
-          unexamined: 1,
-        };
-      },
-    },
-    () => at,
-  );
-  for (let step = 0; step < 20 && !(await audit.readStatus(0)).backfill.complete; step++) {
-    await audit.backfillWhenDue({});
-    at += IDENTITY_WORK_INTERVAL_MS;
-  }
-  assert.equal(calls, 1);
-  assert.equal((await audit.readStatus(0)).backfill.complete, true);
-  const meter = structuredClone(stored.get(IDENTITY_WORK_KEY));
-  await audit.backfillWhenDue({});
-  assert.deepEqual(stored.get(IDENTITY_WORK_KEY), meter);
+test("November evidence follows the store current season rather than the calendar", async () => {
+  const h = await createHarness();
+  h.clock.at = Date.parse("2026-11-10T18:00:00Z");
+  h.stored.set(CURRENT_SEASON_PATH, { season: 2027 });
+  const body = await h.read();
+  assert.deepEqual(body.source.requestedYears, [2025, 2026, 2027]);
+  assert.deepEqual(body.source.availableYears, [2026]);
+  assert.deepEqual(body.source.unavailableYears, [2025, 2027]);
+  assert.equal(body.classification, "coherent supported");
 });
 
-test("evidence admission waits for a reserved slice and charges its work", async () => {
-  const { ctx, stored } = createDurableObjectContext();
-  for (let i = 0; i < 17; i++) stored.set("a:" + String(i).padStart(2, "0"), {});
-  for (let i = 0; i < 30; i++) stored.set("zz:" + i, {});
-  const key = "identity:entity:mlb:game:849845";
-  stored.set(key, { type: "game", id: "849845", league: "mlb", vendors: { mlb: "849845" } });
-  stored.set(IDENTITY_BACKFILL_KEY, {
-    version: IDENTITY_AUDIT_VERSION,
-    coverageRevision: null,
-    complete: false,
-    phase: "vendors",
-    cursor: "",
-    checkedDocuments: 0,
+test("source absence and obsolete coverage expose the policy's same unknown shape without collection", async () => {
+  const h = await createHarness();
+  const initial = (await h.store.identities.readStatus()).evidence;
+  assert.ok(initial);
+  assert.equal(initial.reason, "audit_obsolete");
+  seedComplete(h);
+  let body = (await h.store.identities.readStatus()).evidence;
+  assert.equal(body.reason, "not_examined");
+  assert.equal(body.selected, 0);
+  assert.equal(body.unresolved, null);
+  assertPrivate(body);
+  h.stored.set(IDENTITY_COVERAGE_KEY, "private-changed-revision");
+  body = (await h.store.identities.readStatus()).evidence;
+  assert.equal(body.reason, "audit_obsolete");
+  assertPrivate(body);
+  assert.equal(h.stored.get(IDENTITY_WORK_KEY), undefined);
+});
+
+test("the evidence ceiling cannot block the normal required audit reservation", async () => {
+  const h = await createHarness();
+  seedComplete(h);
+  h.stored.set(IDENTITY_WORK_KEY, {
+    day: Math.floor(BASE_TIME / 86400000),
+    used: EVIDENCE_ALLOWANCE_CEILING,
+    nextAt: 0,
   });
-  let calls = 0;
-  let at = BASE_TIME;
-  const audit = createIdentityBackfill(
-    ctx.storage,
-    {
-      lookup: { indexCandidate: async () => {}, countMappingConflicts: async () => 0 },
-      isInternalMode: async () => false,
-      describeSource: async (name) => (name === key ? { kind: "mappings" } : null),
-      hasFailedSources: async () => false,
-      forgetSource: async () => false,
-      registerObservations: async () => [],
-      readGameEvidence: async (reader) => {
-        calls++;
-        for (let i = 0; i < 10; i++) await reader.get(key);
-        return { available: false };
-      },
-    },
-    () => at,
+  h.stored.get(IDENTITY_BACKFILL_KEY).complete = false;
+  await h.store.identities.backfillWhenDue(h.store.docs);
+  assert.equal(
+    h.stored.get(IDENTITY_WORK_KEY).used,
+    EVIDENCE_ALLOWANCE_CEILING + IDENTITY_WORK_PER_RUN,
   );
-  await audit.backfillWhenDue({});
-  assert.equal(calls, 0);
-  const before = stored.get(IDENTITY_BACKFILL_KEY).checkedDocuments;
-  at += IDENTITY_WORK_INTERVAL_MS;
-  await audit.backfillWhenDue({});
-  assert.equal(calls, 1);
-  assert.ok(
-    stored.get(IDENTITY_BACKFILL_KEY).checkedDocuments - before <= IDENTITY_WORK_PER_RUN / 2,
-  );
+  assert.equal(h.stored.get(IDENTITY_BACKFILL_KEY).evidence, undefined);
+});
+
+test("a completed compatible pass resumes deferred evidence after allowance reset without replay", async () => {
+  const h = await createHarness();
+  seedComplete(h);
+  h.stored.set(IDENTITY_WORK_KEY, {
+    day: Math.floor(BASE_TIME / 86400000),
+    used: EVIDENCE_ALLOWANCE_CEILING,
+    nextAt: 0,
+  });
+  await h.store.identities.backfillWhenDue(h.store.docs);
+  assert.equal(h.stored.get(IDENTITY_BACKFILL_KEY).evidence, undefined);
+  h.clock.at += 86400000;
+  await h.store.identities.backfillWhenDue(h.store.docs);
+  assert.equal(h.stored.get(IDENTITY_BACKFILL_KEY).evidence.examined, 1);
+  assert.equal(h.stored.get(IDENTITY_BACKFILL_KEY).checkedDocuments, 999);
+  assert.equal(h.stored.get(IDENTITY_WORK_KEY).used, IDENTITY_WORK_PER_RUN);
+});
+
+test("three independently scoped retained catalogs fit the complete transaction read limit", async () => {
+  const h = await createHarness();
+  h.stored.set(CURRENT_SEASON_PATH, { season: 2027 });
+  for (const year of [2025, 2027]) {
+    const row = structuredClone(game);
+    row.gamePk = 999000 + year;
+    row.officialDate = year + "-08-01";
+    row.gameDate = year + "-08-01T19:00:00Z";
+    const key = nameStoredFeedKey(
+      await nameFeedKey("seasonGames", listMlbRequests(year, BASE_TIME).seasonGames),
+    );
+    h.stored.set(key, {
+      answer: { at: BASE_TIME - 1, data: { dates: [{ date: row.officialDate, games: [row] }] } },
+    });
+    h.stored.set("schedule-revisions/" + year, {
+      edition: SCHEDULE_EDITION,
+      revision: 1,
+      isWhole: true,
+    });
+  }
+  const body = await h.read();
+  assert.deepEqual(body.source.availableYears, [2025, 2026, 2027]);
+  assert.equal(body.examined, 1);
+  assertPrivate(body);
+});
+
+test("a new required pass, version or revision wins the admission race", async () => {
+  for (const kind of ["complete", "version", "revision"]) {
+    const h = await createHarness();
+    seedComplete(h);
+    const transaction = h.ctx.storage.transaction;
+    let raced = false;
+    h.ctx.storage.transaction = (callback) =>
+      transaction(async (inner) => {
+        if (!raced) {
+          raced = true;
+          if (kind === "complete") h.stored.get(IDENTITY_BACKFILL_KEY).complete = false;
+          if (kind === "version") h.stored.get(IDENTITY_BACKFILL_KEY).version = 3;
+          if (kind === "revision") h.stored.set(IDENTITY_COVERAGE_KEY, "private-new-revision");
+        }
+        return callback(inner);
+      });
+    await h.store.identities.backfillWhenDue(h.store.docs);
+    assert.equal(h.stored.get(IDENTITY_WORK_KEY), undefined, kind);
+    assert.equal(h.stored.get(IDENTITY_BACKFILL_KEY).evidence, undefined, kind);
+  }
+});
+
+test("malformed admission counters are not reset or spent by optional evidence", async () => {
+  for (const patch of [
+    { day: "unknown" },
+    { day: -1 },
+    { day: Math.floor(BASE_TIME / 86400000) + 1 },
+    { used: -1 },
+    { used: Number.NaN },
+    { nextAt: -1 },
+    { nextAt: Number.NaN },
+  ]) {
+    const h = await createHarness();
+    seedComplete(h);
+    const budget = { day: Math.floor(BASE_TIME / 86400000), used: 0, nextAt: 0, ...patch };
+    h.stored.set(IDENTITY_WORK_KEY, budget);
+    await h.store.identities.backfillWhenDue(h.store.docs);
+    assert.deepEqual(h.stored.get(IDENTITY_WORK_KEY), budget);
+    assert.equal(h.stored.get(IDENTITY_BACKFILL_KEY).evidence, undefined);
+  }
+  const h = await createHarness();
+  seedComplete(h);
+  h.stored.get(IDENTITY_BACKFILL_KEY).evidenceSources = EVIDENCE_SOURCE_LIMIT;
+  await h.store.identities.backfillWhenDue(h.store.docs);
+  assert.equal(h.stored.get(IDENTITY_WORK_KEY), undefined);
 });

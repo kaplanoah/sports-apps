@@ -208,6 +208,12 @@ for (const version of [3, IDENTITY_AUDIT_VERSION]) {
     assert.notDeepEqual(context.stored.get("identity:backfill"), pending);
     store = await finishAudit(context);
     assert.equal((await store.identities.readStatus()).checks.verified, true);
+    const structural = structuredClone(context.stored.get("identity:backfill"));
+    await store.identities.backfillWhenDue(store.docs);
+    const observed = context.stored.get("identity:backfill");
+    assert.equal(observed.checkedDocuments, structural.checkedDocuments);
+    assert.equal(observed.version, structural.version);
+    assert.equal(observed.complete, true);
     const completed = structuredClone([...context.stored]);
     store = new SeasonStore(context.ctx, {}, OPTIONS);
     await store.identities.backfillWhenDue(store.docs);

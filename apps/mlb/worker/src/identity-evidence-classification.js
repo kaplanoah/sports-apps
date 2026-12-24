@@ -2,6 +2,7 @@ import { readIndependentEvidence, isAdmittedCompetition } from "./adapters/ident
 
 /** @param {string} reason */
 const describeUnresolved = (reason) => ({ classification: "unresolved", reason });
+const REQUIRED_FACTS = ["season", "date", "away", "home"];
 
 /** @param {any} candidate @param {any[]} catalogs @param {number[]} admittedSeasons */
 export function classifyCandidate(candidate, catalogs, admittedSeasons) {
@@ -31,8 +32,8 @@ export function classifyCandidate(candidate, catalogs, admittedSeasons) {
   };
   if (!facts.away || !facts.home) return describeUnresolved("matchup_not_admitted");
   const comparedFields = [];
-  const inconsistentFields = [];
-  for (const field of ["season", "date", "away", "home", "start"]) {
+  const differences = [];
+  for (const field of [...REQUIRED_FACTS, "start"]) {
     if (candidate.facts?.[field] === undefined) continue;
     if (facts[field] === undefined) return describeUnresolved("provider_fact_unavailable");
     comparedFields.push(field);
@@ -41,18 +42,27 @@ export function classifyCandidate(candidate, catalogs, admittedSeasons) {
         ? Number.isFinite(Date.parse(candidate.facts[field])) &&
           Date.parse(candidate.facts[field]) === Date.parse(facts[field])
         : candidate.facts[field] === facts[field];
-    if (!agrees) inconsistentFields.push(field);
+    if (!agrees) differences.push(field);
   }
   if (!comparedFields.length) return describeUnresolved("retained_facts_unavailable");
-  const missingRetainedFields = ["season", "date", "away", "home"].filter(
+  const inconsistentFields = differences.filter((field) => field === "season");
+  const unresolvedFields = differences.filter((field) => field !== "season");
+  const missingRetainedFields = REQUIRED_FACTS.filter(
     (field) => candidate.facts?.[field] === undefined,
   );
-  if (missingRetainedFields.length && !inconsistentFields.length)
-    return { ...describeUnresolved("retained_facts_incomplete"), missingRetainedFields };
+  if (!inconsistentFields.length && (missingRetainedFields.length || unresolvedFields.length))
+    return {
+      ...describeUnresolved(
+        unresolvedFields.length ? "mutable_fact_freshness_unverified" : "retained_facts_incomplete",
+      ),
+      missingRetainedFields,
+      unresolvedFields,
+    };
   return {
     classification: inconsistentFields.length ? "inconsistent supported" : "coherent supported",
     comparedFields,
     inconsistentFields,
+    unresolvedFields,
     missingRetainedFields,
   };
 }

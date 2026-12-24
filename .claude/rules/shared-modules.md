@@ -277,7 +277,7 @@ Pages link these before their own stylesheet, and theme them with the tokens the
 - `identity-matching.js`: confident game and player matches with explicit doubleheader evidence
 - `identity-diagnostics.js`: bounded aggregate diagnosis of stored identity problems without writes or vendor reads
 - `identity-documents.js`: additive facts and identity registration for stored sports documents
-- `identity-backfill.js`: versioned coverage checks, nested checkpoints, candidate-group index refreshes, dropping records no release reads, and persisted optional-work pacing
+- `identity-backfill.js`: versioned coverage, nested checkpoints, candidate indexes, obsolete record cleanup, paced optional work, and bounded idle evidence
 - `identity-migration.js`: moving a store's records and ledger to another ID mode in one transaction, or none and saying why
 - `store-record-renames.js`: how each record every store keeps, whatever its league, takes another ID mode's IDs
 - `sports-schema.js`: shared sports contracts and detail records, validated only in Workers with Zod configured without runtime compilation

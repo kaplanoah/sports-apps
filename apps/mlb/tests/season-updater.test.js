@@ -12,6 +12,7 @@ import {
   loadCurrentSnapshot,
   saveSnapshot,
   ensureScheduleRevision,
+  readScheduleRevision,
   hasCurrentSchedule,
   savePastSeason,
 } from "../worker/src/season-updater.js";
@@ -549,6 +550,28 @@ test("a schedule revision changes only after its complete publication changes th
     },
   });
   assert.notEqual(await ensureScheduleRevision(docs, 2026), first);
+});
+
+test("read-only and ensuring schedule revision readers share the marker validity rule", async () => {
+  for (const change of [
+    { isWhole: 1 },
+    { revision: -1 },
+    { revision: "1" },
+    { revision: Number.NaN },
+    { edition: "obsolete" },
+  ]) {
+    const docs = createDocs({
+      "schedule-revisions/2026": {
+        edition: SCHEDULE_EDITION,
+        revision: 1,
+        isWhole: true,
+        ...change,
+      },
+    });
+    assert.equal(await readScheduleRevision(docs, 2026), null);
+    assert.equal(await ensureScheduleRevision(docs, 2026), null);
+    assert.equal(docs.writes.length, 0);
+  }
 });
 
 test("an interrupted schedule publication stays incomplete until the writer repairs it", async () => {

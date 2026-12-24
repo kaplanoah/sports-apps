@@ -18,7 +18,7 @@ import { listSeriesIds } from "./feed-postseason.js";
 // played, and the later of two listings of the same day counts. MLB gives both listings the day
 // it's played as their official date, so each takes the day it's listed on.
 // Only the season's whole schedule names each game's ballpark, which a later listing keeps.
-function listSeasonListings(...responses) {
+export function listSeasonListings(...responses) {
   const listings = new Map();
   for (const day of responses.flatMap((response) => response?.dates ?? [])) {
     for (const game of day.games ?? []) {

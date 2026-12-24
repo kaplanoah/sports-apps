@@ -288,15 +288,19 @@ export function describeSnapshotStatus(snapshot) {
 /** @param {number} year */
 const nameScheduleRevisionKey = (year) => `schedule-revisions/${year}`;
 
-/** @param {{read: (key: string) => Promise<any>}} docs @param {number} year */
-export async function readScheduleRevision(docs, year) {
-  const revision = await docs.read(nameScheduleRevisionKey(year));
+/** @param {any} revision */
+function describeScheduleRevision(revision) {
   return revision?.isWhole === true &&
     revision.edition === SCHEDULE_EDITION &&
     Number.isSafeInteger(revision.revision) &&
     revision.revision >= 0
     ? `${revision.edition}:${revision.revision}`
     : null;
+}
+
+/** @param {{read: (key: string) => Promise<any>}} docs @param {number} year */
+export async function readScheduleRevision(docs, year) {
+  return describeScheduleRevision(await docs.read(nameScheduleRevisionKey(year)));
 }
 
 /**
@@ -314,7 +318,5 @@ export async function ensureScheduleRevision(docs, year) {
     revision = { edition: SCHEDULE_EDITION, revision: 0, isWhole: true };
     await docs.write(key, revision);
   }
-  return revision.isWhole && revision.edition === SCHEDULE_EDITION
-    ? `${revision.edition}:${revision.revision}`
-    : null;
+  return describeScheduleRevision(revision);
 }

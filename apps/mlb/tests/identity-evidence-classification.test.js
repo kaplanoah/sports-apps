@@ -4,6 +4,9 @@ import { readFileSync } from "node:fs";
 import { classifyCandidate } from "../worker/src/identity-evidence-classification.js";
 import { listMlbRequests } from "../worker/src/adapters/feed-requests.js";
 import { readClubId } from "../page/js/mlb-ids.js";
+import { readCatalog } from "../worker/src/adapters/identity-evidence.js";
+import { listScheduledGames } from "../worker/src/adapters/feed-games.js";
+import { listSeasonListings } from "../worker/src/adapters/feed-schedule.js";
 const fixture = JSON.parse(
   readFileSync(new URL("./fixtures/2026-10-09-season.json", import.meta.url), "utf8"),
 );
@@ -44,7 +47,8 @@ test("real game existence does not clear an overlaid date or season", () => {
     facts: { ...candidate.facts, season: fixture.season - 1, date: "2026-01-01" },
   });
   assert.equal(result.classification, "inconsistent supported");
-  assert.deepEqual(result.inconsistentFields, ["season", "date"]);
+  assert.deepEqual(result.inconsistentFields, ["season"]);
+  assert.deepEqual(result.unresolvedFields, ["date"]);
   const partial = classify({
     ...candidate,
     facts: { season: fixture.season - 1, date: "2025-01-01" },
@@ -116,11 +120,12 @@ test("only provider-owned gamePk binds the candidate, not a generic id echo", ()
   assert.equal(classify(candidate, { ...catalog, games: [row] }).classification, "unresolved");
 });
 test("conflicting independent records do not select whichever agrees", () => {
-  assert.equal(
-    classify(candidate, { ...catalog, games: [game, { ...game, officialDate: "2026-01-01" }] })
-      .classification,
-    "unresolved",
-  );
+  const result = classify(candidate, {
+    ...catalog,
+    games: [game, { ...game, officialDate: "2026-01-01" }],
+  });
+  assert.equal(result.classification, "unresolved");
+  assert.equal(result.reason, "conflicting_provider_records");
 });
 test("retained facts are compared separately and absent facts are explicit", () => {
   assert.equal(classify({ ...candidate, facts: {} }).classification, "unresolved");
@@ -213,4 +218,52 @@ test("excluded competition still requires a valid independent matchup", () => {
       "unresolved",
     );
   }
+});
+
+test("recorded postponed listings use the existing later-listing rule without a false conflict", () => {
+  const data = {
+    dates: fixture.responses.seasonGames.dates
+      .map((day) => ({ ...day, games: day.games.filter((row) => row.gamePk === 823042) }))
+      .filter((day) => day.games.length),
+  };
+  assert.equal(data.dates.length, 2);
+  const parsed = readCatalog(
+    { answer: { at: Date.parse(fixture.now) - 1, data } },
+    Date.parse(fixture.now),
+    requestPath,
+    fixture.season,
+  );
+  assert.ok(parsed);
+  const latest = listScheduledGames({ dates: [{ games: listSeasonListings(data) }] }).find(
+    (row) => row.id === "823042",
+  );
+  const result = classifyCandidate(
+    {
+      vendorId: latest.id,
+      facts: {
+        season: latest.season,
+        date: latest.date,
+        start: latest.start,
+        away: latest.away.id,
+        home: latest.home.id,
+      },
+    },
+    [{ ...catalog, games: parsed.games }],
+    [fixture.season],
+  );
+  assert.equal(result.classification, "coherent supported");
+  assert.deepEqual(result.inconsistentFields, []);
+});
+
+test("mutable facts differing from the retained catalog stay unresolved without a publication time", () => {
+  const result = classify({
+    ...candidate,
+    facts: {
+      ...candidate.facts,
+      start: new Date(Date.parse(game.gameDate) + 3600000).toISOString(),
+    },
+  });
+  assert.equal(result.classification, "unresolved");
+  assert.equal(result.reason, "mutable_fact_freshness_unverified");
+  assert.deepEqual(result.unresolvedFields, ["start"]);
 });

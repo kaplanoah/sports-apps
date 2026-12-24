@@ -11,6 +11,7 @@ import {
   IDENTITY_WORK_PER_RUN,
   IDENTITY_WORK_PER_DAY,
   IDENTITY_WORK_INTERVAL_MS,
+  createIdentityBackfill,
 } from "../shared/worker/identity-backfill.js";
 import {
   createIdentityLookup,
@@ -20,6 +21,7 @@ import {
   nameIdentityModeKey,
   IDENTITY_CANDIDATE_PREFIX,
   IDENTITY_MIGRATION_KEY,
+  IDENTITY_WORK_KEY,
 } from "../shared/worker/identity.js";
 import { isMintedId } from "../shared/page/store-path.js";
 import { createDurableObjectContext } from "./durable-object-context.js";
@@ -758,6 +760,40 @@ test("a negative league epoch offset cannot accept coverage older than the share
   assert.equal((await identities.readStatus()).backfill.checkpoint.current, false);
   await identities.backfillWhenDue({});
   assert.equal(context.stored.get("identity:backfill").version, IDENTITY_AUDIT_VERSION);
+});
+
+test("optional evidence status is unknown before observation and becomes obsolete with coverage", async () => {
+  const { ctx, stored } = createDurableObjectContext();
+  stored.set("identity:backfill", {
+    version: IDENTITY_AUDIT_VERSION,
+    complete: true,
+    coverageRevision: null,
+  });
+  const audit = createIdentityBackfill(
+    ctx.storage,
+    {
+      lookup: {},
+      isInternalMode: async () => false,
+      describeSource: async () => null,
+      hasFailedSources: async () => false,
+      forgetSource: async () => false,
+      registerObservations: async () => [],
+      readEvidenceCohort: async () => assert.fail("Status cannot collect evidence"),
+    },
+    () => 1000,
+  );
+  assert.deepEqual((await audit.readStatus(0)).evidence, {
+    available: false,
+    reason: "not_examined",
+    observedAt: 1000,
+  });
+  stored.set("identity:coverage-revision", "changed");
+  assert.deepEqual((await audit.readStatus(0)).evidence, {
+    available: false,
+    reason: "audit_obsolete",
+    observedAt: 1000,
+  });
+  assert.equal(stored.get(IDENTITY_WORK_KEY), undefined);
 });
 
 for (const variant of ["shared", "WNBA"]) {
