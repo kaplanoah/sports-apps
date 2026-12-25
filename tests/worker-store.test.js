@@ -810,14 +810,8 @@ test("waiting for a store that doesn't catch up gives up after ten seconds", asy
  * season and catch-up the page heard of since.
  */
 async function startComingBack() {
-  const started = startStore({ isShowing: () => true });
-  const seen = [];
+  const started = await startCaughtUpOnSeason({ isShowing: () => true });
   const changes = [];
-  started.store.doc("seasons/2026").onSnapshot((snapshot) => seen.push(snapshot.data().inning));
-  started.openSocket();
-  started.hear({ updating: false });
-  started.reads.at(-1).answer({ data: { inning: 3 } });
-  await settle();
   started.store.watchCatchUp((isCaughtUp) => changes.push(isCaughtUp));
 
   started.store.catchUp(3 * 60 * 1000);
@@ -825,7 +819,7 @@ async function startComingBack() {
   started.hear({ updating: true });
   started.reads.at(-1).answer({ data: { inning: 8 } });
   await settle();
-  return { ...started, seen, changes };
+  return { ...started, changes };
 }
 
 test("malformed update messages cannot release held documents or finish catching up", async () => {
@@ -954,7 +948,9 @@ test("a caught-up store whose socket drops stops holding once the store's update
   await settle();
   assert.deepEqual(seen, [3]);
 
-  mock.timers.tick(UPDATING_WAIT_MS);
+  mock.timers.tick(UPDATING_WAIT_MS - RECONNECT_FIRST_MS - 1);
+  assert.deepEqual(seen, [3]);
+  mock.timers.tick(1);
   assert.deepEqual(seen, [3, 8]);
   assert.deepEqual(changes, [true, false, true]);
 });
