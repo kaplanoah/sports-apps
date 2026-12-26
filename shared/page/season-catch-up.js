@@ -8,7 +8,7 @@
  *   readStore: () => { catchUp: (awayMs: number) => void, afterHandOver: (callback: () => unknown) => void },
  *   hasProblem: () => boolean,
  *   loadSeason: () => Promise<void>,
- *   showNewData: () => unknown,
+ *   showNewData: () => void,
  *   isRedrawHeld?: () => boolean,
  * }} options `isRedrawHeld` is true while a drawing would disturb the viewer, as the MLB's
  *   ranking being dragged does
@@ -29,7 +29,9 @@ export function createSeasonCatchUp({
   }
 
   function redrawNewData() {
-    readStore().afterHandOver(() => (isRedrawHeld() ? undefined : showNewData()));
+    readStore().afterHandOver(() => {
+      if (!isRedrawHeld()) showNewData();
+    });
   }
 
   return function catchUp(awayMs) {

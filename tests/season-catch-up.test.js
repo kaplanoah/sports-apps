@@ -74,16 +74,3 @@ test("a held redraw doesn't stop a failed page from loading its season again", a
   await handedOver;
   assert.deepEqual(steps, ["catch up 0", "load season", "redraw"]);
 });
-
-test("the redraw's own result goes back to the store, which holds its word until that settles", async () => {
-  const { store, finishHandOver } = startStore();
-  const drawn = Promise.resolve("drawn");
-  const catchUp = createSeasonCatchUp({
-    readStore: () => store,
-    hasProblem: () => false,
-    loadSeason: async () => {},
-    showNewData: () => drawn,
-  });
-  catchUp(0);
-  assert.deepEqual(await finishHandOver(), ["drawn"]);
-});
