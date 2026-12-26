@@ -4,6 +4,7 @@ import { startCaughtUpSweep } from "#shared/caught-up-sweep.js";
 import { startChannelTag } from "#shared/channel-tag.js";
 import { startDailyCount } from "#shared/daily-count.js";
 import { startPullToRefresh } from "#shared/pull-to-refresh.js";
+import { createSeasonCatchUp } from "#shared/season-catch-up.js";
 import { startHomeScreen } from "#shared/home-screen.js";
 import { setHtml } from "#shared/html.js";
 import {
@@ -299,22 +300,12 @@ const listSearchDays = (found, now) =>
     now,
   );
 
-function reloadSeason() {
-  session.db.afterHandOver(async () => {
-    await loadSeason();
-    showNewData();
-  });
-}
-
-// A page whose load failed loads its season again, once the store's update is in, so it draws
-// that rather than what the store held. Otherwise what changed while it was away comes in one
-// redraw, with the store's latest.
-/** @param {number} awayMs */
-function catchUp(awayMs) {
-  session.db.catchUp(awayMs);
-  if (session.problem) reloadSeason();
-  else session.db.afterHandOver(showNewData);
-}
+const catchUp = createSeasonCatchUp({
+  readStore: () => session.db,
+  hasProblem: () => !!session.problem,
+  loadSeason,
+  showNewData,
+});
 
 async function boot() {
   startDiagnostics();

@@ -7,6 +7,7 @@ import { startCaughtUpSweep } from "#shared/caught-up-sweep.js";
 import { startChannelTag } from "#shared/channel-tag.js";
 import { startDailyCount } from "#shared/daily-count.js";
 import { startPullToRefresh } from "#shared/pull-to-refresh.js";
+import { createSeasonCatchUp } from "#shared/season-catch-up.js";
 import { startHomeScreen } from "#shared/home-screen.js";
 import { showJobStatuses, showUpdateStatus, startDiagnostics } from "#shared/diagnostics.js";
 import { redrawEased } from "#shared/eased-redraw.js";
@@ -278,25 +279,13 @@ function drawLastSeen() {
 
 const showNewData = () => redrawEased(renderAll);
 
-function reloadSeason() {
-  session.db.afterHandOver(async () => {
-    await loadSeason();
-    showNewData();
-  });
-}
-
-// A page whose load failed loads its season again, once the store's update is in, so it draws
-// that rather than what the store held. Otherwise what changed while it was away comes in one
-// redraw, with the store's latest.
-/** @param {number} awayMs */
-function catchUp(awayMs) {
-  session.db.catchUp(awayMs);
-  if (session.problem) reloadSeason();
-  else
-    session.db.afterHandOver(() => {
-      if (!session.isReordering) showNewData();
-    });
-}
+const catchUp = createSeasonCatchUp({
+  readStore: () => session.db,
+  hasProblem: () => !!session.problem,
+  loadSeason,
+  showNewData,
+  isRedrawHeld: () => session.isReordering,
+});
 
 // The season the store and MLB answer with eases in over the one the page last showed.
 function drawLoadedSeason() {

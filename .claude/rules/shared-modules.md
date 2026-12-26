@@ -48,6 +48,7 @@ The Worker serves every file here, its `networks/` logos too, under `shared/`, b
 - `caught-up-sweep.js`: the sweep through the header once caught up
 - `pull-to-refresh.js`: pulling down on the Home Screen to catch up
 - `resume.js`: the release check and catching up on return
+- `season-catch-up.js`: catching up on a return or a pull to refresh: reloading a failed season or redrawing what changed
 - `daily-count.js`: counting each browser or Home Screen app once a day, with nothing about who
 - `last-seen.js`: what the page last showed, drawn first on its next load
 - `element-path.js`: where a part sits, so a later load finds it
