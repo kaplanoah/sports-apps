@@ -12,9 +12,9 @@ import { createTeamFinder } from "#shared/team-finder.js";
 // needs, `nameColors` keeps the shade of it the team's name and numbers read in. `markColors` mark
 // a player on the curves of her sheet, on each theme: the color its first chart color comes from,
 // made only as dark or light as a mark needs to stand out, so it stays as near the team's own as it
-// can. `titles` are the seasons the franchise won the WNBA Finals before the current one, which the
-// page counts from its bracket, and `titlesAs` names the team the franchise was when it won them,
-// if it has since moved. `firstSeason` and `lastSeason` bound the seasons a team plays under its
+// can. `titles` are the seasons the franchise won the WNBA Finals, under any name or city, to which
+// the page adds the season shown from its bracket, and team-history.js tells of those it won before
+// it moved. `firstSeason` and `lastSeason` bound the seasons a team plays under its
 // name, for one that hasn't played in every season the store keeps: a team that moved stays here,
 // so its past seasons keep it.
 export const TEAMS = {
@@ -62,7 +62,6 @@ export const TEAMS = {
     chartColors: { light: ["#5a6200", "#002b5c"], dark: ["#c4d600", "#618dc6"] },
     markColors: { light: "#89951a", dark: "#c4d600" },
     titles: [2003, 2006, 2008],
-    titlesAs: "Detroit Shock",
   },
   GSV: {
     espnId: 129689,
@@ -73,7 +72,7 @@ export const TEAMS = {
     dotSplit: 48,
     chartColors: { light: ["#6f4f88", "#000000"], dark: ["#b896d4", "#e4e4e4"] },
     markColors: { light: "#a380bd", dark: "#b896d4" },
-    titles: [],
+    titles: [2026],
     firstSeason: 2025,
   },
   HOU: {

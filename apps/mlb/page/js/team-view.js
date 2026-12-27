@@ -45,6 +45,7 @@ import { isFieldSet, session } from "./session.js";
 import { listSlateGames } from "./slate.js";
 import { countSeasonGames } from "./standings-rules.js";
 import { describeDivisionLead } from "./standings.js";
+import { TEAM_HISTORIES } from "./team-history.js";
 import { nameTeam, TEAMS } from "./teams.js";
 
 /** @typedef {import("#shared/html.js").Markup} Markup */
@@ -334,7 +335,7 @@ function renderClubLeaders(id) {
 /**
  * The sheet a club opens: its dot and name with its city over its division, seed, record, and
  * winning percentage, then the cards of its nearest games, once the field is set its postseason,
- * then its season, its leaders, and its titles.
+ * then its season, its leaders, its titles, and, once it has moved, its history.
  * @param {string} id
  * @param {{ now?: number }} [options]
  */
@@ -345,6 +346,9 @@ export function renderTeamSheet(id, { now = Date.now() } = {}) {
     note: joinWithSeparator(listFacts(id, division)),
     body: html`${renderNearestGames(id, now)}${isInSetField(id) && renderPlayoffs(id)}
       ${renderSeason(division)}${renderClubLeaders(id)}
-      ${renderTitles(listTitles(id), html`<span class="tabular">${describeDrought(id)}</span>`)}`,
+      ${renderTitles(listTitles(id), {
+        history: TEAM_HISTORIES[id],
+        aside: html`<span class="tabular">${describeDrought(id)}</span>`,
+      })}`,
   };
 }

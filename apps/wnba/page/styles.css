@@ -2204,6 +2204,9 @@ table.standings tr.playoff-line + tr td {
 .team-titles b {
   font-weight: calc(var(--type-detail-weight) + 200);
 }
+.team-history b {
+  font-weight: calc(var(--type-detail-weight) + 100);
+}
 /* A team with no titles reads a step lighter than the seasons another team lists. */
 .team-titles-none {
   font-weight: var(--type-detail-weight);

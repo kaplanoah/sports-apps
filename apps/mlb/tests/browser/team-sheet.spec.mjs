@@ -234,7 +234,7 @@ test("a club's row in the standings opens its sheet, with its nearest games, rac
   ]);
   await expect(sheet.locator(".team-stat .team-label").first()).toHaveText("AL West");
   await expect(sheet.locator(".game-card h3")).toHaveText(["Last game", "Next game"]);
-  await expect(sheet.locator(".team-titles")).toHaveText("None yet");
+  await expect(sheet.locator(".team-titles")).toHaveText("None");
   await expect(sheet).toContainText("Since 1977");
 
   await sheet.getByRole("button", { name: "Close" }).click();
@@ -251,6 +251,28 @@ test("a club's card of a game being played draws its inning in the color of what
   const inning = page.locator("#teamSheet .game-card-now");
   await expect(inning).toHaveText("Top 6th");
   await expect(inning).toHaveCSS("color", await readColor(page, "--now"));
+});
+
+test("a club's titles are in the font its history is, whose words are lighter than the years it won", async ({
+  page,
+}) => {
+  await openApp(page);
+  await openSeasonPart(page, "Standings");
+  await page.locator('.div-grid tr[data-team="LAD"] .team-open').click();
+  const sheet = page.locator("#teamSheet");
+  await expect(sheet.locator(".team-history")).toBeVisible();
+
+  const looks = await sheet.evaluate((dialog) => {
+    const readLook = (selector) => getComputedStyle(dialog.querySelector(selector));
+    return {
+      titlesFont: readLook(".team-titles .fact:last-child > span").fontFamily,
+      historyFont: readLook(".team-history p").fontFamily,
+      words: Number(readLook(".team-history p").fontWeight),
+      year: Number(readLook(".team-history b").fontWeight),
+    };
+  });
+  expect(looks.titlesFont).toBe(looks.historyFont);
+  expect(looks.year).toBeGreaterThan(looks.words);
 });
 
 test("a club in the bracket opens its sheet", async ({ page }) => {
@@ -608,6 +630,7 @@ test("a club's leaders show under its season once its roster is read, and a tap 
     "Regular season",
     "Leaders",
     "Titles",
+    "History",
   ]);
 
   const row = leaders.locator("tr").filter({ hasText: "Tanner Scott" });

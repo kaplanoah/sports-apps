@@ -24,6 +24,7 @@ paths:
   - It opens on cards of its last game, the one it's playing, and its next, from the whole season, regular season and all (the shared `nearest-games.js`).
     - Each card opens the game's sheet.
     - The store keeps all of them with the season and reads ahead like the playoffs'.
+  - It shows its titles under its own name, and, for a team that moved, its history, which tells of those before (`page/js/team-history.js`).
   - It shows its roster under its Roster pill, beside its stats under its Team pill.
 - The roster and the player's sheet:
   - The roster (`worker/src/roster.js`, `season-averages.js`, `page/js/roster-section.js`, and `roster-view.js`):
