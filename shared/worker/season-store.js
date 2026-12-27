@@ -42,6 +42,7 @@ import {
   isStoreDocumentPath,
   isStoreName,
 } from "../page/store-path.js";
+import { createPrivateStorage } from "./private-storage.js";
 import { createPushService } from "./push.js";
 import { describeError, respondError, respondJson, respondMethodNotAllowed } from "./responses.js";
 
@@ -282,6 +283,7 @@ export function createSeasonStore(league) {
       } = {},
     ) {
       this.ctx = ctx;
+      this.privateStorage = createPrivateStorage(ctx.storage, env.STORE_KEY);
       this.identities = league.identity
         ? createIdentityDocuments(ctx.storage, league.identity, now)
         : null;
@@ -316,7 +318,11 @@ export function createSeasonStore(league) {
       this.now = now;
       this.hasAlarm = false;
       this.failures = 0;
-      this.push = createPushService({ storage: ctx.storage, now, fetchImpl: this.fetchImpl });
+      this.push = createPushService({
+        storage: this.privateStorage,
+        now,
+        fetchImpl: this.fetchImpl,
+      });
       this.reminders = createGameReminders({
         storage: ctx.storage,
         push: this.push,
@@ -368,7 +374,7 @@ export function createSeasonStore(league) {
       const rules = [...leagueRenames, ...STORE_RECORD_RENAMES];
       this.ctx.blockConcurrencyWhile(() =>
         this.identities
-          .migrateStoreIds({ target, rules, release })
+          .migrateStoreIds({ storage: this.privateStorage, target, rules, release })
           .catch((error) => console.error("The store's records kept their IDs", error)),
       );
     }

@@ -259,6 +259,8 @@ Pages link these before their own stylesheet, and theme them with the tokens the
 - `season-store.js`: the store's Durable Object, which each app's store hands its league
 - `background-job.js`: per-store jobs, saved documents, and past-season retry attempts
 - `saved-release.js`: whether state a store saved came from the release now running
+- `encryption.js`: encrypting a stored text and opening it, each tied to where it is kept
+- `private-storage.js`: a store's storage, opening the records kept encrypted under the `STORE_KEY` secret
 - `storage-batches.js`: putting and deleting more keys than a store's storage takes in one call, a batch at a time
 - `job-status.js`: run status and named feed-failure reporting
 - `upstream.js`: reading a league's feeds, how long the edge keeps live scores, and reusing a recent load

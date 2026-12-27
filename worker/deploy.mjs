@@ -21,6 +21,7 @@ import { decideDeploy, listChangedFiles } from "./deploy-scope.mjs";
 import { createGitHub } from "./github-api.mjs";
 import { isGitObjectId } from "./git-object.mjs";
 import { readDeployedMain } from "./production-coverage.mjs";
+import { createSecretText } from "./secret-text.mjs";
 import { describeHealthCheck, HEALTH_CHECK_OK, WORKER_CHECK_OK } from "./worker-results.mjs";
 
 /** @typedef {import("./worker-results.mjs").WorkerResult} WorkerResult */
@@ -116,6 +117,14 @@ export function checkRelease(
     `This checkout (${checkout} at ${local.slice(0, 7)}) isn't ${branch} as GitHub has it (${remote.slice(0, 7)}). ${howToShip}, or check out origin/${branch}, and try again.`,
   );
 }
+
+// Encrypts the records a Worker's store keeps private (shared/worker/private-storage.js). It's
+// made at random here, never printed, and kept by every upload after, so only the Worker holds it.
+const STORE_KEY = "STORE_KEY";
+
+// Every app's store keeps phones' notification addresses, and the email service's keeps reports.
+/** @param {string} worker @param {boolean} isPageless */
+const hasPrivateRecords = (worker, isPageless) => !isPageless || worker === "email";
 
 const NO_CREDENTIALS = new Set([9106, 1001]);
 
@@ -318,6 +327,19 @@ export function createDeploymentsClient({ base, name, callCloudflare }) {
 }
 
 /**
+ * The names of the secrets a Worker has. An answer that isn't a list is an error, never none.
+ * @param {{ base: string, name: string, callCloudflare: ReturnType<typeof createCloudflareCaller> }} options
+ * @returns {Promise<string[]>}
+ */
+export async function readSecretNames({ base, name, callCloudflare }) {
+  const secrets = await callCloudflare("secrets", `${base}/scripts/${name}/secrets`, {
+    method: "GET",
+  });
+  if (!Array.isArray(secrets)) throw new Error("Cloudflare didn't list the Worker's secrets.");
+  return secrets.map((secret) => secret.name);
+}
+
+/**
  * The app Workers on a channel, each with its address, where a service's health is read.
  * @param {string} channel
  * @param {string} subdomain The account's workers.dev subdomain.
@@ -436,7 +458,20 @@ export async function deploy({
     return scripts.find((stored) => stored.id === name)?.migration_tag;
   }
 
-  async function uploadWorker(migrations) {
+  // Another key would open nothing encrypted under the first, so only a Worker never deployed gets
+  // one without asking Cloudflare whether it has one.
+  async function isStoreKeyMissing(previousVersions) {
+    if (!hasPrivateRecords(worker, isPageless)) return false;
+    if (!previousVersions) return true;
+    return !(await readSecretNames({ base, name, callCloudflare })).includes(STORE_KEY);
+  }
+
+  function createStoreKeyBinding() {
+    log(`Making ${STORE_KEY} for the ${worker} Worker.`);
+    return { type: "secret_text", name: STORE_KEY, text: createSecretText() };
+  }
+
+  async function uploadWorker(migrations, newSecrets) {
     const form = new FormData();
     form.append(
       "metadata",
@@ -446,7 +481,7 @@ export async function deploy({
             main_module: "worker.mjs",
             compatibility_date: compatibilityDate,
             observability: { enabled: true, traces: { enabled: true } },
-            bindings: listBindings({ storeClass, isPageless, channel, roots }),
+            bindings: [...listBindings({ storeClass, isPageless, channel, roots }), ...newSecrets],
             keep_bindings: ["secret_text"],
             ...(commit && {
               annotations: { "workers/message": commit, "workers/tag": commit.slice(0, 7) },
@@ -605,7 +640,8 @@ export async function deploy({
     return null;
   }
   const migrations = storeClass && listPendingMigrations(await readMigrationTag(), storeClass);
-  await uploadWorker(migrations);
+  const newSecrets = (await isStoreKeyMissing(previousVersions)) ? [createStoreKeyBinding()] : [];
+  await uploadWorker(migrations, newSecrets);
   await setWorkersDevRoute(previousVersions);
   const deployed = isPageless ? name : formatWorkerUrl(name, subdomain);
   if (isPageless) {

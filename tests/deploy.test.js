@@ -20,7 +20,7 @@ async function loadDeployModule() {
   const module = await import("../worker/deploy.mjs");
   return {
     ...module,
-    /** @param {import("../worker/deploy.mjs").WorkerDeploymentOptions} options */
+    /** @param {import("../worker/deploy.mjs").WorkerDeploymentOptions & import("../worker/deploy.mjs").ServiceDeploymentOptions} options */
     deploy: (options) =>
       module.deploy({ checkPage: async () => ({ status: "drawn" }), ...options }),
   };
@@ -325,7 +325,7 @@ test("deployRelease reports each Worker it checked, each service that answered, 
 });
 
 /**
- * @param {{ refuse?: string, isNew?: boolean, answerWorker?: () => Response, refuseRollback?: boolean, migrationTag?: string, liveCommit?: string }} [options]
+ * @param {{ refuse?: string, isNew?: boolean, answerWorker?: () => Response, refuseRollback?: boolean, migrationTag?: string, liveCommit?: string, secrets?: object[] }} [options]
  */
 function createFakeCloudflare({
   refuse,
@@ -334,6 +334,7 @@ function createFakeCloudflare({
   refuseRollback = false,
   migrationTag,
   liveCommit,
+  secrets = [{ name: "STORE_KEY", type: "secret_text" }],
 } = {}) {
   const calls = [];
   const fetchImpl = async (url, init) => {
@@ -366,6 +367,7 @@ function createFakeCloudflare({
     let result = {};
     if (url.endsWith("/workers/scripts"))
       result = isNew ? [] : [{ id: "mlb-app", migration_tag: migrationTag }];
+    if (url.endsWith("/secrets")) result = secrets;
     if (isDeployments && init.method === "GET") result = { deployments: LIVE_DEPLOYMENTS };
     if (url.endsWith("/versions/v-live"))
       result = { id: "v-live", annotations: liveCommit ? { "workers/message": liveCommit } : {} };
@@ -463,7 +465,7 @@ test("a beta deploy uploads to the beta Worker, with the same bindings", async (
   const metadata = JSON.parse(await upload.init.body.get("metadata").text());
   assert.deepEqual(
     metadata.bindings.map((binding) => binding.name),
-    ["STORE", "ACCESS_LIMIT", "ACCOUNTS", "CLAUDE", "EMAIL"],
+    ["STORE", "ACCESS_LIMIT", "ACCOUNTS", "CLAUDE", "EMAIL", "STORE_KEY"],
   );
   assert.deepEqual(metadata.bindings[2], {
     type: "service",
@@ -490,6 +492,7 @@ test("upload, route, and the Worker URL", async () => {
     "GET /accounts/acct123/workers/scripts/mlb-app/deployments",
     "GET /accounts/acct123/workers/scripts/mlb-app/versions/v-live",
     "GET /accounts/acct123/workers/scripts",
+    "GET /accounts/acct123/workers/scripts/mlb-app/secrets",
     "PUT /accounts/acct123/workers/scripts/mlb-app",
     "POST /accounts/acct123/workers/scripts/mlb-app/subdomain",
     `GET ${ROBOTS_URL}`,
@@ -498,7 +501,7 @@ test("upload, route, and the Worker URL", async () => {
   const apiCalls = cloudflare.calls.filter((request) => request.url.startsWith(API));
   assert.ok(apiCalls.every((request) => request.init.signal instanceof AbortSignal));
 
-  const form = cloudflare.calls[3].init.body;
+  const form = cloudflare.calls[4].init.body;
   const metadata = JSON.parse(await form.get("metadata").text());
   assert.deepEqual(metadata, {
     main_module: "worker.mjs",
@@ -524,10 +527,64 @@ test("upload, route, and the Worker URL", async () => {
   const file = form.get("worker.mjs");
   assert.equal(file.type, "application/javascript+module");
   assert.equal(await file.text(), "export default {}");
-  assert.deepEqual(JSON.parse(cloudflare.calls[4].init.body), {
+  assert.deepEqual(JSON.parse(cloudflare.calls[5].init.body), {
     enabled: true,
     previews_enabled: false,
   });
+});
+
+/** @param {{ isNew?: boolean, secrets?: object[] }} cloudflareState @param {string} [worker] */
+async function deployForStoreKey(cloudflareState, worker = "mlb") {
+  const { deploy } = await loadDeployModule();
+  const cloudflare = createFakeCloudflare(cloudflareState);
+  const lines = [];
+  await deploy({
+    worker,
+    fetchImpl: cloudflare.fetchImpl,
+    env: ENV,
+    script: "export default {}",
+    commit: NEW_COMMIT,
+    log: (line) => lines.push(line),
+    pause: skipPause,
+    deferServiceCheck: () => {},
+  });
+  const upload = cloudflare.calls.find((call) => call.init.method === "PUT");
+  const metadata = JSON.parse(await upload.init.body.get("metadata").text());
+  assert.deepEqual(metadata.keep_bindings, ["secret_text"]);
+  return { key: metadata.bindings.find(({ name }) => name === "STORE_KEY"), lines };
+}
+
+test("a Worker whose store keeps private records gets its own random key once, never logged", async () => {
+  const made = [];
+  for (const worker of ["mlb", "wnba", "email"])
+    for (const state of [{ isNew: true }, { secrets: [] }]) {
+      const { key, lines } = await deployForStoreKey(state, worker);
+      assert.equal(key.type, "secret_text");
+      assert.equal(Buffer.from(key.text, "base64url").length, 32);
+      assert.ok(!lines.some((line) => line.includes(key.text)));
+      made.push(key.text);
+    }
+  assert.equal(new Set(made).size, made.length);
+  assert.equal((await deployForStoreKey({})).key, undefined, "a key it has is kept");
+  assert.equal((await deployForStoreKey({ secrets: [] }, "accounts")).key, undefined);
+});
+
+test("a deploy that can't tell whether a live Worker has its key uploads nothing", async () => {
+  const { deploy } = await loadDeployModule();
+  for (const answer of [
+    () => new Response(null, { status: 404 }),
+    () => new Response("not JSON"),
+    () => Response.json({ success: true }),
+  ]) {
+    const cloudflare = createFakeCloudflare();
+    const fetchImpl = async (url, init) =>
+      url.endsWith("/secrets") ? answer() : cloudflare.fetchImpl(url, init);
+    await assert.rejects(
+      deploy({ worker: "mlb", fetchImpl, env: ENV, script: "", log: () => {}, pause: skipPause }),
+      /secrets/,
+    );
+    assert.ok(!cloudflare.calls.some((call) => call.init.method === "PUT"));
+  }
 });
 
 test("nothing is uploaded when nothing the Worker runs changed since the live version", async () => {
@@ -614,7 +671,7 @@ test("a migration already applied isn't sent again", async () => {
     log: () => {},
     pause: skipPause,
   });
-  const metadata = JSON.parse(await cloudflare.calls[3].init.body.get("metadata").text());
+  const metadata = JSON.parse(await cloudflare.calls[4].init.body.get("metadata").text());
   assert.equal(metadata.migrations, undefined);
 });
 

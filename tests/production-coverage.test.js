@@ -57,6 +57,7 @@ function createReleaseFixture(
       result = { annotations: { "workers/message": live.get(name) } };
     if (url.pathname.endsWith("/workers/scripts"))
       result = WORKERS.map((worker) => ({ id: `${worker}-app`, migration_tag: "v1" }));
+    if (url.pathname.endsWith("/secrets")) result = [{ name: "STORE_KEY" }];
     if (options.method === "PUT") {
       assert.ok(options.body instanceof FormData);
       const metadata = JSON.parse(await options.body.get("metadata").text());

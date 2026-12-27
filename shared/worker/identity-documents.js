@@ -434,12 +434,13 @@ export function createIdentityDocuments(storage, policy, now = Date.now) {
 
   /**
    * @param {object} move
+   * @param {any} move.storage the store's storage, opening the records kept encrypted
    * @param {"vendor" | "internal"} move.target
    * @param {import("./identity-migration.js").StoreRecordRename[]} move.rules
    * @param {string | null} move.release the commit the Worker was built from
    */
-  const moveStoreIds = ({ target, rules, release }) =>
-    migrateStoreIds(storage, {
+  const moveStoreIds = ({ storage: openedStorage, target, rules, release }) =>
+    migrateStoreIds(openedStorage, {
       league: policy.league,
       vendor: policy.vendor,
       formerVendors: policy.formerVendors ?? [],

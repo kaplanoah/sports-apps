@@ -1,4 +1,5 @@
 import assert from "node:assert/strict";
+import { randomBytes } from "node:crypto";
 import { STORAGE_BATCH_KEYS } from "../../../shared/worker/storage-batches.js";
 import { EmailOutbox } from "../worker/src/outbox.js";
 
@@ -60,6 +61,7 @@ export function createTestOutbox(submission) {
     CONTACT_FROM: "reports@example.com",
     CONTACT_TO: "owner@example.com",
     CONTACT_MAIL_KEY: "key",
+    STORE_KEY: randomBytes(32).toString("base64url"),
   };
   const options = {
     now: () => clock.now,

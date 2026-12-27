@@ -1,5 +1,6 @@
 import { respondJson } from "../../../../shared/worker/responses.js";
 import { hashTextInFull } from "../../../../shared/worker/hash-text.js";
+import { createPrivateStorage } from "../../../../shared/worker/private-storage.js";
 import { deleteInBatches } from "../../../../shared/worker/storage-batches.js";
 import { readContactDelivery, sendContactMail } from "./mail.js";
 
@@ -26,7 +27,7 @@ export class EmailOutbox {
   /** @param {any} ctx @param {any} env @param {{ now?: () => number, fetchImpl?: typeof fetch }} [options] */
   constructor(ctx, env, { now = Date.now, fetchImpl = fetch } = {}) {
     this.ctx = ctx;
-    this.storage = ctx.storage;
+    this.storage = createPrivateStorage(ctx.storage, env.STORE_KEY);
     this.env = env;
     this.now = now;
     this.fetchImpl = fetchImpl;
