@@ -249,15 +249,10 @@ test("MLB failed-source recovery retains its compatibility epoch", async () => {
   assert.equal((await recovered.identities.readStatus()).checks.verified, true);
 });
 
-test("MLB replay respects retained allowance and pacing without switching IDs or saved targets", async () => {
+test("MLB replay respects retained allowance and pacing without switching IDs or saved targets", async (testContext) => {
   const context = createDurableObjectContext();
   let now = 2 * 86_400_000;
-  let moves = 0;
-  const block = context.ctx.blockConcurrencyWhile;
-  context.ctx.blockConcurrencyWhile = (callback) => {
-    moves += 1;
-    return block(callback);
-  };
+  const moveStoreIds = testContext.mock.method(SeasonStore.prototype, "moveStoreIds");
   const options = { ...OPTIONS, now: () => now };
   const rotation = createRotation(LONG_ROTATION);
   const targets = { games: [{ id: "example-game", season: 2026 }], verifiedAt: 1234 };
@@ -296,7 +291,7 @@ test("MLB replay respects retained allowance and pacing without switching IDs or
   assert.ok(context.stored.get(IDENTITY_WORK_KEY).used <= PACE.perDay);
   assert.equal(context.stored.get(nameIdentityModeKey("mlb")), "vendor");
   assert.equal(context.stored.has(IDENTITY_MIGRATION_KEY), false);
-  assert.equal(moves, 0);
+  assert.equal(moveStoreIds.mock.callCount(), 0);
   assert.deepEqual(await store.docs.read(KEY), rotation);
   assert.deepEqual(context.stored.get("push:reminder-games"), targets);
 });

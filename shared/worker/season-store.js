@@ -43,7 +43,7 @@ import {
   isStoreName,
 } from "../page/store-path.js";
 import { createPrivateStorage } from "./private-storage.js";
-import { createPushService } from "./push.js";
+import { PUSH_PRIVATE_PREFIXES, createPushService } from "./push.js";
 import { describeError, respondError, respondJson, respondMethodNotAllowed } from "./responses.js";
 
 // An app's saved data, kept in one Durable Object so every device reads the latest write.
@@ -289,12 +289,11 @@ export function createSeasonStore(league) {
       } = {},
     ) {
       this.ctx = ctx;
-      this.privateStorage = createPrivateStorage(ctx.storage, env.STORE_KEY);
+      this.privateStorage = createPrivateStorage(ctx.storage, env.STORE_KEY, PUSH_PRIVATE_PREFIXES);
       this.identities = league.identity
         ? createIdentityDocuments(ctx.storage, league.identity, now)
         : null;
-      const storeIdMode = league.identity?.storeIdMode;
-      if (this.identities && storeIdMode) this.moveStoreIds(storeIdMode, league.recordRenames);
+      ctx.blockConcurrencyWhile(() => this.prepareRecords());
       this.recordIds = this.identities?.recordIds ?? LEAGUE_RECORD_IDS;
       this.env = env;
       this.requestCount = 0;
@@ -370,6 +369,20 @@ export function createSeasonStore(league) {
       });
     }
 
+    // One step at a time, since both write the records that name a device.
+    async prepareRecords() {
+      await this.encryptDevices();
+      const storeIdMode = league.identity?.storeIdMode;
+      if (storeIdMode) await this.moveStoreIds(storeIdMode, league.recordRenames);
+    }
+
+    /** Encrypts what an earlier release stored of each device. */
+    encryptDevices() {
+      return this.privateStorage
+        .encryptStoredRecords()
+        .catch((error) => console.error("The stored devices weren't encrypted", error));
+    }
+
     /**
      * Moves the store's records to the league's ID mode before any event reaches the store, so
      * no write names or registers a record under one mode and publishes it under the other. A
@@ -379,11 +392,9 @@ export function createSeasonStore(league) {
      */
     moveStoreIds(target, leagueRenames = []) {
       const rules = [...leagueRenames, ...STORE_RECORD_RENAMES];
-      this.ctx.blockConcurrencyWhile(() =>
-        this.identities
-          .migrateStoreIds({ storage: this.privateStorage, target, rules, release })
-          .catch((error) => console.error("The store's records kept their IDs", error)),
-      );
+      return this.identities
+        .migrateStoreIds({ storage: this.privateStorage, target, rules, release })
+        .catch((error) => console.error("The store's records kept their IDs", error));
     }
 
     async fetch(request) {
@@ -710,11 +721,14 @@ export function createSeasonStore(league) {
         await this.noteEvidenceWriter();
         const seasonDueAt = await this.updateSeasonWhenDue(now);
         await this.noteEvidenceWriter();
-        await this.reminders.checkDue();
+        await this.runReminders(() => this.reminders.checkDue());
         const jobDueTimes = await this.startDueJobs(now);
         this.startHistory(requestsBefore, generation);
         const updatedSeasonAt = (await this.ctx.storage.get(SCHEDULE_KEY))?.dueAt ?? seasonDueAt;
-        const reminderAt = await this.reminders.findNextDeadline();
+        const reminderAt = await this.runReminders(
+          () => this.reminders.findNextDeadline(),
+          this.now() + RETRY_MS.at(-1),
+        );
         nextAt = Math.min(
           updatedSeasonAt,
           ...jobDueTimes,
@@ -734,6 +748,21 @@ export function createSeasonStore(league) {
       const updatedBy = (await this.ctx.storage.get(SCHEDULE_KEY))?.release ?? null;
       await this.identities.noteEvidenceWriter(updatedBy, release);
       this.hasNotedEvidenceWriter = updatedBy === release;
+    }
+
+    // The season keeps updating while the store can't read its devices.
+    /**
+     * @template Result
+     * @param {() => Promise<Result>} work
+     * @param {Result} [fallback] what to answer when it fails
+     */
+    async runReminders(work, fallback) {
+      try {
+        return await work();
+      } catch (error) {
+        console.error(`The game reminders failed: ${describeError(error)}`);
+        return fallback;
+      }
     }
 
     async armReminderAlarm() {
@@ -997,7 +1026,9 @@ export function createSeasonStore(league) {
       // The next update's `before` holds what this one saved, so notifying can't wait on the status.
       await this.notifyUpdates(before, snapshot);
       if (league.listReminderGames)
-        await this.reminders.saveGames(league.listReminderGames(snapshot), verify);
+        await this.runReminders(() =>
+          this.reminders.saveGames(league.listReminderGames(snapshot), verify),
+        );
       await this.saveStatus(league.describeSnapshotStatus(snapshot));
       return { snapshot, delay: this.chooseNextPollDelay(snapshot) };
     }

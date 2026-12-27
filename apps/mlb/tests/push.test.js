@@ -6,14 +6,15 @@ import worker from "../worker/src/index.js";
 import { nameInjuriesRequest } from "../worker/src/injuries.js";
 import { NEWS_FEEDS } from "../worker/src/news-feeds.js";
 import { SeasonStore } from "../worker/src/store.js";
-import { createPushService } from "../../../shared/worker/push.js";
+import { createPrivateStorage } from "../../../shared/worker/private-storage.js";
+import { PUSH_PRIVATE_PREFIXES, createPushService } from "../../../shared/worker/push.js";
 import { decodeBase64Url } from "../../../shared/worker/web-push.js";
 import {
   createDurableObjectContext,
   fireNextAlarm,
 } from "../../../tests/durable-object-context.js";
 import { createBrowserKeys, readPushMessage } from "../../../tests/push-reader.js";
-import { STORE_ENV, encryptRecord } from "../../../tests/store-key.js";
+import { STORE_ENV } from "../../../tests/store-key.js";
 
 const APP_KEY = "k3y";
 const ORIGIN = "https://mlb-app.example.workers.dev";
@@ -78,6 +79,9 @@ async function subscribe(env, endpoint = ENDPOINT) {
   return { response, keys };
 }
 
+const openStorage = ({ ctx }) =>
+  createPrivateStorage(ctx.storage, STORE_ENV.STORE_KEY, PUSH_PRIVATE_PREFIXES);
+
 const listSubscriptions = (context) =>
   [...context.stored.keys()].filter((key) => key.startsWith("push:subscription:"));
 
@@ -87,7 +91,9 @@ test("the signing key is made once, and its public half is the page's to use", a
   const second = await (await requestApp(env, "/push/key")).json();
   assert.equal(first.publicKey, second.publicKey);
   assert.equal(decodeBase64Url(first.publicKey).length, 65);
-  assert.ok(context.stored.get("push:signing-key").d, "the private key is kept");
+  const { d } = await openStorage(context).get("push:signing-key");
+  assert.ok(d, "the private key is kept");
+  assert.deepEqual(Object.keys(context.stored.get("push:signing-key")), ["encrypted"]);
 });
 
 test("a subscription is saved, and only for a real push service", async () => {
@@ -95,8 +101,10 @@ test("a subscription is saved, and only for a real push service", async () => {
   const { response } = await subscribe(env);
   assert.equal(response.status, 204);
   const [key] = listSubscriptions(context);
-  assert.equal(context.stored.get(key).endpoint, ENDPOINT);
-  assert.equal(context.stored.get(key).subject, ORIGIN);
+  const saved = await openStorage(context).get(key);
+  assert.equal(saved.endpoint, ENDPOINT);
+  assert.equal(saved.subject, ORIGIN);
+  assert.deepEqual(Object.keys(context.stored.get(key)), ["encrypted"]);
 
   const elsewhere = await subscribe(env, "https://example.com/push");
   assert.equal(elsewhere.response.status, 400);
@@ -141,18 +149,6 @@ test("a test goes to that device, and a gone device is retired", async () => {
     body: { endpoint: ENDPOINT },
   });
   assert.equal(unknown.status, 404);
-});
-
-test("a device and signing key stored encrypted still get notifications", async () => {
-  const { env, context, harness } = createPushStore();
-  const { keys } = await subscribe(env);
-  const { publicKey } = await (await requestApp(env, "/push/key")).json();
-  for (const key of ["push:signing-key", ...listSubscriptions(context)])
-    context.stored.set(key, encryptRecord(key, context.stored.get(key)));
-  assert.equal((await (await requestApp(env, "/push/key")).json()).publicKey, publicKey);
-  assert.equal((await sendTest(env)).status, 204);
-  const message = await readPushMessage(harness.pushes[0].init.body, keys);
-  assert.equal(message.title, "Notifications are on");
 });
 
 /** @param {object} env */

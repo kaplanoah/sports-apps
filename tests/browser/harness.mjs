@@ -1,6 +1,7 @@
 import { test as base, expect } from "@playwright/test";
 import { escapePattern } from "../../shared/page/escape-pattern.js";
 import { createDurableObjectContext } from "../durable-object-context.js";
+import { STORE_ENV } from "../store-key.js";
 import { listStrayPeriods } from "./stray-periods.mjs";
 
 /** @type {import("@playwright/test").Fixtures<{ pageErrors: string[] }, {}, import("@playwright/test").PlaywrightTestArgs>} */
@@ -82,20 +83,16 @@ export function createTestStore(
   // The page's sockets the store accepts next, in the order the page opened them.
   const arriving = [];
   let acceptedCount = 0;
-  const store = new SeasonStore(
-    context.ctx,
-    {},
-    {
-      createLoadSnapshot: () => loadSnapshot,
-      now: () => clock.now,
-      fetchImpl,
-      openSocket: (ctx) => {
-        const socket = arriving.shift();
-        ctx.acceptWebSocket(socket);
-        return { socket, response: new Response(null) };
-      },
+  const store = new SeasonStore(context.ctx, STORE_ENV, {
+    createLoadSnapshot: () => loadSnapshot,
+    now: () => clock.now,
+    fetchImpl,
+    openSocket: (ctx) => {
+      const socket = arriving.shift();
+      ctx.acceptWebSocket(socket);
+      return { socket, response: new Response(null) };
     },
-  );
+  });
   // The store's next update runs when its alarm comes due, so firing it moves the clock there.
   const fireAlarm = async () => {
     clock.now = Math.max(clock.now, (await context.ctx.storage.getAlarm()) ?? clock.now);

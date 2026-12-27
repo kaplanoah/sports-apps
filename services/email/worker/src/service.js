@@ -7,6 +7,7 @@ function isConfigured(env) {
   return (
     typeof env.CONTACT_MAIL_KEY === "string" &&
     !!env.CONTACT_MAIL_KEY.trim() &&
+    !!env.STORE_KEY &&
     isContactEmail(env.CONTACT_FROM) &&
     isContactEmail(env.CONTACT_TO) &&
     !!env.STORE

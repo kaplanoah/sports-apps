@@ -13,6 +13,7 @@ import { createClaudeService } from "../services/claude/worker/src/service.js";
 import { identityPolicy as wnbaIdentityPolicy } from "../apps/wnba/worker/src/identity-policy.js";
 import { IDENTITY_MIGRATION_KEY, nameIdentityModeKey } from "../shared/worker/identity.js";
 import { keep } from "../shared/worker/identity-migration.js";
+import { PUSH_PRIVATE_PREFIXES } from "../shared/worker/push.js";
 import { createPrivateStorage } from "../shared/worker/private-storage.js";
 import { LEAGUE } from "./league-store.js";
 import { STORE_ENV, encryptRecord } from "./store-key.js";
@@ -174,17 +175,73 @@ test("a store moves its records to its league's ID mode, by its league's renames
   });
 });
 
-test("a store that moves its records moves what an encrypted device names too", async () => {
-  const key = "push:subscription:device";
-  const device = { endpoint: "https://push.example.com/device" };
-  const receipts = { reminderReceipts: { g_5f2a9c41d07e: NOW } };
-  const { context } = await createMovingStore("vendor", {
-    stored: { [key]: encryptRecord(key, { ...device, ...receipts }) },
-    env: STORE_ENV,
+for (const isEncrypted of [false, true])
+  test(`a store that moves its records moves what ${isEncrypted ? "an encrypted" : "a plain"} device names too`, async () => {
+    const key = "push:subscription:device";
+    const device = { endpoint: "https://push.example.com/device" };
+    const record = { ...device, reminderReceipts: { g_5f2a9c41d07e: NOW } };
+    const { context } = await createMovingStore("vendor", {
+      stored: { [key]: isEncrypted ? encryptRecord(key, record) : record },
+      env: STORE_ENV,
+    });
+    assert.equal(context.stored.get(nameIdentityModeKey("wnba")), "vendor");
+    const storage = createPrivateStorage(
+      context.ctx.storage,
+      STORE_ENV.STORE_KEY,
+      PUSH_PRIVATE_PREFIXES,
+    );
+    assert.ok(context.stored.get(key).encrypted);
+    assert.deepEqual(await storage.get(key), { ...device, reminderReceipts: {} });
   });
-  assert.equal(context.stored.get(nameIdentityModeKey("wnba")), "vendor");
-  const storage = createPrivateStorage(context.ctx.storage, STORE_ENV.STORE_KEY);
-  assert.deepEqual(await storage.get(key), { ...device, reminderReceipts: {} });
+
+test("a store encrypts the devices and signing key an earlier release stored, and leaves the rest", async () => {
+  const records = {
+    "push:subscription:device": { endpoint: "https://push.example.com/device" },
+    "push:retired:old": { endpoint: "https://push.example.com/old" },
+    "push:signing-key": { d: "private" },
+  };
+  const facts = { games: [], verifiedAt: null };
+  const stored = { ...records, "push:reminder-games": facts };
+  const { context } = await createMovingStore(undefined, { stored, env: STORE_ENV });
+  const storage = createPrivateStorage(
+    context.ctx.storage,
+    STORE_ENV.STORE_KEY,
+    PUSH_PRIVATE_PREFIXES,
+  );
+  for (const [key, record] of Object.entries(records)) {
+    assert.deepEqual(Object.keys(context.stored.get(key)), ["encrypted"], key);
+    assert.deepEqual(await storage.get(key), record);
+  }
+  assert.deepEqual(context.stored.get("push:reminder-games"), facts);
+});
+
+test("a store that can't open its devices still updates its season, status, and jobs on time", async (context) => {
+  context.mock.method(console, "error", () => {});
+  let runs = 0;
+  const pollDelay = 3 * 60 * 60_000;
+  const Store = createSeasonStore({
+    ...QUIET_LEAGUE,
+    loadCurrentSnapshot: async () => ({ season: 2026 }),
+    listReminderGames: () => [],
+    choosePollDelay: () => pollDelay,
+    backgroundJobs: {
+      details: {
+        chooseDelay: () => 2 * pollDelay,
+        async updateStore() {
+          runs += 1;
+        },
+      },
+    },
+  });
+  const { ctx, stored } = createDurableObjectContext();
+  const otherKey = "push:subscription:other";
+  stored.set("push:subscription:device", encryptRecord(otherKey, { endpoint: "" }));
+  const store = new Store(ctx, STORE_ENV, { now: () => NOW });
+  await store.alarm();
+  await Promise.all(store.jobRuns.values());
+  assert.equal(runs, 1);
+  assert.equal((await store.docs.read("live/status")).error, "");
+  assert.equal(await ctx.storage.getAlarm(), NOW + 10 * 60_000);
 });
 
 test("a store on a new release moves its records at once, past the refusal an earlier release saved", async () => {
@@ -207,7 +264,7 @@ test("a store on a new release moves its records at once, past the refusal an ea
 
 test("a store whose league names no ID mode to move to leaves its records as they are", async () => {
   const { context, store } = await createMovingStore(undefined);
-  assert.equal(context.blocked.length, 0);
+  assert.equal(context.blocked.length, 1);
   assert.equal(context.stored.get(nameIdentityModeKey("wnba")), "internal");
   assert.equal((await store.identities.readStatus()).migration, null);
 });
@@ -1339,7 +1396,7 @@ test("a saved reminder wakes a sleeping store before the three-hour season poll,
       return new Response(null, { status: 201 });
     },
   };
-  let store = new SeasonStore(context.ctx, {}, options);
+  let store = new SeasonStore(context.ctx, STORE_ENV, options);
   const { createBrowserKeys } = await import("./push-reader.js");
   const keys = await createBrowserKeys();
   const response = await store.fetch(
@@ -1356,7 +1413,7 @@ test("a saved reminder wakes a sleeping store before the three-hour season poll,
   await store.alarm();
   assert.deepEqual(reads, [false]);
   assert.equal(await context.ctx.storage.getAlarm(), game.start - 60 * 60_000 - 30_000);
-  store = new SeasonStore(context.ctx, {}, options);
+  store = new SeasonStore(context.ctx, STORE_ENV, options);
   await fireNextAlarm(store, context, clock);
   assert.deepEqual(reads, [false, true]);
   assert.equal(sends.length, 0);
@@ -1383,17 +1440,13 @@ test("a reminder verification that discovers an update still delivers existing a
       after > before ? [{ title: "Final", tag: `final:${after}` }] : [],
     listReminderGames: () => [],
   });
-  const store = new SeasonStore(
-    context.ctx,
-    {},
-    {
-      now: () => NOW,
-      fetchImpl: async (url, init) => {
-        sent.push(init);
-        return new Response(null, { status: 201 });
-      },
+  const store = new SeasonStore(context.ctx, STORE_ENV, {
+    now: () => NOW,
+    fetchImpl: async (url, init) => {
+      sent.push(init);
+      return new Response(null, { status: 201 });
     },
-  );
+  });
   const { createBrowserKeys } = await import("./push-reader.js");
   const keys = await createBrowserKeys();
   await store.fetch(
@@ -1490,17 +1543,13 @@ for (const failure of ["read", "write"]) {
       },
       listReminderGames: () => [game],
     });
-    const store = new SeasonStore(
-      context.ctx,
-      {},
-      {
-        now: () => clock.now,
-        fetchImpl: async (url, init) => {
-          sent.push(init);
-          return new Response(null, { status: 201 });
-        },
+    const store = new SeasonStore(context.ctx, STORE_ENV, {
+      now: () => clock.now,
+      fetchImpl: async (url, init) => {
+        sent.push(init);
+        return new Response(null, { status: 201 });
       },
-    );
+    });
     const { createBrowserKeys } = await import("./push-reader.js");
     const keys = await createBrowserKeys();
     await store.fetch(
@@ -1543,7 +1592,7 @@ test("enabling reminders and changing their lead brings an existing three-hour a
     listReminderGames: (snapshot) => snapshot.games,
     choosePollDelay: () => 3 * 60 * 60_000,
   });
-  const store = new SeasonStore(context.ctx, {}, { now: () => NOW });
+  const store = new SeasonStore(context.ctx, STORE_ENV, { now: () => NOW });
   const { createBrowserKeys } = await import("./push-reader.js");
   const device = { endpoint: "https://web.push.apple.com/enable", keys: await createBrowserKeys() };
   const request = (path, method, body) =>
@@ -1571,11 +1620,10 @@ test("enabling reminders and changing their lead brings an existing three-hour a
 test("reading preferences and sending a test push do not replan device reminders", async () => {
   const context = createDurableObjectContext();
   const SeasonStore = createSeasonStore(QUIET_LEAGUE);
-  const store = new SeasonStore(
-    context.ctx,
-    {},
-    { now: () => NOW, fetchImpl: async () => new Response(null, { status: 201 }) },
-  );
+  const store = new SeasonStore(context.ctx, STORE_ENV, {
+    now: () => NOW,
+    fetchImpl: async () => new Response(null, { status: 201 }),
+  });
   const { createBrowserKeys } = await import("./push-reader.js");
   const device = { endpoint: "https://web.push.apple.com/read", keys: await createBrowserKeys() };
   await store.fetch(

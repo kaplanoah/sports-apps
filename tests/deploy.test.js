@@ -370,7 +370,10 @@ function createFakeCloudflare({
     if (url.endsWith("/secrets")) result = secrets;
     if (isDeployments && init.method === "GET") result = { deployments: LIVE_DEPLOYMENTS };
     if (url.endsWith("/versions/v-live"))
-      result = { id: "v-live", annotations: liveCommit ? { "workers/message": liveCommit } : {} };
+      result = {
+        id: "v-live",
+        annotations: liveCommit ? { "workers/message": liveCommit } : {},
+      };
     return new Response(JSON.stringify({ success: true, result }));
   };
   return { fetchImpl, calls };
@@ -533,7 +536,7 @@ test("upload, route, and the Worker URL", async () => {
   });
 });
 
-/** @param {{ isNew?: boolean, secrets?: object[] }} cloudflareState @param {string} [worker] */
+/** @param {{ isNew?: boolean, secrets?: object[], liveCommit?: string }} cloudflareState @param {string} [worker] */
 async function deployForStoreKey(cloudflareState, worker = "mlb") {
   const { deploy } = await loadDeployModule();
   const cloudflare = createFakeCloudflare(cloudflareState);
@@ -546,6 +549,8 @@ async function deployForStoreKey(cloudflareState, worker = "mlb") {
     commit: NEW_COMMIT,
     log: (line) => lines.push(line),
     pause: skipPause,
+    findChanges: () => null,
+    isEarlier: () => false,
     deferServiceCheck: () => {},
   });
   const upload = cloudflare.calls.find((call) => call.init.method === "PUT");
@@ -554,10 +559,14 @@ async function deployForStoreKey(cloudflareState, worker = "mlb") {
   return { key: metadata.bindings.find(({ name }) => name === "STORE_KEY"), lines };
 }
 
-test("a Worker whose store keeps private records gets its own random key once, never logged", async () => {
+test("a Worker with no store yet, whose store will keep private records, gets its own random key once, never logged", async () => {
   const made = [];
   for (const worker of ["mlb", "wnba", "email"])
-    for (const state of [{ isNew: true }, { secrets: [] }]) {
+    for (const state of [
+      { isNew: true },
+      { secrets: [] },
+      { secrets: [], liveCommit: LIVE_COMMIT },
+    ]) {
       const { key, lines } = await deployForStoreKey(state, worker);
       assert.equal(key.type, "secret_text");
       assert.equal(Buffer.from(key.text, "base64url").length, 32);
@@ -567,6 +576,25 @@ test("a Worker whose store keeps private records gets its own random key once, n
   assert.equal(new Set(made).size, made.length);
   assert.equal((await deployForStoreKey({})).key, undefined, "a key it has is kept");
   assert.equal((await deployForStoreKey({ secrets: [] }, "accounts")).key, undefined);
+});
+
+test("a Worker with a store but no key gets no other, and nothing is uploaded", async () => {
+  const { deploy } = await loadDeployModule();
+  for (const liveCommit of [LIVE_COMMIT, undefined]) {
+    const cloudflare = createFakeCloudflare({ secrets: [], migrationTag: "v1", liveCommit });
+    const deploying = deploy({
+      worker: "mlb",
+      fetchImpl: cloudflare.fetchImpl,
+      env: ENV,
+      script: "",
+      findChanges: () => null,
+      isEarlier: () => false,
+      log: () => {},
+      pause: skipPause,
+    });
+    await assert.rejects(deploying, /has a store but no STORE_KEY/);
+    assert.ok(!cloudflare.calls.some((call) => call.init.method === "PUT"));
+  }
 });
 
 test("a deploy that can't tell whether a live Worker has its key uploads nothing", async () => {

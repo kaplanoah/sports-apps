@@ -138,7 +138,7 @@ test("the service revalidates input, strips supplied routing fields, and refuses
 });
 
 test("missing configuration and storage failures refuse acceptance and expose no private error", async () => {
-  for (const name of ["CONTACT_FROM", "CONTACT_TO", "CONTACT_MAIL_KEY", "STORE"]) {
+  for (const name of ["CONTACT_FROM", "CONTACT_TO", "CONTACT_MAIL_KEY", "STORE", "STORE_KEY"]) {
     const { env } = createService();
     delete env[name];
     const service = createEmailService(env);
