@@ -146,9 +146,9 @@ export const keepFailedTests = (tests) => tests.filter(({ failures }) => failure
 export const listTestRuns = (reports) => countTestRuns(listReportsTests(reports));
 
 /**
- * Each test that failed in any of its runs across the reports, the most failed first. A retried run where some test failed every try
- * names none: its change broke that test, and likely the ones a retry passed too, and the nightly
- * run still finds any that only fail some of the time.
+ * Each test that failed in any of its runs across the reports, the most failed first. A retried
+ * run where some test failed every try names none: its change broke that test, and likely the ones
+ * a retry passed too, and the nightly run still finds any that only fail some of the time.
  * @param {any[]} reports Playwright JSON reports
  * @param {{ isRetried?: boolean }} [options] whether the run retried a failed test
  * @returns {TestRuns[]}

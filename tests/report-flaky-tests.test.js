@@ -387,14 +387,27 @@ test("a run with no failures keeps the issue open while a row is under a week ol
   assert.equal(github.written[0].body.state, undefined);
 });
 
-test("lists of failed tests add up each test's runs and failures, the most failed first", () => {
+test("lists of test runs add up each test's runs and failures, a test that never failed too, the most failed first", () => {
+  const passing = {
+    name: "[wnba] page.spec.mjs:90 > a test that passed",
+    runs: 4,
+    failures: 0,
+    message: "",
+  };
   const once = { name: AT_REST, runs: 10, failures: 1, message: "Error: first" };
   const again = { name: AT_REST, runs: 3, failures: 2, message: "Error: second" };
   const other = { name: LAST_DRAWN, runs: 10, failures: 2, message: "" };
-  assert.deepEqual(mergeTestRuns([[once, other], [again]]), [
-    { name: AT_REST, runs: 13, failures: 3, message: "Error: first" },
-    other,
-  ]);
+  assert.deepEqual(
+    mergeTestRuns([
+      [once, other, passing],
+      [again, passing],
+    ]),
+    [
+      { name: AT_REST, runs: 13, failures: 3, message: "Error: first" },
+      other,
+      { ...passing, runs: 8 },
+    ],
+  );
 });
 
 test("a test new to the table starts the fix routine through its API trigger, naming the test", async () => {
