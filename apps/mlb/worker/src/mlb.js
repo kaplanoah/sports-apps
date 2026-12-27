@@ -23,8 +23,7 @@ export const isCalendarDay = (value) =>
 export function readDateParam(searchParams) {
   const date = searchParams.get("date") ?? "";
   if (!isCalendarDay(date)) return null;
-  const year = Number(date.slice(0, 4));
-  return year >= FIRST_SEASON && year <= LAST_SEASON ? date : null;
+  return SEASON_PARAM.isSeason(Number(date.slice(0, 4))) ? date : null;
 }
 
 /**
