@@ -5,6 +5,7 @@ import { identityPolicy as mlbIdentityPolicy } from "../apps/mlb/worker/src/iden
 import { SeasonStore as WnbaStore } from "../apps/wnba/worker/src/store.js";
 import {
   AUDIT_PACE,
+  EVIDENCE_ALLOWANCE_CEILING,
   createIdentityBackfill,
   IDENTITY_AUDIT_VERSION,
   IDENTITY_WORK_PER_DAY,
@@ -16,7 +17,7 @@ import { createGame, nameStoredGameId } from "./identity-fixtures.js";
 
 const DAY_MS = 24 * 60 * 60 * 1000;
 
-function createStatusReader(harness, now) {
+function createStatusReader(harness, now, options = {}) {
   return createIdentityBackfill(
     harness.ctx.storage,
     {
@@ -26,6 +27,7 @@ function createStatusReader(harness, now) {
       hasFailedSources: async () => assert.fail("Status must not scan failures"),
       forgetSource: async () => assert.fail("Status must not clear source metadata"),
       registerObservations: async () => assert.fail("Status must not register identities"),
+      ...options,
     },
     now,
   );
@@ -210,6 +212,33 @@ for (const [app, Store, pace] of /** @type {const} */ ([
     assert.equal((await second.identities.readStatus()).checks.verified, false);
   });
 }
+
+test("allowance health follows the evidence search's slice only while that search is what's left", async () => {
+  const harness = createDurableObjectContext();
+  const evidence = {
+    read: async () => assert.fail("Status must not read evidence"),
+    unavailable: (reason) => ({ reason }),
+  };
+  const now = 2 * 60_000;
+  const reader = createStatusReader(harness, () => now, { evidence });
+  harness.stored.set("identity:work", { day: 0, used: EVIDENCE_ALLOWANCE_CEILING, nextAt: now });
+  const readAllowance = async (progress, errors = 0) => {
+    harness.stored.set("identity:backfill", { version: IDENTITY_AUDIT_VERSION, ...progress });
+    return (await reader.readStatus(errors)).backfill.allowance;
+  };
+  const searching = await readAllowance({ complete: true });
+  assert.equal(searching.dailyLimit, EVIDENCE_ALLOWANCE_CEILING);
+  assert.equal(searching.remaining, 0);
+  assert.equal(searching.nextReservationAt, DAY_MS);
+  for (const allowance of [
+    await readAllowance({ complete: false }),
+    await readAllowance({ complete: true }, 1),
+    await readAllowance({ complete: true, evidenceDone: true }),
+  ]) {
+    assert.equal(allowance.dailyLimit, AUDIT_PACE.perDay);
+    assert.equal(allowance.nextReservationAt, now);
+  }
+});
 
 test("MLB's stores audit in larger steps than the WNBA's", async () => {
   const readPace = async (Store) => {

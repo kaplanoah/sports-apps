@@ -532,14 +532,17 @@ export function createIdentityBackfill(storage, options, now) {
     const complete = !!progress?.complete && current;
     const evidenceCurrent = current && (await readEvidenceRevision(storage, progress)).compatible;
     const allowance = await storage.get(IDENTITY_WORK_KEY);
+    const verified =
+      complete &&
+      !progress.missingEntries &&
+      !progress.missingFacts &&
+      !progress.conflicts &&
+      !errors;
+    const isSearchingEvidence =
+      !!policy && verified && !(evidenceCurrent && progress.evidenceDone === true);
     return {
       checks: {
-        verified:
-          complete &&
-          !progress.missingEntries &&
-          !progress.missingFacts &&
-          !progress.conflicts &&
-          !errors,
+        verified,
         missingEntries: progress?.missingEntries ?? 0,
         missingFacts: progress?.missingFacts ?? 0,
         competingMappings: progress?.conflicts ?? 0,
@@ -548,7 +551,11 @@ export function createIdentityBackfill(storage, options, now) {
         complete,
         checkedDocuments: progress?.checkedDocuments ?? 0,
         checkpoint: describeCheckpoint(progress, current),
-        allowance: describeWorkAllowance(allowance, now(), auditPace),
+        allowance: describeWorkAllowance(
+          allowance,
+          now(),
+          isSearchingEvidence ? EVIDENCE_PACE : auditPace,
+        ),
       },
       ...(policy && {
         evidence: evidenceCurrent
