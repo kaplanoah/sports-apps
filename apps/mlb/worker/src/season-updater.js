@@ -286,7 +286,10 @@ export function describeSnapshotStatus(snapshot) {
 }
 
 /** @param {number} year */
-const nameScheduleRevisionKey = (year) => `schedule-revisions/${year}`;
+const SCHEDULE_REVISION_PREFIX = "schedule-revisions/";
+const nameScheduleRevisionKey = (year) => `${SCHEDULE_REVISION_PREFIX}${year}`;
+/** @param {string} key */
+export const isScheduleRevisionKey = (key) => key.startsWith(SCHEDULE_REVISION_PREFIX);
 
 /** @param {any} revision */
 function describeScheduleRevision(revision) {

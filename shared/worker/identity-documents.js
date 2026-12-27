@@ -8,6 +8,7 @@ import {
   isIdentityEntityKey,
   isIdentityVendorKey,
   IDENTITY_COVERAGE_KEY,
+  invalidateIdentityEvidence,
   IDENTITY_ERROR_PREFIX,
   IDENTITY_MIGRATION_KEY,
   nameIdentityModeKey,
@@ -83,7 +84,26 @@ export function createIdentityDocuments(storage, policy, now = Date.now) {
   const lookup = createIdentityLookup(storage, policy.league, {
     readNativeVendor: async (reader) => ((await isInternalMode(reader)) ? policy.vendor : null),
     formerVendors: policy.formerVendors,
+    onGameChange: policy.evidence?.isSourceKey ? invalidateIdentityEvidence : null,
   });
+  const isEvidenceSource = async (key) => !!(await policy.evidence?.isSourceKey?.(key));
+  async function invalidateEvidenceSource(transaction, key, previous, next) {
+    if (!(await isEvidenceSource(key))) return;
+    const readValue = policy.evidence.readSourceValue ?? ((_key, value) => value);
+    if (!isSameJson(readValue(key, previous, now()), readValue(key, next, now())))
+      await invalidateIdentityEvidence(transaction);
+  }
+  async function writeEvidenceSource(key, value) {
+    const write = (transaction) =>
+      value === undefined ? transaction.delete(key) : transaction.put(key, value);
+    if (!(await isEvidenceSource(key))) return write(storage);
+    return storage.transaction(async (transaction) => {
+      const previous = await transaction.get(key);
+      const result = await write(transaction);
+      await invalidateEvidenceSource(transaction, key, previous, value);
+      return result;
+    });
+  }
   const nameExistingIds = (observations) =>
     observations.map((observation) => ({
       ...observation,
@@ -319,7 +339,10 @@ export function createIdentityDocuments(storage, policy, now = Date.now) {
         else await updateDocumentCoverage(transaction, key, superseded ? current : document);
         if (superseded) return false;
         if (failed) await saveIdentityError(transaction, key, 1, "failed");
-        if (changed) await transaction.put(key, document);
+        if (changed) {
+          await transaction.put(key, document);
+          await invalidateEvidenceSource(transaction, key, current, document);
+        }
         await condition?.saveBeside(transaction);
         return changed;
       });
@@ -456,6 +479,9 @@ export function createIdentityDocuments(storage, policy, now = Date.now) {
     prepareDocumentWrite,
     prepareDetailWrite,
     publishDocument,
+    isEvidenceSource,
+    invalidateEvidenceSource,
+    writeEvidenceSource,
     forgetSource,
     backfill: backfill.backfill,
     backfillWhenDue: backfill.backfillWhenDue,

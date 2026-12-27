@@ -225,11 +225,17 @@ function isWatching(socket, path) {
 }
 
 // What a league's reads keep between updates, under keys the store's paths can't name.
-/** @param {any} storage */
-const createFeedStorage = (storage) => ({
+/** @param {any} storage @param {any} identities */
+const createFeedStorage = (storage, identities) => ({
   get: (key) => storage.get(nameStoredFeedKey(key)),
-  put: (key, value) => storage.put(nameStoredFeedKey(key), value),
-  delete: (key) => storage.delete(nameStoredFeedKey(key)),
+  put: (key, value) =>
+    identities
+      ? identities.writeEvidenceSource(nameStoredFeedKey(key), value)
+      : storage.put(nameStoredFeedKey(key), value),
+  delete: (key) =>
+    identities
+      ? identities.writeEvidenceSource(nameStoredFeedKey(key), undefined)
+      : storage.delete(nameStoredFeedKey(key)),
 });
 
 function openWatchSocket(ctx) {
@@ -273,7 +279,7 @@ export function createSeasonStore(league) {
         fetchImpl = (input, init) => fetch(input, init),
         createLoadSnapshot = (/** @type {typeof fetch} */ fetchWith) =>
           league.createLoadSnapshot(
-            createFeedStorage(ctx.storage),
+            createFeedStorage(ctx.storage, this.identities),
             fetchWith,
             (key) => ctx.storage.get(key),
             this.identities?.lookup ?? null,
@@ -648,7 +654,16 @@ export function createSeasonStore(league) {
     // The document and its parts' origins go together, after any change already queued for it, so
     // a queued write can't leave origins behind for a document that's gone.
     async deleteDoc(key) {
-      await this.queueDocChange(key, () => this.ctx.storage.delete([nameProvenanceKey(key), key]));
+      await this.queueDocChange(key, async () => {
+        if (!(await this.identities?.isEvidenceSource(key)))
+          return this.ctx.storage.delete([nameProvenanceKey(key), key]);
+        return this.ctx.storage.transaction(async (transaction) => {
+          const previous = await transaction.get(key);
+          const result = await transaction.delete([nameProvenanceKey(key), key]);
+          await this.identities.invalidateEvidenceSource(transaction, key, previous, undefined);
+          return result;
+        });
+      });
       await this.identities?.forgetSource(key).catch(() => {});
       this.announceChange(key, null);
     }

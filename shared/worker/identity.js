@@ -22,6 +22,11 @@ import { hashTextInFull } from "./hash-text.js";
 export const IDENTITY_PREFIX = "identity:";
 export const IDENTITY_COVERAGE_KEY = `${IDENTITY_PREFIX}coverage-revision`;
 export const IDENTITY_BACKFILL_KEY = `${IDENTITY_PREFIX}backfill`;
+export const IDENTITY_EVIDENCE_REVISION_KEY = `${IDENTITY_PREFIX}evidence-revision`;
+
+/** @param {any} transaction */
+export const invalidateIdentityEvidence = (transaction) =>
+  transaction.put(IDENTITY_EVIDENCE_REVISION_KEY, crypto.randomUUID());
 export const IDENTITY_ERROR_PREFIX = `${IDENTITY_PREFIX}error:`;
 export const IDENTITY_UNREGISTERED_PREFIX = `${IDENTITY_PREFIX}unregistered:`;
 export const IDENTITY_WORK_KEY = `${IDENTITY_PREFIX}work`;
@@ -345,22 +350,38 @@ export const isGuardFor = (guard, entity, vendor = null) => {
 };
 /** @typedef {{ key: string, rejected: number, unregistered?: number, partial?: boolean }} IdentitySource */
 
-async function readEligibleAssociation(transaction, league, type, vendor, vendorId) {
+async function inspectAssociation(transaction, league, type, vendor, vendorId) {
   const key = nameVendorKey(league, type, vendor, vendorId);
-  const association = await transaction.get(key);
-  if (typeof association?.internalId !== "string" || !association.internalId) return null;
-  if ((await transaction.get(nameProblemKey(key))) != null) return null;
+  const association = (await transaction.get(key)) ?? null;
+  if (typeof association?.internalId !== "string" || !association.internalId)
+    return { association, entry: null, problem: null, coherent: false };
+  const problem = (await transaction.get(nameProblemKey(key))) ?? null;
+  if (problem !== null) return { association, entry: null, problem, coherent: false };
   const entry = await transaction.get(nameEntityKey(league, type, association.internalId));
-  if (
-    !hasCoherentAssociation(entry, association, {
+  return {
+    association,
+    entry,
+    problem,
+    coherent: hasCoherentAssociation(entry, association, {
       league,
       type,
       vendor,
       vendorId,
       internalId: association.internalId,
-    })
-  )
-    return null;
+    }),
+  };
+}
+
+async function readEligibleAssociation(transaction, league, type, vendor, vendorId) {
+  const { association, coherent } = await inspectAssociation(
+    transaction,
+    league,
+    type,
+    vendor,
+    vendorId,
+  );
+  if (!coherent) return null;
+  const key = nameVendorKey(league, type, vendor, vendorId);
   const token = association.associationToken;
   return {
     league,
@@ -395,14 +416,51 @@ function mergeRecords(records) {
  * @param {object} [options]
  * @param {(reader: any) => Promise<string | null>} [options.readNativeVendor] the vendor whose IDs
  *   a record is minted beside, read in each transaction that registers one
+ * @param {(transaction: any) => Promise<void>} [options.onGameChange]
  * @param {string[]} [options.formerVendors] vendors the league once named its records by, whose
  *   associations still register the records from then, and whose IDs still resolve
  */
 export function createIdentityLookup(
   storage,
   league,
-  { readNativeVendor = async () => null, formerVendors = [] } = {},
+  { readNativeVendor = async () => null, formerVendors = [], onGameChange = null } = {},
 ) {
+  const tracksGame = (key) => {
+    if (typeof key !== "string") return false;
+    const input = key.startsWith(nameProblemKey("")) ? key.slice(nameProblemKey("").length) : key;
+    return (
+      isIdentityEntityKey(input, league, "game") ||
+      (isIdentityVendorKey(input) &&
+        input.split(":")[3] === encodeURIComponent(league) &&
+        input.split(":")[4] === "game")
+    );
+  };
+  const createTrackedTransaction = (transaction) => {
+    if (!onGameChange) return transaction;
+    let changed = false;
+    const invalidateEvidence = async (key) => {
+      if (changed || !tracksGame(key)) return;
+      await onGameChange(transaction);
+      changed = true;
+    };
+    return {
+      get: (key) => transaction.get(key),
+      list: (query) => transaction.list(query),
+      put: async (key, value) => {
+        await invalidateEvidence(key);
+        return transaction.put(key, value);
+      },
+      delete: async (key) => {
+        await invalidateEvidence(key);
+        return transaction.delete(key);
+      },
+    };
+  };
+  const transactIdentity = (change) =>
+    storage.transaction((transaction) => change(createTrackedTransaction(transaction)));
+  /** @param {"game" | "player"} type @param {string} vendor @param {string} id */
+  const readAssociation = async (type, vendor, id) =>
+    (await storage.get(nameVendorKey(league, type, vendor, id))) ?? null;
   /**
    * The records in a native record's candidate group that a former vendor alone registers, which
    * it may turn out to be, with their facts.
@@ -457,7 +515,7 @@ export function createIdentityLookup(
   /** @param {any[]} observations */
   async function saveObservations(observations) {
     observations.forEach((observation) => validateSportsData(IdentityObservation, observation));
-    return storage.transaction(async (transaction) => {
+    return transactIdentity(async (transaction) => {
       const nativeVendor = await readNativeVendor(transaction);
       const results = [];
       for (const observation of observations) {
@@ -495,7 +553,7 @@ export function createIdentityLookup(
     save: saveObservations,
     /** @param {"game" | "player"} type @param {string} vendor @param {string} internalId @param {IdentitySource} source */
     recordRegistrationCheck: (type, vendor, internalId, source) =>
-      storage.transaction(async (transaction) => {
+      transactIdentity(async (transaction) => {
         const registered =
           (await readRegisteredEntry(
             transaction,
@@ -538,10 +596,12 @@ export function createIdentityLookup(
         }
         return { results };
       };
-      return transaction ? updateFacts(transaction) : storage.transaction(updateFacts);
+      return transaction
+        ? updateFacts(createTrackedTransaction(transaction))
+        : transactIdentity(updateFacts);
     },
     async indexCandidate(type, id) {
-      await storage.transaction(async (transaction) => {
+      await transactIdentity(async (transaction) => {
         const entry = await transaction.get(nameEntityKey(league, type, id));
         if (entry) await saveCandidateIndex(transaction, null, entry);
       });
@@ -560,7 +620,7 @@ export function createIdentityLookup(
      */
     async nameStoreIds(type, records) {
       if (records.length === 0) return new Map();
-      return storage.transaction(async (transaction) => {
+      return transactIdentity(async (transaction) => {
         const nativeVendor = await readNativeVendor(transaction);
         const ids = new Map();
         if (!nativeVendor) {
@@ -575,9 +635,15 @@ export function createIdentityLookup(
         return ids;
       });
     },
+    readAssociation,
+    /** @param {"game" | "player"} type @param {string} vendor @param {string} id */
+    readAssociationProblem: async (type, vendor, id) =>
+      (await storage.get(nameProblemKey(nameVendorKey(league, type, vendor, id)))) ?? null,
+    /** @param {"game" | "player"} type @param {string} vendor @param {string} id */
+    inspectAssociation: (type, vendor, id) => inspectAssociation(storage, league, type, vendor, id),
     /** @param {"game" | "player"} type @param {string} vendor @param {string} id */
     async read(type, vendor, id) {
-      return (await storage.get(nameVendorKey(league, type, vendor, id)))?.internalId ?? null;
+      return (await readAssociation(type, vendor, id))?.internalId ?? null;
     },
     /**
      * The internal ID an asked ID names: itself when the ledger holds it as one, else the one the
@@ -585,7 +651,7 @@ export function createIdentityLookup(
      * @param {"game" | "player"} type @param {string} vendor @param {string} id
      */
     resolve: (type, vendor, id) =>
-      storage.transaction(async (transaction) => {
+      transactIdentity(async (transaction) => {
         if (await transaction.get(nameEntityKey(league, type, id))) return id;
         return (
           (await readEligibleAssociation(transaction, league, type, vendor, id))?.internalId ?? null
@@ -598,7 +664,7 @@ export function createIdentityLookup(
      * @param {"game" | "player"} type @param {string} vendor @param {string} internalId
      */
     readVendorId: (type, vendor, internalId) =>
-      storage.transaction(async (transaction) => {
+      transactIdentity(async (transaction) => {
         const entry = await transaction.get(nameEntityKey(league, type, internalId));
         if (!entry) return undefined;
         const vendorId = entry.vendors?.[vendor];
@@ -615,7 +681,7 @@ export function createIdentityLookup(
       }),
     /** @param {"game" | "player"} type @param {string} vendor @param {string} vendorId @returns {Promise<IdentityGuard | null>} */
     readEligible: (type, vendor, vendorId) =>
-      storage.transaction((transaction) =>
+      transactIdentity((transaction) =>
         readEligibleAssociation(transaction, league, type, vendor, vendorId),
       ),
     /** @param {any} transaction @param {IdentityGuard[]} guards */
@@ -638,7 +704,7 @@ export function createIdentityLookup(
     /** @param {"game" | "player"} type @param {string} id */
     readEntry: (type, id) => storage.get(nameEntityKey(league, type, id)),
     async countMappingConflicts(key, vendors = null) {
-      return storage.transaction(async (transaction) => {
+      return transactIdentity(async (transaction) => {
         const value = await transaction.get(key);
         if (!value) return 0;
         let conflicts = 0;
@@ -735,7 +801,12 @@ const RETIRED_PREFIXES = [
   `${IDENTITY_PREFIX}source-rejected:`,
   `${IDENTITY_PREFIX}facts-revision:`,
 ];
-const KEPT_KEYS = new Set([IDENTITY_COVERAGE_KEY, IDENTITY_WORK_KEY, IDENTITY_MIGRATION_KEY]);
+const KEPT_KEYS = new Set([
+  IDENTITY_COVERAGE_KEY,
+  IDENTITY_WORK_KEY,
+  IDENTITY_MIGRATION_KEY,
+  IDENTITY_EVIDENCE_REVISION_KEY,
+]);
 const KEPT_PREFIXES = [nameStatusKey(""), nameIdentityModeKey(""), nameProblemKey("")];
 
 /** @param {string} key */
