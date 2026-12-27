@@ -3,6 +3,8 @@ import assert from "node:assert/strict";
 import { MIGRATION_KEY_LIMIT, keep, migrateStoreIds } from "../shared/worker/identity-migration.js";
 import { STORE_RECORD_RENAMES } from "../shared/worker/store-record-renames.js";
 import {
+  IDENTITY_EVIDENCE_REVISION_KEY,
+  IDENTITY_EVIDENCE_WRITER_KEY,
   IDENTITY_MIGRATION_KEY,
   nameIdentityEntityPrefix,
   nameIdentityModeKey,
@@ -58,6 +60,8 @@ const KEPT_RECORDS = {
   "job-due:details": NOW,
   "job-running:details": NOW,
   "feed:scoreboard": { body: GAME },
+  [IDENTITY_EVIDENCE_REVISION_KEY]: "revision",
+  [IDENTITY_EVIDENCE_WRITER_KEY]: { release: "abc1234", follows: null },
 };
 
 function seedRecord(stored, type, id, vendorId = id) {

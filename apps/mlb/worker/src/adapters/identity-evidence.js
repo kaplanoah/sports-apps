@@ -155,7 +155,6 @@ export function readRotationScope(key, rotation) {
     !readMlbTeamId(match[2]) ||
     rotation?.club !== match[2] ||
     !Array.isArray(rotation.games) ||
-    !rotation.games.length ||
     rotation.games.length > MAX_ROTATION_ROWS
   )
     return null;

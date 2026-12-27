@@ -285,8 +285,8 @@ export function describeSnapshotStatus(snapshot) {
   return { error: missing.length ? "mlb_fields_missing" : "", detail: missing.join(", ") };
 }
 
-/** @param {number} year */
 const SCHEDULE_REVISION_PREFIX = "schedule-revisions/";
+/** @param {number} year */
 const nameScheduleRevisionKey = (year) => `${SCHEDULE_REVISION_PREFIX}${year}`;
 /** @param {string} key */
 export const isScheduleRevisionKey = (key) => key.startsWith(SCHEDULE_REVISION_PREFIX);

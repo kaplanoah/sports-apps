@@ -321,6 +321,7 @@ export function createSeasonStore(league) {
           : loadDetails;
       this.now = now;
       this.hasAlarm = false;
+      this.hasNotedEvidenceWriter = false;
       this.failures = 0;
       this.push = createPushService({ storage: ctx.storage, now, fetchImpl: this.fetchImpl });
       this.reminders = createGameReminders({
@@ -700,6 +701,7 @@ export function createSeasonStore(league) {
       const requestsBefore = this.requestCount;
       let nextAt = now + RETRY_MS[0];
       try {
+        await this.noteEvidenceWriter();
         const seasonDueAt = await this.updateSeasonWhenDue(now);
         await this.reminders.checkDue();
         const jobDueTimes = await this.startDueJobs(now);
@@ -716,6 +718,14 @@ export function createSeasonStore(league) {
       } finally {
         await this.ctx.storage.setAlarm(nextAt);
       }
+    }
+
+    // An update saves its release, so this reads the last one's before this release's first.
+    async noteEvidenceWriter() {
+      if (this.hasNotedEvidenceWriter || !this.identities) return;
+      const schedule = await this.ctx.storage.get(SCHEDULE_KEY);
+      await this.identities.noteEvidenceWriter(schedule?.release ?? null, release);
+      this.hasNotedEvidenceWriter = true;
     }
 
     async armReminderAlarm() {

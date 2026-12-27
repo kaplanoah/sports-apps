@@ -211,7 +211,6 @@ function isPendingCursor(value, years) {
       value.yearOffset <= years.length &&
       isDigest(value.associationDigest) &&
       (value.factsDigest === null || isDigest(value.factsDigest)) &&
-      typeof value.malformed === "boolean" &&
       typeof value.conflict === "boolean" &&
       (value.chosen === null ||
         (isDigest(value.chosen?.signature) && isOutcome(value.chosen.outcome))))
@@ -261,7 +260,7 @@ function describeCensus(state, at) {
     counts.selected === counts.examined;
   const verified =
     complete &&
-    counts.rotations > 0 &&
+    counts.numbers > 0 &&
     counts.unresolved === 0 &&
     counts.inconsistent === 0 &&
     counts.excluded === 0;
@@ -303,7 +302,7 @@ function describeCensus(state, at) {
                 ? "excluded_competition"
                 : verified
                   ? "retained_scope_verified"
-                  : "no_retained_rotations",
+                  : "no_retained_rotation_numbers",
     groups: state.groups,
     source: {
       sport: 1,
@@ -444,7 +443,6 @@ async function enumerateAssociations(reader, state) {
       factsDigest: null,
       yearOffset: 0,
       chosen: null,
-      malformed: false,
       conflict: false,
     };
     state.stage = "catalogs";
@@ -501,7 +499,6 @@ async function joinCatalogs(reader, state, at) {
         games: catalog.games,
       };
       const independent = readIndependentEvidence(source, pending.id);
-      pending.malformed ||= independent.malformed;
       if (!independent.evidence.length) continue;
       const signature = await readValueDigest(independent.evidence);
       const outcome = classifyCandidate(
@@ -513,15 +510,15 @@ async function joinCatalogs(reader, state, at) {
       else pending.chosen = { signature, outcome };
     }
     if (pending.yearOffset < state.years.length) return null;
-    const reason = pending.conflict
-      ? "conflicting_provider_records"
-      : pending.malformed
-        ? "incomplete_provider_record"
-        : "independent_identity_unavailable";
     recordOutcome(
       state,
-      pending.conflict || pending.malformed || !pending.chosen
-        ? { classification: EVIDENCE_CLASSIFICATIONS.unresolved, reason }
+      pending.conflict || !pending.chosen
+        ? {
+            classification: EVIDENCE_CLASSIFICATIONS.unresolved,
+            reason: pending.conflict
+              ? EVIDENCE_REASONS.conflictingRecords
+              : EVIDENCE_REASONS.identityUnavailable,
+          }
         : pending.chosen.outcome,
     );
   }

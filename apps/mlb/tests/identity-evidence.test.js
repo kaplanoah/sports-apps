@@ -31,6 +31,7 @@ import { nameFeedKey, nameStoredFeedKey } from "../../../shared/worker/feed-keep
 import {
   IDENTITY_BACKFILL_KEY,
   IDENTITY_EVIDENCE_REVISION_KEY,
+  IDENTITY_EVIDENCE_WRITER_KEY,
   IDENTITY_WORK_KEY,
   IDENTITY_COVERAGE_KEY,
   nameIdentityModeKey,
@@ -46,6 +47,11 @@ import {
 import { createDurableObjectContext } from "../../../tests/durable-object-context.js";
 import { CURRENT_SEASON_PATH } from "../../../shared/page/store-path.js";
 import { createAccessCookie } from "../../../shared/worker/access-gate.js";
+import { SCHEDULE_KEY } from "../../../shared/worker/background-job.js";
+import { createSeasonStore } from "../../../shared/worker/season-store.js";
+import { createIdentityDocuments } from "../../../shared/worker/identity-documents.js";
+import { nameProvenanceKey } from "../../../shared/worker/part-provenance.js";
+import { LEAGUE } from "../../../tests/league-store.js";
 
 const originalFetch = globalThis.fetch;
 let networkCalls = 0;
@@ -549,11 +555,10 @@ test("invalid cursors, unknown groups and malformed source scope cannot expose p
 });
 
 test("invalid retained rotations and empty populations never become clean semantic coverage", async () => {
-  for (const kind of ["missing", "empty", "malformed", "future"]) {
+  for (const kind of ["missing", "malformed", "future"]) {
     const h = await createHarness();
     const key = nameRotationKey(2025, "PHI");
     if (kind === "missing") h.stored.delete(key);
-    if (kind === "empty") h.stored.get(key).games = [];
     if (kind === "malformed") h.stored.get(key).club = "ATL";
     if (kind === "future") {
       h.stored.set(nameRotationKey(2030, "PHI"), h.stored.get(key));
@@ -1276,4 +1281,150 @@ test("a definite season inconsistency blocks verification without other uncertai
   assert.equal(body.inconsistent, 1);
   assert.equal(body.unresolved, 0);
   assert.equal(body.scopeVerified, false);
+});
+
+test("a club with no finished game yet holds no numbers and leaves the population whole", async () => {
+  const schedule = structuredClone(rotationFixture);
+  for (const row of schedule.dates[0].games)
+    row.status = { abstractGameState: "Preview", codedGameState: "S", detailedState: "Scheduled" };
+  const openingDay = describeClubStarts({
+    club: "ATL",
+    from: "2026-03-12",
+    through: "2026-03-26",
+    schedule,
+    pitchers: new Map(),
+  });
+  assert.deepEqual(openingDay.games, []);
+
+  const h = await createHarness();
+  h.stored.set(nameRotationKey(2026, "ATL"), openingDay);
+  const body = await h.read();
+  assert.equal(body.rotationDocuments, 2);
+  assert.equal(body.populationTotal, 1);
+  assert.equal(body.invalidRotations, 0);
+  assert.equal(body.scopeVerified, true);
+
+  h.stored.delete(nameRotationKey(2025, "PHI"));
+  const empty = await h.read();
+  assert.equal(empty.populationTotal, 0);
+  assert.equal(empty.populationComplete, true);
+  assert.equal(empty.scopeVerified, false);
+  assert.equal(empty.reason, "no_retained_rotation_numbers");
+});
+
+test("a failed revision leaves every source document and its origins as they were", async () => {
+  const rotationKey = nameRotationKey(2025, "PHI");
+  const changes = {
+    rotation: (h) =>
+      h.store.docs.write(rotationKey, { ...h.stored.get(rotationKey), through: "2026-01-01" }),
+    marker: (h) => h.store.docs.write(marker, { ...h.stored.get(marker), isWhole: false }),
+    current: (h) => h.store.docs.write(CURRENT_SEASON_PATH, { season: 2027 }),
+    removed: (h) => h.store.docs.remove(rotationKey),
+  };
+  for (const [kind, change] of Object.entries(changes)) {
+    const h = await createHarness();
+    h.stored.set(nameProvenanceKey(rotationKey), { parts: { games: { source: "mlb" } } });
+    const readSources = () =>
+      [rotationKey, nameProvenanceKey(rotationKey), marker, CURRENT_SEASON_PATH].map((key) =>
+        structuredClone(h.stored.get(key)),
+      );
+    const before = readSources();
+    const transact = h.ctx.storage.transaction;
+    h.ctx.storage.transaction = (callback) =>
+      transact((transaction) =>
+        callback({
+          ...transaction,
+          put: async (key, value) => {
+            if (key === IDENTITY_EVIDENCE_REVISION_KEY) throw new Error("Metadata write failed");
+            return transaction.put(key, value);
+          },
+        }),
+      );
+    await assert.rejects(() => change(h), /Metadata write failed/, kind);
+    assert.deepEqual(readSources(), before, kind);
+  }
+});
+
+test("removing a rotation removes its origins too", async () => {
+  const h = await createHarness();
+  const key = nameRotationKey(2025, "PHI");
+  h.stored.set(nameProvenanceKey(key), { parts: { games: { source: "mlb" } } });
+  await h.store.docs.remove(key);
+  assert.equal(h.stored.has(key), false);
+  assert.equal(h.stored.has(nameProvenanceKey(key)), false);
+});
+
+/** A store of one release over the harness's storage, with the feed storage it hands its league. */
+function createReleaseStore(context, release, clock) {
+  let feeds;
+  const Store = createSeasonStore({
+    ...LEAGUE,
+    release,
+    identity: identityPolicy,
+    createLoadSnapshot: (storage) => {
+      feeds = storage;
+      return async () => assert.fail("No snapshot reads");
+    },
+  });
+  const store = new Store(context.ctx, {}, { now: () => clock.at });
+  store.updateSeason = async () => IDENTITY_WORK_INTERVAL_MS;
+  return { store, feeds };
+}
+
+test("forgetting a kept catalog through the store's feed storage withdraws its evidence", async () => {
+  const h = await createHarness();
+  const { feeds } = createReleaseStore(h, "commit-1", h.clock);
+  const feedKey = h.catalogKey.slice(nameStoredFeedKey("").length);
+  await assertInvalidates(h, () => feeds.delete(feedKey));
+  assert.equal(h.stored.has(h.catalogKey), false);
+});
+
+test("facts updated in a caller's transaction withdraw evidence with them", async () => {
+  const h = await createHarness();
+  const identities = createIdentityDocuments(
+    h.ctx.storage,
+    { ...identityPolicy, nativeIdMode: "internal" },
+    () => h.clock.at,
+  );
+  await assertInvalidates(h, () =>
+    h.ctx.storage.transaction((transaction) =>
+      identities.lookup.updateRegisteredFacts(
+        [{ type: "game", vendor: "mlb", internalId: h.id, facts: { date: "2025-06-01" } }],
+        null,
+        transaction,
+      ),
+    ),
+  );
+});
+
+test("a release that marked no revisions leaves no evidence current when the next one returns", async () => {
+  const h = await createHarness();
+  const update = async (release) => {
+    const { store } = createReleaseStore(h, release, h.clock);
+    await store.alarm();
+    return store;
+  };
+  await update("tracked-1");
+  seedComplete(h);
+  await finishEvidence(h);
+  const isVerified = async (store) =>
+    (await store.identities.readStatus()).evidence.scopeVerified === true;
+
+  assert.equal(await isVerified(await update("tracked-1")), true, "the same release");
+  const interrupted = createReleaseStore(h, "tracked-2", h.clock).store;
+  await interrupted.noteEvidenceWriter();
+  assert.equal(await isVerified(await update("tracked-2")), true, "an interrupted first update");
+
+  const rotation = structuredClone(h.stored.get(nameRotationKey(2025, "PHI")));
+  h.stored.set(nameRotationKey(2025, "PHI"), {
+    ...rotation,
+    games: [...rotation.games, { date: "2025-09-01", id: 1 }],
+  });
+  h.stored.set(SCHEDULE_KEY, { ...h.stored.get(SCHEDULE_KEY), release: "untracked" });
+  const returned = await update("tracked-2");
+  assert.equal(await isVerified(returned), false, "a return from an untracked release");
+  assert.equal(h.stored.get(IDENTITY_EVIDENCE_WRITER_KEY).release, "tracked-2");
+  h.clock.at += IDENTITY_WORK_INTERVAL_MS;
+  assert.equal((await finishEvidence(h)).evidence.populationTotal, 2);
+  assert.equal(await isVerified(await update("tracked-3")), true, "the release after it");
 });

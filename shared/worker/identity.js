@@ -23,6 +23,7 @@ export const IDENTITY_PREFIX = "identity:";
 export const IDENTITY_COVERAGE_KEY = `${IDENTITY_PREFIX}coverage-revision`;
 export const IDENTITY_BACKFILL_KEY = `${IDENTITY_PREFIX}backfill`;
 export const IDENTITY_EVIDENCE_REVISION_KEY = `${IDENTITY_PREFIX}evidence-revision`;
+export const IDENTITY_EVIDENCE_WRITER_KEY = `${IDENTITY_PREFIX}evidence-writer`;
 
 /** @param {any} transaction */
 export const invalidateIdentityEvidence = (transaction) =>
@@ -806,6 +807,7 @@ const KEPT_KEYS = new Set([
   IDENTITY_WORK_KEY,
   IDENTITY_MIGRATION_KEY,
   IDENTITY_EVIDENCE_REVISION_KEY,
+  IDENTITY_EVIDENCE_WRITER_KEY,
 ]);
 const KEPT_PREFIXES = [nameStatusKey(""), nameIdentityModeKey(""), nameProblemKey("")];
 

@@ -8,6 +8,7 @@ import {
   isIdentityEntityKey,
   isIdentityVendorKey,
   IDENTITY_COVERAGE_KEY,
+  IDENTITY_EVIDENCE_WRITER_KEY,
   invalidateIdentityEvidence,
   IDENTITY_ERROR_PREFIX,
   IDENTITY_MIGRATION_KEY,
@@ -102,6 +103,26 @@ export function createIdentityDocuments(storage, policy, now = Date.now) {
       const result = await write(transaction);
       await invalidateEvidenceSource(transaction, key, previous, value);
       return result;
+    });
+  }
+  /**
+   * Withdraws saved evidence when the store's last update came from a release that kept no
+   * evidence revisions, as after a rollback, since its writes could change a source unmarked. A
+   * release interrupted before its own first update still recognizes the one it followed.
+   * @param {string | null} updatedBy the release that last updated the store
+   * @param {string | null} release the release now running
+   */
+  async function noteEvidenceWriter(updatedBy, release) {
+    if (!policy.evidence?.isSourceKey) return;
+    await storage.transaction(async (transaction) => {
+      const writer = await transaction.get(IDENTITY_EVIDENCE_WRITER_KEY);
+      const isTracked =
+        !!writer &&
+        (writer.release === updatedBy ||
+          (writer.release === release && writer.follows === updatedBy));
+      if (!isTracked) await invalidateIdentityEvidence(transaction);
+      if (writer?.release !== release)
+        await transaction.put(IDENTITY_EVIDENCE_WRITER_KEY, { release, follows: updatedBy });
     });
   }
   const nameExistingIds = (observations) =>
@@ -482,6 +503,7 @@ export function createIdentityDocuments(storage, policy, now = Date.now) {
     isEvidenceSource,
     invalidateEvidenceSource,
     writeEvidenceSource,
+    noteEvidenceWriter,
     forgetSource,
     backfill: backfill.backfill,
     backfillWhenDue: backfill.backfillWhenDue,
