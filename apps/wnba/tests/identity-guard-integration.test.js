@@ -1,6 +1,7 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 import { createDurableObjectContext } from "../../../tests/durable-object-context.js";
+import { STORE_ENV } from "../../../tests/store-key.js";
 import { createDeferred } from "../../../tests/deferred.js";
 import { createDocs } from "../../../tests/job-context.js";
 import { createBrowserKeys, readPushMessage } from "../../../tests/push-reader.js";
@@ -52,26 +53,22 @@ async function createWnbaFixtureStore() {
   const sent = [];
   const upstream = { snapshot, failVerification: false, reads: [] };
   const createStore = () =>
-    new SeasonStore(
-      ctx,
-      {},
-      {
-        now: () => clock.now,
-        createLoadSnapshot:
-          () =>
-          async (season, { verify = false } = {}) => {
-            upstream.reads.push({ season, verify });
-            if (verify && upstream.failVerification)
-              throw new Error("Fixture verification unavailable");
-            return upstream.snapshot;
-          },
-        fetchImpl: async (input, init) => {
-          assert.equal(String(input), PUSH_ENDPOINT, "No vendor reads belong to this fixture");
-          sent.push(init.body);
-          return new Response(null, { status: 201 });
+    new SeasonStore(ctx, STORE_ENV, {
+      now: () => clock.now,
+      createLoadSnapshot:
+        () =>
+        async (season, { verify = false } = {}) => {
+          upstream.reads.push({ season, verify });
+          if (verify && upstream.failVerification)
+            throw new Error("Fixture verification unavailable");
+          return upstream.snapshot;
         },
+      fetchImpl: async (input, init) => {
+        assert.equal(String(input), PUSH_ENDPOINT, "No vendor reads belong to this fixture");
+        sent.push(init.body);
+        return new Response(null, { status: 201 });
       },
-    );
+    });
   const store = createStore();
   const lookup = store.identities.lookup;
   const [association] = describeAssociations();

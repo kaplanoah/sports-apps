@@ -5,6 +5,7 @@ import { SeasonStore } from "../apps/mlb/worker/src/store.js";
 import { identityPolicy } from "../apps/mlb/worker/src/identity-policy.js";
 import { createSeasonStore } from "../shared/worker/season-store.js";
 import { createDurableObjectContext } from "./durable-object-context.js";
+import { STORE_ENV } from "./store-key.js";
 import { createDeferred } from "./deferred.js";
 import { LEAGUE } from "./league-store.js";
 import { createBrowserKeys } from "./push-reader.js";
@@ -87,17 +88,13 @@ test("the season store wires identity validation into guarded reminder claims", 
   const { ctx } = createDurableObjectContext();
   const clock = { now: Date.parse("2026-06-01T12:00:00Z") };
   const sent = [];
-  const store = new SeasonStore(
-    ctx,
-    {},
-    {
-      now: () => clock.now,
-      fetchImpl: async (_url, init) => {
-        sent.push(init);
-        return new Response(null, { status: 201 });
-      },
+  const store = new SeasonStore(ctx, STORE_ENV, {
+    now: () => clock.now,
+    fetchImpl: async (_url, init) => {
+      sent.push(init);
+      return new Response(null, { status: 201 });
     },
-  );
+  });
   const keys = await createBrowserKeys();
   const response = await store.fetch(
     new Request("https://store/push/subscription", {

@@ -1,7 +1,6 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 import { createTestOutbox } from "./fake-outbox.js";
-import { encryptRecord } from "../../../tests/store-key.js";
 import { EmailOutbox } from "../worker/src/outbox.js";
 
 const ID = "23428fa1-9250-4f13-b567-c094f8bdc448";
@@ -31,11 +30,12 @@ test("durable acceptance includes payload and alarm; concurrent retries create o
   assert.equal((await box.submit({ ...SUBMISSION, message: "different" })).status, 409);
 });
 
-test("a report stored encrypted is sent as it was written", async () => {
+test("a waiting report is kept encrypted, its sender only as the Worker's own hash, and is sent as written", async () => {
   const box = createOutbox();
   await box.submit();
-  for (const [name, value] of box.values)
-    if (name.startsWith("payload:")) box.values.set(name, encryptRecord(name, value));
+  const stored = JSON.stringify([...box.values]);
+  for (const text of [SUBMISSION.message, SUBMISSION.email, "hashed-sender"])
+    assert.ok(!stored.includes(text), text);
   await box.wake();
   const sent = box.calls[0].init.body;
   assert.ok(sent.includes(SUBMISSION.message) && sent.includes(SUBMISSION.email));
@@ -199,9 +199,10 @@ test("a sender's hourly count is forgotten after its hour with nothing else pend
   box.setProvider(async () => Response.json({ last_event: "delivered" }));
   await box.wake();
   assert.equal(box.values.has(`pending:mlb/${ID}`), false);
-  assert.ok(box.values.has("sender:mlb:hashed-sender"));
+  const countsSender = () => [...box.values.keys()].some((key) => key.startsWith("sender:mlb:"));
+  assert.ok(countsSender());
   await box.wake();
-  assert.equal(box.values.has("sender:mlb:hashed-sender"), false);
+  assert.equal(countsSender(), false);
   assert.equal(await box.ctx.storage.getAlarm(), null);
 });
 

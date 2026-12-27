@@ -461,12 +461,16 @@ export async function deploy({
     return scripts.find((stored) => stored.id === name)?.migration_tag;
   }
 
-  // Another key would open nothing encrypted under the first, so only a Worker never deployed gets
-  // one without asking Cloudflare whether it has one.
-  async function isStoreKeyMissing(previousVersions) {
+  // Another key would open nothing encrypted under the first, so only a Worker no commit was
+  // deployed to gets one, like Cloudflare's starter one.
+  async function isStoreKeyMissing(previousVersions, liveCommit) {
     if (!hasPrivateRecords(worker, isPageless)) return false;
     if (!previousVersions) return true;
-    return !(await readSecretNames({ base, name, callCloudflare })).includes(STORE_KEY);
+    if ((await readSecretNames({ base, name, callCloudflare })).includes(STORE_KEY)) return false;
+    if (!liveCommit) return true;
+    throw new Error(
+      `The ${worker} Worker has lost its ${STORE_KEY}, and a new one opens nothing it stored. Put a version that has it live again.`,
+    );
   }
 
   function createStoreKeyBinding() {
@@ -643,7 +647,9 @@ export async function deploy({
     return null;
   }
   const migrations = storeClass && listPendingMigrations(await readMigrationTag(), storeClass);
-  const newSecrets = (await isStoreKeyMissing(previousVersions)) ? [createStoreKeyBinding()] : [];
+  const newSecrets = (await isStoreKeyMissing(previousVersions, liveCommit))
+    ? [createStoreKeyBinding()]
+    : [];
   await uploadWorker(migrations, newSecrets);
   await setWorkersDevRoute(previousVersions);
   const deployed = isPageless ? name : formatWorkerUrl(name, subdomain);

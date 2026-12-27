@@ -1,6 +1,6 @@
 import { respondJson } from "../../../../shared/worker/responses.js";
 import { hashTextInFull } from "../../../../shared/worker/hash-text.js";
-import { createPrivateStorage } from "../../../../shared/worker/private-storage.js";
+import { createPrivateStorage, hashPrivately } from "../../../../shared/worker/private-storage.js";
 import { deleteInBatches } from "../../../../shared/worker/storage-batches.js";
 import { readContactDelivery, sendContactMail } from "./mail.js";
 
@@ -16,8 +16,10 @@ const DELIVERY_WAIT_MS = 7 * 24 * HOUR_MS;
 // Long enough for the Watch apps workflow to raise its issue and the owner to read the provider's logs.
 const PAUSED_KEEP_MS = 7 * 24 * HOUR_MS;
 
+const PAYLOAD_PREFIX = "payload:";
+
 /** @param {string} id @param {number} index */
-const namePayloadChunk = (id, index) => `payload:${id}:${index}`;
+const namePayloadChunk = (id, index) => `${PAYLOAD_PREFIX}${id}:${index}`;
 
 /** @param {string} id @param {number} count */
 const listChunkKeys = (id, count) =>
@@ -27,7 +29,7 @@ export class EmailOutbox {
   /** @param {any} ctx @param {any} env @param {{ now?: () => number, fetchImpl?: typeof fetch }} [options] */
   constructor(ctx, env, { now = Date.now, fetchImpl = fetch } = {}) {
     this.ctx = ctx;
-    this.storage = createPrivateStorage(ctx.storage, env.STORE_KEY);
+    this.storage = createPrivateStorage(ctx.storage, env.STORE_KEY, [PAYLOAD_PREFIX]);
     this.env = env;
     this.now = now;
     this.fetchImpl = fetchImpl;
@@ -56,7 +58,7 @@ export class EmailOutbox {
           receipt.fingerprint === fingerprint ? 200 : 409,
         );
       const pending = await storage.list({ prefix: "pending:" });
-      const rateKey = `sender:${submission.app}:${sender}`;
+      const rateKey = `sender:${submission.app}:${hashPrivately(sender, this.env.STORE_KEY)}`;
       const previous = await storage.get(rateKey);
       const rate =
         previous?.until > this.now() ? previous : { count: 0, until: this.now() + HOUR_MS };

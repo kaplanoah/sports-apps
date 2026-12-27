@@ -533,7 +533,7 @@ test("upload, route, and the Worker URL", async () => {
   });
 });
 
-/** @param {{ isNew?: boolean, secrets?: object[] }} cloudflareState @param {string} [worker] */
+/** @param {{ isNew?: boolean, secrets?: object[], liveCommit?: string }} cloudflareState @param {string} [worker] */
 async function deployForStoreKey(cloudflareState, worker = "mlb") {
   const { deploy } = await loadDeployModule();
   const cloudflare = createFakeCloudflare(cloudflareState);
@@ -554,7 +554,7 @@ async function deployForStoreKey(cloudflareState, worker = "mlb") {
   return { key: metadata.bindings.find(({ name }) => name === "STORE_KEY"), lines };
 }
 
-test("a Worker whose store keeps private records gets its own random key once, never logged", async () => {
+test("a new or starter Worker whose store keeps private records gets its own random key once, never logged", async () => {
   const made = [];
   for (const worker of ["mlb", "wnba", "email"])
     for (const state of [{ isNew: true }, { secrets: [] }]) {
@@ -567,6 +567,26 @@ test("a Worker whose store keeps private records gets its own random key once, n
   assert.equal(new Set(made).size, made.length);
   assert.equal((await deployForStoreKey({})).key, undefined, "a key it has is kept");
   assert.equal((await deployForStoreKey({ secrets: [] }, "accounts")).key, undefined);
+});
+
+test("a live Worker that lost its key gets no other, and nothing is uploaded", async () => {
+  const { deploy } = await loadDeployModule();
+  for (const channel of ["production", "beta"]) {
+    const cloudflare = createFakeCloudflare({ secrets: [], liveCommit: LIVE_COMMIT });
+    const deploying = deploy({
+      worker: "mlb",
+      channel,
+      fetchImpl: cloudflare.fetchImpl,
+      env: ENV,
+      script: "",
+      findChanges: () => ["apps/mlb/worker/src/index.js"],
+      isEarlier: () => false,
+      log: () => {},
+      pause: skipPause,
+    });
+    await assert.rejects(deploying, /has lost its STORE_KEY/);
+    assert.ok(!cloudflare.calls.some((call) => call.init.method === "PUT"));
+  }
 });
 
 test("a deploy that can't tell whether a live Worker has its key uploads nothing", async () => {

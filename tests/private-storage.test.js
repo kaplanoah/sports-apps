@@ -1,11 +1,12 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { randomBytes } from "node:crypto";
+import { createHash, randomBytes } from "node:crypto";
 import { decryptText, encryptText } from "../shared/worker/encryption.js";
-import { createPrivateStorage } from "../shared/worker/private-storage.js";
+import { createPrivateStorage, hashPrivately } from "../shared/worker/private-storage.js";
 import { createDurableObjectContext } from "./durable-object-context.js";
 import { STORE_ENV, STORE_KEY, encryptRecord } from "./store-key.js";
 
+const PREFIXES = ["push:"];
 const RECORD = { endpoint: "https://push.example.com/device" };
 
 test("encrypted text opens only with its key, in its place, unchanged", () => {
@@ -25,7 +26,7 @@ test("the same text is stored differently each time", () => {
 test("private storage reads encrypted and plain records alike, in a transaction too", async () => {
   const { ctx } = createDurableObjectContext();
   await ctx.storage.put({ "push:a": encryptRecord("push:a", RECORD), "push:b": RECORD });
-  const storage = createPrivateStorage(ctx.storage, STORE_ENV.STORE_KEY);
+  const storage = createPrivateStorage(ctx.storage, STORE_ENV.STORE_KEY, PREFIXES);
   const readBoth = async (source) => {
     assert.deepEqual(await source.get("push:a"), RECORD);
     assert.deepEqual(await source.get("push:b"), RECORD);
@@ -47,9 +48,56 @@ test("a record that can't be opened is an error, never a missing one", async () 
   await ctx.storage.put("push:a", encryptRecord("push:b", RECORD));
   const otherSecret = randomBytes(32).toString("base64url");
   for (const secret of [STORE_ENV.STORE_KEY, otherSecret, undefined]) {
-    const storage = createPrivateStorage(ctx.storage, secret);
+    const storage = createPrivateStorage(ctx.storage, secret, PREFIXES);
     await assert.rejects(storage.get("push:a"), /can't be opened/);
     await assert.rejects(storage.list({ prefix: "push:" }), /can't be opened/);
   }
-  assert.throws(() => createPrivateStorage(ctx.storage, "short"), /32 bytes/);
+  assert.throws(() => createPrivateStorage(ctx.storage, "short", PREFIXES), /32 bytes/);
+});
+
+test("private storage encrypts what it puts under a private key, one or many, and nothing else", async () => {
+  const { ctx, stored } = createDurableObjectContext();
+  const storage = createPrivateStorage(ctx.storage, STORE_ENV.STORE_KEY, PREFIXES);
+  await storage.put("push:a", RECORD);
+  await storage.put({ "push:b": RECORD, "season:a": RECORD });
+  await storage.transaction((transaction) => transaction.put("push:c", RECORD));
+  assert.deepEqual(stored.get("season:a"), RECORD);
+  for (const key of ["push:a", "push:b", "push:c"]) {
+    assert.deepEqual(Object.keys(stored.get(key)), ["encrypted"]);
+    assert.deepEqual(await storage.get(key), RECORD);
+  }
+});
+
+test("a private record is never stored without a key", async () => {
+  const { ctx, stored } = createDurableObjectContext();
+  const storage = createPrivateStorage(ctx.storage, undefined, PREFIXES);
+  await assert.rejects(storage.put("push:a", RECORD), /STORE_KEY/);
+  await storage.put("season:a", RECORD);
+  assert.deepEqual([...stored.keys()], ["season:a"]);
+});
+
+test("records stored plain are encrypted once, and those already encrypted stay as they are", async () => {
+  const { ctx, stored } = createDurableObjectContext();
+  const encrypted = encryptRecord("push:a", RECORD);
+  const plain = Object.fromEntries(
+    Array.from({ length: 200 }, (_, index) => [`push:plain-${index}`, RECORD]),
+  );
+  for (const [key, value] of Object.entries({ "push:a": encrypted, "season:a": RECORD, ...plain }))
+    stored.set(key, value);
+  const storage = createPrivateStorage(ctx.storage, STORE_ENV.STORE_KEY, PREFIXES);
+  await storage.encryptStoredRecords();
+  assert.deepEqual(stored.get("push:a"), encrypted);
+  assert.deepEqual(stored.get("season:a"), RECORD);
+  for (const key of Object.keys(plain)) assert.ok(stored.get(key).encrypted, key);
+  assert.deepEqual(await storage.get("push:plain-199"), RECORD);
+});
+
+test("a private hash is one text's under one key, and not its plain hash", () => {
+  const hash = hashPrivately("192.0.2.1", STORE_ENV.STORE_KEY);
+  assert.match(hash, /^[0-9a-f]{64}$/);
+  assert.equal(hashPrivately("192.0.2.1", STORE_ENV.STORE_KEY), hash);
+  assert.notEqual(hashPrivately("192.0.2.2", STORE_ENV.STORE_KEY), hash);
+  assert.notEqual(hashPrivately("192.0.2.1", randomBytes(32).toString("base64url")), hash);
+  assert.notEqual(createHash("sha256").update("192.0.2.1").digest("hex"), hash);
+  assert.throws(() => hashPrivately("192.0.2.1", undefined), /STORE_KEY/);
 });

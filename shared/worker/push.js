@@ -18,6 +18,12 @@ import { respondError, respondJson } from "./responses.js";
 export const PUSH_SIGNING_KEY = "push:signing-key";
 export const PUSH_SUBSCRIPTION_PREFIX = "push:subscription:";
 export const PUSH_RETIRED_PREFIX = "push:retired:";
+/** What the keys of the records that name a phone, or sign what is sent to it, start with. */
+export const PUSH_PRIVATE_PREFIXES = [
+  PUSH_SIGNING_KEY,
+  PUSH_SUBSCRIPTION_PREFIX,
+  PUSH_RETIRED_PREFIX,
+];
 const MAX_BODY_BYTES = 4 * 1024;
 const MAX_SUBSCRIPTIONS = 100;
 const FAILING_FOR_MS = 7 * 24 * 60 * 60 * 1000;
