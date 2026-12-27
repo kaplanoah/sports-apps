@@ -110,7 +110,7 @@ const isFailedEveryTry = (test) => (test.results ?? []).length > 0 && test.resul
 /**
  * Each test in the reports with its runs and failures, the most failed first. A test run many
  * times over appears once, with every run counted.
- * @param {{ test: any }[]} tests
+ * @param {{ spec: any, test: any, titles: string[] }[]} tests
  * @returns {TestRuns[]}
  */
 const countTestRuns = (tests) => {
