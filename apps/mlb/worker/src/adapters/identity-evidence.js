@@ -97,16 +97,6 @@ export function readCatalog(record, at, requestPath, season) {
   return games.length ? { at: record.answer.at, games } : null;
 }
 
-/** @param {any[]} games @param {string} id */
-export function isListedStarter(games, id) {
-  return games.some((row) =>
-    [row?.teams?.away, row?.teams?.home].some(
-      (side) =>
-        Number.isSafeInteger(side?.probablePitcher?.id) && String(side.probablePitcher.id) === id,
-    ),
-  );
-}
-
 /** @param {any} catalog @param {string} id */
 export function readIndependentEvidence(catalog, id) {
   const scope = readCatalogScope(catalog);
@@ -165,7 +155,6 @@ export function readRotationScope(key, rotation) {
     !readMlbTeamId(match[2]) ||
     rotation?.club !== match[2] ||
     !Array.isArray(rotation.games) ||
-    !rotation.games.length ||
     rotation.games.length > MAX_ROTATION_ROWS
   )
     return null;
@@ -175,18 +164,4 @@ export function readRotationScope(key, rotation) {
     return null;
   const ids = [...new Set(rotation.games.map((row) => String(row.id)))].sort();
   return { season, ids, rows: rotation.games.length };
-}
-
-/** @param {string[]} ids @param {any[]} catalogs */
-export function selectRotationCandidates(ids, catalogs) {
-  const games = new Set();
-  for (const catalog of catalogs) {
-    const scope = readCatalogScope(catalog);
-    if (!scope) continue;
-    for (const game of catalog.games) {
-      const evidence = readGameEvidence(game, scope);
-      if (evidence && isAdmittedCompetition(evidence)) games.add(evidence.id);
-    }
-  }
-  return ids.filter((id) => games.has(id));
 }

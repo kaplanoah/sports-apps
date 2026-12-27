@@ -1,17 +1,95 @@
+import { sortKeysDeeply } from "../../../../shared/page/json-shape.js";
 import { readCurrentSeason } from "../../../../shared/worker/store-reads.js";
 import { createIdentityLookup } from "../../../../shared/worker/identity.js";
 import { hashTextInFull } from "../../../../shared/worker/hash-text.js";
 import { nameFeedKey, nameStoredFeedKey } from "../../../../shared/worker/feed-keeper.js";
+import { CURRENT_SEASON_PATH } from "../../../../shared/page/store-path.js";
+import { LAST_SEASON } from "../../../../shared/worker/seasons.js";
+import { FIRST_SEASON, SEASON_PARAM } from "./mlb.js";
 import { listMlbRequests } from "./adapters/feed-requests.js";
 import { ROTATION_KEY_PREFIX } from "./adapters/rotations.js";
-import { readScheduleRevision } from "./season-updater.js";
-import { classifyCandidate } from "./identity-evidence-classification.js";
+import { readScheduleRevision, isScheduleRevisionKey } from "./season-updater.js";
+import {
+  classifyCandidate,
+  EVIDENCE_CLASSIFICATIONS,
+  EVIDENCE_REASONS,
+  EVIDENCE_FACT_FIELDS,
+} from "./identity-evidence-classification.js";
 import {
   readCatalog,
-  isListedStarter,
+  readIndependentEvidence,
   readRotationScope,
-  selectRotationCandidates,
+  MAX_ROTATION_ROWS,
 } from "./adapters/identity-evidence.js";
+
+export const EVIDENCE_VERSION = 2;
+export const MAX_EVIDENCE_ROTATIONS = 1000;
+const FEED_PREFIX = nameStoredFeedKey("");
+const INVENTORY_BATCH = 5;
+const ASSOCIATION_BATCH = 4;
+const CATALOG_BATCH = 3;
+const YEAR_COUNT = LAST_SEASON - FIRST_SEASON + 1;
+export const EVIDENCE_POPULATION_LIMIT =
+  MAX_EVIDENCE_ROTATIONS * (2 + MAX_ROTATION_ROWS * (1 + Math.ceil(YEAR_COUNT / CATALOG_BATCH))) +
+  1;
+const STAGES = new Set(["inventory", "associations", "catalogs", "done"]);
+const LOCAL_REASONS = {
+  associationMismatch: "association_mismatch",
+  associationProblem: "association_problem",
+  retainedFactsUnverified: "retained_facts_unverified",
+};
+const GROUP_REASONS = new Set([
+  ...Object.values(EVIDENCE_REASONS),
+  ...Object.values(LOCAL_REASONS),
+]);
+const COUNT_NAMES = [
+  "rotations",
+  "numbers",
+  "rotationsExamined",
+  "visited",
+  "selected",
+  "examined",
+  "absent",
+  "coherent",
+  "inconsistent",
+  "excluded",
+  "unresolved",
+  "invalidRotations",
+];
+let catalogKeys;
+
+function listCatalogKeys() {
+  catalogKeys ??= Promise.all(
+    Array.from({ length: YEAR_COUNT }, async (_, offset) =>
+      nameStoredFeedKey(
+        await nameFeedKey("seasonGames", listMlbRequests(FIRST_SEASON + offset, 0).seasonGames),
+      ),
+    ),
+  ).then((keys) => new Set(keys));
+  return catalogKeys;
+}
+
+/** @param {string} key */
+export async function isEvidenceSourceKey(key) {
+  if (
+    key.startsWith(ROTATION_KEY_PREFIX) ||
+    key === CURRENT_SEASON_PATH ||
+    isScheduleRevisionKey(key)
+  )
+    return true;
+  return key.startsWith(FEED_PREFIX) && (await listCatalogKeys()).has(key);
+}
+
+/** @param {string} key @param {any} value @param {number} at */
+export function readEvidenceSourceValue(key, value, at) {
+  if (!key.startsWith(FEED_PREFIX)) return value;
+  const captured = value?.answer?.at;
+  return {
+    data: value?.answer?.data ?? null,
+    usable:
+      value?.failedAt === undefined && Number.isFinite(captured) && captured >= 0 && captured <= at,
+  };
+}
 
 /** @param {string} reason @param {number} at @param {any} [scope] */
 export const describeUnavailableEvidence = (reason, at, scope = {}) => ({
@@ -23,185 +101,449 @@ export const describeUnavailableEvidence = (reason, at, scope = {}) => ({
   unexamined: null,
   unresolved: null,
   populationComplete: false,
+  scopeVerified: false,
   acceptanceEstablished: false,
   ...scope,
 });
 
+function createCensus() {
+  return {
+    version: EVIDENCE_VERSION,
+    stage: "inventory",
+    after: "",
+    current: null,
+    years: [],
+    inventoryDigest: "",
+    examinedDigest: "",
+    counts: Object.fromEntries(COUNT_NAMES.map((name) => [name, 0])),
+    availableYears: [],
+    unavailableYears: [],
+    groups: [],
+    rotation: null,
+    pending: null,
+  };
+}
+
+const isYear = SEASON_PARAM.isSeason;
+const isOffset = (value) => Number.isSafeInteger(value) && value >= 0;
+const isDigest = (value) => typeof value === "string" && /^[0-9a-f]{64}$/.test(value);
+const FACT_FIELDS = new Set(EVIDENCE_FACT_FIELDS);
+const isOutcome = (value) =>
+  value &&
+  Object.values(EVIDENCE_CLASSIFICATIONS).includes(value.classification) &&
+  (value.reason === undefined || GROUP_REASONS.has(value.reason)) &&
+  [value.unresolvedFields, value.missingRetainedFields, value.inconsistentFields].every(
+    (fields) =>
+      fields === undefined ||
+      (Array.isArray(fields) &&
+        fields.length <= FACT_FIELDS.size &&
+        fields.every((field) => FACT_FIELDS.has(field))),
+  );
+function isYearList(value) {
+  return (
+    Array.isArray(value) &&
+    value.length <= YEAR_COUNT &&
+    value.every(isYear) &&
+    new Set(value).size === value.length
+  );
+}
+
+function hasConsistentCounts(state) {
+  const counts = state.counts;
+  if (
+    !COUNT_NAMES.every((name) => isOffset(counts?.[name])) ||
+    counts.rotations > MAX_EVIDENCE_ROTATIONS ||
+    counts.numbers > MAX_EVIDENCE_ROTATIONS * MAX_ROTATION_ROWS ||
+    counts.rotationsExamined > counts.rotations ||
+    counts.absent + counts.selected !== counts.visited ||
+    counts.selected !== counts.examined + (state.pending === null ? 0 : 1) ||
+    (state.stage !== "inventory" && counts.visited > counts.numbers)
+  )
+    return false;
+  if (
+    !Array.isArray(state.groups) ||
+    state.groups.length > Object.keys(EVIDENCE_REASONS).length + 4 ||
+    !state.groups.every(
+      (group) =>
+        Object.values(EVIDENCE_CLASSIFICATIONS).includes(group.classification) &&
+        (group.reason === null || GROUP_REASONS.has(group.reason)) &&
+        isOffset(group.count) &&
+        group.count > 0,
+    )
+  )
+    return false;
+  const countGroups = (predicate) =>
+    state.groups.filter(predicate).reduce((total, group) => total + group.count, 0);
+  return (
+    countGroups(() => true) === counts.examined &&
+    countGroups((group) => group.classification === EVIDENCE_CLASSIFICATIONS.coherent) ===
+      counts.coherent &&
+    countGroups((group) => group.classification === EVIDENCE_CLASSIFICATIONS.inconsistent) ===
+      counts.inconsistent &&
+    countGroups((group) => group.classification === EVIDENCE_CLASSIFICATIONS.excluded) ===
+      counts.excluded &&
+    countGroups(
+      (group) =>
+        group.classification === EVIDENCE_CLASSIFICATIONS.unresolved ||
+        group.reason === LOCAL_REASONS.retainedFactsUnverified,
+    ) === counts.unresolved
+  );
+}
+
+function isRotationCursor(value) {
+  return (
+    value === null ||
+    (typeof value?.key === "string" &&
+      value.key.startsWith(ROTATION_KEY_PREFIX) &&
+      isOffset(value.offset) &&
+      isDigest(value.digest))
+  );
+}
+
+function isPendingCursor(value, years) {
+  return (
+    value === null ||
+    (typeof value?.id === "string" &&
+      /^[1-9][0-9]{0,15}$/.test(value.id) &&
+      isOffset(value.yearOffset) &&
+      value.yearOffset <= years.length &&
+      isDigest(value.associationDigest) &&
+      (value.factsDigest === null || isDigest(value.factsDigest)) &&
+      typeof value.conflict === "boolean" &&
+      (value.chosen === null ||
+        (isDigest(value.chosen?.signature) && isOutcome(value.chosen.outcome))))
+  );
+}
+
+function isCensus(value) {
+  if (
+    value?.version !== EVIDENCE_VERSION ||
+    !STAGES.has(value.stage) ||
+    !isYear(value.current) ||
+    !isYearList(value.years) ||
+    !isYearList(value.availableYears) ||
+    !isYearList(value.unavailableYears) ||
+    !value.years.includes(value.current) ||
+    ![...value.availableYears, ...value.unavailableYears].every((year) =>
+      value.years.includes(year),
+    ) ||
+    typeof value.after !== "string" ||
+    (value.after && !value.after.startsWith(ROTATION_KEY_PREFIX)) ||
+    !(value.inventoryDigest === "" || isDigest(value.inventoryDigest)) ||
+    !(value.examinedDigest === "" || isDigest(value.examinedDigest)) ||
+    !isRotationCursor(value.rotation) ||
+    !isPendingCursor(value.pending, value.years) ||
+    !hasConsistentCounts(value)
+  )
+    return false;
+  if (value.stage === "inventory" || value.stage === "done")
+    return value.rotation === null && value.pending === null;
+  if (value.stage === "catalogs") return value.rotation !== null && value.pending !== null;
+  return value.pending === null;
+}
+
+const addYears = (years, added) => [...new Set([...years, ...added])].sort((a, b) => a - b);
+const readValueDigest = (value) => hashTextInFull(JSON.stringify(sortKeysDeeply(value)));
+const readDigest = (key, value) => readValueDigest([key, value]);
+const appendDigest = (previous, key, value) => readValueDigest([previous, key, value]);
+
+function describeCensus(state, at) {
+  const counts = state.counts;
+  const inventoryComplete = state.stage !== "inventory";
+  const complete =
+    state.stage === "done" &&
+    counts.invalidRotations === 0 &&
+    counts.rotationsExamined === counts.rotations &&
+    counts.visited === counts.numbers &&
+    counts.selected === counts.examined;
+  const verified =
+    complete &&
+    counts.numbers > 0 &&
+    counts.unresolved === 0 &&
+    counts.inconsistent === 0 &&
+    counts.excluded === 0;
+  return {
+    available: true,
+    observedAt: at,
+    scope: "retained_rotation_number_memberships",
+    phase: state.stage,
+    rotationsInventoried: counts.rotations,
+    rotationDocuments: inventoryComplete ? counts.rotations : null,
+    rotationsExamined: counts.rotationsExamined,
+    populationTotal: inventoryComplete && !counts.invalidRotations ? counts.numbers : null,
+    visited: counts.visited,
+    selected: counts.selected,
+    examined: counts.examined,
+    absentAssociations: counts.absent,
+    unexamined:
+      inventoryComplete && !counts.invalidRotations ? counts.numbers - counts.visited : null,
+    pendingAssociations: counts.selected - counts.examined,
+    coherent: counts.coherent,
+    inconsistent: counts.inconsistent,
+    excluded: counts.excluded,
+    observedUnresolved: counts.unresolved,
+    unresolved: complete ? counts.unresolved : null,
+    invalidRotations: counts.invalidRotations,
+    populationComplete: complete,
+    scopeVerified: verified,
+    acceptanceEstablished: false,
+    reason:
+      state.stage !== "done"
+        ? "verification_pending"
+        : counts.invalidRotations
+          ? "rotation_evidence_unavailable"
+          : counts.unresolved
+            ? "unresolved_associations"
+            : counts.inconsistent
+              ? "inconsistent_associations"
+              : counts.excluded
+                ? "excluded_competition"
+                : verified
+                  ? "retained_scope_verified"
+                  : "no_retained_rotation_numbers",
+    groups: state.groups,
+    source: {
+      sport: 1,
+      requestedYears: state.years,
+      availableYears: state.availableYears,
+      unavailableYears: state.unavailableYears,
+      freshness: "retained_not_refetched",
+    },
+  };
+}
+
+function recordOutcome(state, outcome) {
+  const counts = state.counts;
+  counts.examined++;
+  const uncertain =
+    outcome.classification === EVIDENCE_CLASSIFICATIONS.unresolved ||
+    outcome.unresolvedFields?.length ||
+    outcome.missingRetainedFields?.length;
+  if (uncertain) counts.unresolved++;
+  if (outcome.classification === EVIDENCE_CLASSIFICATIONS.coherent) counts.coherent++;
+  if (outcome.classification === EVIDENCE_CLASSIFICATIONS.inconsistent) counts.inconsistent++;
+  if (outcome.classification === EVIDENCE_CLASSIFICATIONS.excluded) counts.excluded++;
+  const reason = outcome.reason ?? (uncertain ? LOCAL_REASONS.retainedFactsUnverified : null);
+  const group = state.groups.find(
+    (row) => row.classification === outcome.classification && row.reason === reason,
+  );
+  if (group) group.count++;
+  else state.groups.push({ classification: outcome.classification, reason, count: 1 });
+}
+
+async function inventoryRotations(reader, state) {
+  const current = await readCurrentSeason((key) => reader.get(key));
+  if (!isYear(current) || (state.current !== null && state.current !== current))
+    return "current_season_unavailable";
+  state.current = current;
+  state.years = addYears(state.years, [current]);
+  const rows = await reader.list({
+    prefix: ROTATION_KEY_PREFIX,
+    ...(state.after && { startAfter: state.after }),
+    limit: INVENTORY_BATCH,
+  });
+  for (const [key, value] of rows) {
+    if (state.counts.rotations >= MAX_EVIDENCE_ROTATIONS) return "rotation_population_limit";
+    state.inventoryDigest = await appendDigest(state.inventoryDigest, key, value);
+    state.counts.rotations++;
+    const scope = readRotationScope(key, value);
+    if (!scope || scope.season > current) state.counts.invalidRotations++;
+    else {
+      state.counts.numbers += scope.ids.length;
+      state.years = addYears(state.years, [scope.season, Math.min(scope.season + 1, current)]);
+    }
+    state.after = key;
+  }
+  if (rows.size < INVENTORY_BATCH) {
+    state.stage = "associations";
+    state.after = "";
+  }
+  return null;
+}
+
+async function readRotation(reader, state) {
+  if (state.rotation) {
+    const value = await reader.get(state.rotation.key);
+    if ((await readDigest(state.rotation.key, value)) !== state.rotation.digest)
+      return { error: "evidence_inputs_changed" };
+    return { value, scope: readRotationScope(state.rotation.key, value) };
+  }
+  const rows = await reader.list({
+    prefix: ROTATION_KEY_PREFIX,
+    ...(state.after && { startAfter: state.after }),
+    limit: 1,
+  });
+  if (!rows.size) {
+    if (state.examinedDigest !== state.inventoryDigest) return { error: "evidence_inputs_changed" };
+    state.stage = "done";
+    return {};
+  }
+  const [key, value] = [...rows][0];
+  state.examinedDigest = await appendDigest(state.examinedDigest, key, value);
+  state.counts.rotationsExamined++;
+  state.rotation = { key, offset: 0, digest: await readDigest(key, value) };
+  return { value, scope: readRotationScope(key, value) };
+}
+
+function advanceRotation(state) {
+  state.after = state.rotation.key;
+  state.rotation = null;
+}
+
+async function enumerateAssociations(reader, state) {
+  const row = await readRotation(reader, state);
+  if (row.error || state.stage === "done") return row.error ?? null;
+  if (!row.scope || row.scope.season > state.current) {
+    advanceRotation(state);
+    return null;
+  }
+  if (state.rotation.offset > row.scope.ids.length) return "evidence_checkpoint_unavailable";
+  const lookup = createIdentityLookup(reader, "mlb");
+  for (
+    let count = 0;
+    count < ASSOCIATION_BATCH && state.rotation.offset < row.scope.ids.length;
+    count++
+  ) {
+    const id = row.scope.ids[state.rotation.offset++];
+    const association = await lookup.readAssociation("game", "mlb", id);
+    const problem = await lookup.readAssociationProblem("game", "mlb", id);
+    state.counts.visited++;
+    if (association === null && problem === null) {
+      state.counts.absent++;
+      continue;
+    }
+    state.counts.selected++;
+    if (problem !== null) {
+      recordOutcome(state, {
+        classification: EVIDENCE_CLASSIFICATIONS.unresolved,
+        reason: LOCAL_REASONS.associationProblem,
+      });
+      continue;
+    }
+    state.pending = {
+      id,
+      associationDigest: await readValueDigest(association),
+      factsDigest: null,
+      yearOffset: 0,
+      chosen: null,
+      conflict: false,
+    };
+    state.stage = "catalogs";
+    return null;
+  }
+  if (state.rotation.offset >= row.scope.ids.length) advanceRotation(state);
+  return null;
+}
+
+async function joinCatalogs(reader, state, at) {
+  const row = await readRotation(reader, state);
+  if (row.error) return row.error;
+  const pending = state.pending;
+  if (!pending || row.scope?.ids[state.rotation.offset - 1] !== pending.id)
+    return "evidence_checkpoint_unavailable";
+  const lookup = createIdentityLookup(reader, "mlb");
+  const inspected = await lookup.inspectAssociation("game", "mlb", pending.id);
+  const { association, entry, problem, coherent } = inspected;
+  if ((await readValueDigest(association)) !== pending.associationDigest)
+    return "evidence_inputs_changed";
+  if (problem !== null) {
+    recordOutcome(state, {
+      classification: EVIDENCE_CLASSIFICATIONS.unresolved,
+      reason: LOCAL_REASONS.associationProblem,
+    });
+  } else if (!coherent) {
+    recordOutcome(state, {
+      classification: EVIDENCE_CLASSIFICATIONS.unresolved,
+      reason: LOCAL_REASONS.associationMismatch,
+    });
+  } else {
+    const factsDigest = await readValueDigest(entry);
+    if (pending.factsDigest !== null && pending.factsDigest !== factsDigest)
+      return "evidence_inputs_changed";
+    pending.factsDigest = factsDigest;
+    for (let count = 0; count < CATALOG_BATCH && pending.yearOffset < state.years.length; count++) {
+      const year = state.years[pending.yearOffset++];
+      const requestPath = listMlbRequests(year, at).seasonGames;
+      const key = nameStoredFeedKey(await nameFeedKey("seasonGames", requestPath));
+      const record = await reader.get(key);
+      const catalog = readCatalog(record, at, requestPath, year);
+      const revision = catalog
+        ? await readScheduleRevision({ read: (name) => reader.get(name) }, year)
+        : null;
+      if (!catalog || revision === null) {
+        state.unavailableYears = addYears(state.unavailableYears, [year]);
+        continue;
+      }
+      state.availableYears = addYears(state.availableYears, [year]);
+      const source = {
+        provider: "mlb-stats",
+        selection: "configured-season",
+        requestPath,
+        games: catalog.games,
+      };
+      const independent = readIndependentEvidence(source, pending.id);
+      if (!independent.evidence.length) continue;
+      const signature = await readValueDigest(independent.evidence);
+      const outcome = classifyCandidate(
+        { vendorId: pending.id, facts: entry.facts },
+        [source],
+        state.years,
+      );
+      if (pending.chosen && pending.chosen.signature !== signature) pending.conflict = true;
+      else pending.chosen = { signature, outcome };
+    }
+    if (pending.yearOffset < state.years.length) return null;
+    recordOutcome(
+      state,
+      pending.conflict || !pending.chosen
+        ? {
+            classification: EVIDENCE_CLASSIFICATIONS.unresolved,
+            reason: pending.conflict
+              ? EVIDENCE_REASONS.conflictingRecords
+              : EVIDENCE_REASONS.identityUnavailable,
+          }
+        : pending.chosen.outcome,
+    );
+  }
+  state.pending = null;
+  state.stage = "associations";
+  if (state.rotation.offset >= row.scope.ids.length) advanceRotation(state);
+  return null;
+}
+
 /**
- * A bounded search result describes only the current rotation document, never a historical census.
+ * Reads one bounded part of the retained rotation population; cursors never leave the audit.
  * @param {{get: (key: string) => Promise<any>, list: (options: any) => Promise<Map<string, any>>}} reader
  * @param {any} after
  * @param {number} at
  */
 export async function readEvidenceCohort(reader, after, at) {
-  const pending = after && typeof after === "object" ? after : null;
-  if (
-    pending
-      ? typeof pending.key !== "string" ||
-        !pending.key.startsWith(ROTATION_KEY_PREFIX) ||
-        !Number.isSafeInteger(pending.offset) ||
-        pending.offset < 1 ||
-        !/^[0-9a-f]{64}$/.test(pending.token)
-      : typeof after !== "string"
-  )
+  if (after !== "" && !isCensus(after))
     return {
       done: true,
       receipt: describeUnavailableEvidence("evidence_checkpoint_unavailable", at),
     };
-  const sources = pending
-    ? new Map([[pending.key, await reader.get(pending.key)]])
-    : await reader.list({
-        prefix: ROTATION_KEY_PREFIX,
-        ...(after && { startAfter: after }),
-        limit: 1,
-      });
-  if (!sources.size)
+  const state = after === "" ? createCensus() : structuredClone(after);
+  let error;
+  try {
+    if (state.stage === "inventory") error = await inventoryRotations(reader, state);
+    else if (state.stage === "associations") error = await enumerateAssociations(reader, state);
+    else if (state.stage === "catalogs") error = await joinCatalogs(reader, state, at);
+  } catch (failure) {
+    if (failure instanceof RangeError || failure instanceof TypeError) throw failure;
     return {
-      done: true,
-      receipt: describeUnavailableEvidence("no_more_retained_rotation_documents", at),
-    };
-  const [key, rotation] = [...sources][0];
-  const rotationScope = readRotationScope(key, rotation);
-  const result = (receipt, cursor = key) => ({ cursor, done: false, receipt });
-  if (!rotationScope)
-    return {
-      ...result(describeUnavailableEvidence("rotation_evidence_unavailable", at)),
-      done: !!pending,
-    };
-  const current = await readCurrentSeason((name) => reader.get(name));
-  if (!Number.isInteger(current))
-    return { ...result(describeUnavailableEvidence("current_season_unavailable", at)), done: true };
-  const requestedYears = [
-    ...new Set([rotationScope.season, Math.min(rotationScope.season + 1, current), current]),
-  ].sort();
-  const catalogs = [];
-  const revisions = [];
-  const capturedAt = [];
-  const unavailableYears = [];
-  const failedYears = [];
-  const availableYears = [];
-  for (const season of requestedYears) {
-    const requestPath = listMlbRequests(season, at).seasonGames;
-    const catalogKey = nameStoredFeedKey(await nameFeedKey("seasonGames", requestPath));
-    const record = await reader.get(catalogKey);
-    if (record?.failedAt !== undefined) failedYears.push(season);
-    const catalog = readCatalog(record, at, requestPath, season);
-    const revision = catalog
-      ? await readScheduleRevision({ read: (name) => reader.get(name) }, season)
-      : null;
-    if (!catalog || revision === null) {
-      unavailableYears.push(season);
-      continue;
-    }
-    catalogs.push({
-      provider: "mlb-stats",
-      selection: "configured-season",
-      requestPath,
-      games: catalog.games,
-    });
-    capturedAt.push(catalog.at);
-    revisions.push(revision);
-    availableYears.push(season);
-  }
-  const scope = {
-    scope: "one_retained_rotation_document",
-    rotationSeason: rotationScope.season,
-    rotationRows: rotationScope.rows,
-    unexamined: rotationScope.ids.length,
-    source: {
-      sport: 1,
-      requestedYears,
-      availableYears,
-      unavailableYears,
-      failedYears,
-      capturedAt,
-      completeness: "not_established",
-      freshness: "retained_not_refetched",
-    },
-  };
-  if (!catalogs.length)
-    return {
-      ...result(describeUnavailableEvidence("retained_catalog_unavailable", at, scope)),
-      done: true,
-    };
-  // Continuation binds the actual retained inputs, not a marker that can outlive a partial refresh.
-  // Each receipt still describes this transaction only; earlier absent lookups are not combined.
-  const token = await hashTextInFull(
-    JSON.stringify({ rotation, catalogs, revisions, source: scope.source }),
-  );
-  if (pending && pending.token !== token)
-    return {
-      done: true,
-      receipt: describeUnavailableEvidence("evidence_inputs_changed", at, scope),
-    };
-  const ordered = selectRotationCandidates(rotationScope.ids, catalogs);
-  const offset = pending?.offset ?? 0;
-  if (pending && offset >= ordered.length)
-    return {
-      done: true,
-      receipt: describeUnavailableEvidence("evidence_checkpoint_unavailable", at, scope),
-    };
-  if (!ordered.length)
-    return result(describeUnavailableEvidence("independent_identity_unavailable", at, scope));
-  const id = ordered[offset];
-  const nextCursor = offset + 1 < ordered.length ? { key, offset: offset + 1, token } : key;
-  const counts = { selected: 1, unexamined: rotationScope.ids.length - 1 };
-  const snapshot = {
-    available: true,
-    observedAt: at,
-    ...scope,
-    ...counts,
-    populationUnexamined: null,
-    populationComplete: false,
-    acceptanceEstablished: false,
-  };
-  const lookup = createIdentityLookup(reader, "mlb");
-  const internalId = await lookup.read("game", "mlb", id);
-  if (!internalId)
-    return result(
-      {
-        ...snapshot,
-        examined: 0,
-        absentAssociations: 1,
-        unresolved: 0,
-        reason: "no_typed_game_association",
+      cursor: after,
+      done: false,
+      receipt: {
+        ...describeCensus(after === "" ? createCensus() : after, at),
+        available: false,
+        reason: "evidence_read_failed",
+        populationComplete: false,
+        scopeVerified: false,
+        unresolved: null,
       },
-      nextCursor,
-    );
-  const entry = await lookup.readEntry("game", internalId);
-  if (entry?.league !== "mlb" || entry.type !== "game" || entry.vendors?.mlb !== id)
-    return {
-      cursor: key,
-      done: true,
-      receipt: describeUnavailableEvidence("association_mismatch", at, { ...scope, ...counts }),
     };
-  const evidence = classifyCandidate(
-    { vendorId: id, facts: entry.facts },
-    catalogs,
-    requestedYears,
-  );
-  return {
-    cursor: key,
-    done: true,
-    receipt: {
-      ...snapshot,
-      examined: 1,
-      absentAssociations: 0,
-      unresolved: Number(
-        !!(
-          evidence.classification === "unresolved" ||
-          evidence.unresolvedFields?.length ||
-          evidence.missingRetainedFields?.length
-        ),
-      ),
-      classification: evidence.classification,
-      reason: evidence.reason ?? null,
-      inconsistentFields: evidence.inconsistentFields ?? [],
-      unresolvedFields: evidence.unresolvedFields ?? [],
-      missingRetainedFields: evidence.missingRetainedFields ?? [],
-      providerStarterObserved: catalogs.some((catalog) => isListedStarter(catalog.games, id)),
-      selection: "rotation_starter_with_typed_game_association",
-      consistency: "same_transaction",
-    },
-  };
+  }
+  if (error) return { done: true, receipt: describeUnavailableEvidence(error, at) };
+  return { cursor: state, done: state.stage === "done", receipt: describeCensus(state, at) };
 }

@@ -833,7 +833,7 @@ for (const variant of ["shared", "WNBA"]) {
   });
 }
 
-function createEvidenceAudit(callback) {
+function createEvidenceAudit(callback, limits = {}) {
   const context = createDurableObjectContext();
   let at = OPTIONAL_WORK_AT;
   context.stored.set(IDENTITY_BACKFILL_KEY, {
@@ -852,7 +852,7 @@ function createEvidenceAudit(callback) {
       hasFailedSources: async () => false,
       forgetSource: async () => false,
       registerObservations: async () => [],
-      evidence: { read: callback, unavailable: describeOptionalUnavailable },
+      evidence: { read: callback, unavailable: describeOptionalUnavailable, ...limits },
     },
     () => at,
   );
@@ -917,6 +917,39 @@ test("finite search stops after its source cap and never restarts a completed st
   assert.equal(h.stored.get(IDENTITY_WORK_KEY).used, EVIDENCE_SOURCE_LIMIT * IDENTITY_WORK_PER_RUN);
   assert.equal(h.stored.get(IDENTITY_BACKFILL_KEY).checkedDocuments, 999);
   assert.equal(h.stored.get(IDENTITY_BACKFILL_KEY).complete, true);
+});
+
+test("a policy's own population bound stops the search and says its receipt is cut short", async () => {
+  let calls = 0;
+  const h = createEvidenceAudit(
+    async () => {
+      calls++;
+      return {
+        cursor: "retained-source",
+        done: false,
+        receipt: { available: true, reason: "verification_pending", populationComplete: true },
+      };
+    },
+    { limit: 3 },
+  );
+  for (let count = 0; count < 5; count++) {
+    await h.audit.backfillWhenDue({});
+    h.advance();
+  }
+  assert.equal(calls, 3);
+  const status = await h.audit.readStatus(0);
+  assert.deepEqual(status.evidence, {
+    available: true,
+    reason: "evidence_source_limit",
+    truncated: true,
+    populationComplete: false,
+  });
+  assert.deepEqual(status.evidenceSearch, {
+    attempts: 3,
+    limit: 3,
+    stopped: true,
+    populationComplete: false,
+  });
 });
 
 test("the evidence ceiling cannot block the normal required audit reservation", async () => {

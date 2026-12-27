@@ -8,6 +8,8 @@ import {
   isIdentityEntityKey,
   isIdentityVendorKey,
   IDENTITY_COVERAGE_KEY,
+  IDENTITY_EVIDENCE_WRITER_KEY,
+  invalidateIdentityEvidence,
   IDENTITY_ERROR_PREFIX,
   IDENTITY_MIGRATION_KEY,
   nameIdentityModeKey,
@@ -83,7 +85,46 @@ export function createIdentityDocuments(storage, policy, now = Date.now) {
   const lookup = createIdentityLookup(storage, policy.league, {
     readNativeVendor: async (reader) => ((await isInternalMode(reader)) ? policy.vendor : null),
     formerVendors: policy.formerVendors,
+    onGameChange: policy.evidence?.isSourceKey ? invalidateIdentityEvidence : null,
   });
+  const isEvidenceSource = async (key) => !!(await policy.evidence?.isSourceKey?.(key));
+  async function invalidateEvidenceSource(transaction, key, previous, next) {
+    if (!(await isEvidenceSource(key))) return;
+    const readValue = policy.evidence.readSourceValue ?? ((_key, value) => value);
+    if (!isSameJson(readValue(key, previous, now()), readValue(key, next, now())))
+      await invalidateIdentityEvidence(transaction);
+  }
+  async function writeEvidenceSource(key, value) {
+    const write = (transaction) =>
+      value === undefined ? transaction.delete(key) : transaction.put(key, value);
+    if (!(await isEvidenceSource(key))) return write(storage);
+    return storage.transaction(async (transaction) => {
+      const previous = await transaction.get(key);
+      const result = await write(transaction);
+      await invalidateEvidenceSource(transaction, key, previous, value);
+      return result;
+    });
+  }
+  /**
+   * Withdraws saved evidence when the store's last update came from a release that kept no
+   * evidence revisions, as after a rollback, since its writes could change a source unmarked. Only
+   * until a release's first update is saved does it also recognize the release it follows.
+   * @param {string | null} updatedBy the release that last updated the store
+   * @param {string | null} release the release now running
+   */
+  async function noteEvidenceWriter(updatedBy, release) {
+    if (!policy.evidence?.isSourceKey) return;
+    await storage.transaction(async (transaction) => {
+      const writer = await transaction.get(IDENTITY_EVIDENCE_WRITER_KEY);
+      const isTracked =
+        !!writer &&
+        (writer.release === updatedBy ||
+          (writer.release === release && writer.follows === updatedBy));
+      if (!isTracked) await invalidateIdentityEvidence(transaction);
+      const noted = updatedBy === release ? { release } : { release, follows: updatedBy };
+      if (!isSameJson(writer, noted)) await transaction.put(IDENTITY_EVIDENCE_WRITER_KEY, noted);
+    });
+  }
   const nameExistingIds = (observations) =>
     observations.map((observation) => ({
       ...observation,
@@ -319,7 +360,10 @@ export function createIdentityDocuments(storage, policy, now = Date.now) {
         else await updateDocumentCoverage(transaction, key, superseded ? current : document);
         if (superseded) return false;
         if (failed) await saveIdentityError(transaction, key, 1, "failed");
-        if (changed) await transaction.put(key, document);
+        if (changed) {
+          await transaction.put(key, document);
+          await invalidateEvidenceSource(transaction, key, current, document);
+        }
         await condition?.saveBeside(transaction);
         return changed;
       });
@@ -456,6 +500,10 @@ export function createIdentityDocuments(storage, policy, now = Date.now) {
     prepareDocumentWrite,
     prepareDetailWrite,
     publishDocument,
+    isEvidenceSource,
+    invalidateEvidenceSource,
+    writeEvidenceSource,
+    noteEvidenceWriter,
     forgetSource,
     backfill: backfill.backfill,
     backfillWhenDue: backfill.backfillWhenDue,
