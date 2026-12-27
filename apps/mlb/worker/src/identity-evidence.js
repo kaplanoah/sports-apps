@@ -17,22 +17,26 @@ import {
 } from "./identity-evidence-classification.js";
 import {
   readCatalog,
+  readCatalogStarters,
   readIndependentEvidence,
   readRotationScope,
   MAX_ROTATION_ROWS,
+  MAX_SEASON_STARTERS,
 } from "./adapters/identity-evidence.js";
 
-export const EVIDENCE_VERSION = 2;
+export const EVIDENCE_VERSION = 3;
 export const MAX_EVIDENCE_ROTATIONS = 1000;
 const FEED_PREFIX = nameStoredFeedKey("");
 const INVENTORY_BATCH = 5;
 const ASSOCIATION_BATCH = 4;
 const CATALOG_BATCH = 3;
 const YEAR_COUNT = LAST_SEASON - FIRST_SEASON + 1;
+const MAX_NUMBERS = MAX_EVIDENCE_ROTATIONS * MAX_ROTATION_ROWS + YEAR_COUNT * MAX_SEASON_STARTERS;
 export const EVIDENCE_POPULATION_LIMIT =
-  MAX_EVIDENCE_ROTATIONS * (2 + MAX_ROTATION_ROWS * (1 + Math.ceil(YEAR_COUNT / CATALOG_BATCH))) +
+  2 * (MAX_EVIDENCE_ROTATIONS + YEAR_COUNT) +
+  MAX_NUMBERS * (1 + Math.ceil(YEAR_COUNT / CATALOG_BATCH)) +
   1;
-const STAGES = new Set(["inventory", "associations", "catalogs", "done"]);
+const STAGES = new Set(["inventory", "starters", "associations", "catalogs", "done"]);
 const LOCAL_REASONS = {
   associationMismatch: "association_mismatch",
   associationProblem: "association_problem",
@@ -45,6 +49,7 @@ const GROUP_REASONS = new Set([
 const COUNT_NAMES = [
   "rotations",
   "numbers",
+  "unnamedStarts",
   "rotationsExamined",
   "visited",
   "selected",
@@ -118,8 +123,11 @@ function createCensus() {
     counts: Object.fromEntries(COUNT_NAMES.map((name) => [name, 0])),
     availableYears: [],
     unavailableYears: [],
+    starterYears: [],
+    unavailableStarterYears: [],
+    pendingStarterYears: [],
     groups: [],
-    rotation: null,
+    source: null,
     pending: null,
   };
 }
@@ -148,16 +156,18 @@ function isYearList(value) {
   );
 }
 
+const isInventorying = (state) => state.stage === "inventory" || state.stage === "starters";
+
 function hasConsistentCounts(state) {
   const counts = state.counts;
   if (
     !COUNT_NAMES.every((name) => isOffset(counts?.[name])) ||
     counts.rotations > MAX_EVIDENCE_ROTATIONS ||
-    counts.numbers > MAX_EVIDENCE_ROTATIONS * MAX_ROTATION_ROWS ||
+    counts.numbers > MAX_NUMBERS ||
     counts.rotationsExamined > counts.rotations ||
     counts.absent + counts.selected !== counts.visited ||
     counts.selected !== counts.examined + (state.pending === null ? 0 : 1) ||
-    (state.stage !== "inventory" && counts.visited > counts.numbers)
+    (!isInventorying(state) && counts.visited > counts.numbers)
   )
     return false;
   if (
@@ -190,11 +200,12 @@ function hasConsistentCounts(state) {
   );
 }
 
-function isRotationCursor(value) {
+function isSourceCursor(value, starterYears) {
   return (
     value === null ||
-    (typeof value?.key === "string" &&
-      value.key.startsWith(ROTATION_KEY_PREFIX) &&
+    ((value?.year === null
+      ? typeof value.key === "string" && value.key.startsWith(ROTATION_KEY_PREFIX)
+      : value?.key === null && starterYears.includes(value.year)) &&
       isOffset(value.offset) &&
       isDigest(value.digest))
   );
@@ -223,22 +234,28 @@ function isCensus(value) {
     !isYearList(value.years) ||
     !isYearList(value.availableYears) ||
     !isYearList(value.unavailableYears) ||
+    !isYearList(value.starterYears) ||
+    !isYearList(value.unavailableStarterYears) ||
+    !isYearList(value.pendingStarterYears) ||
     !value.years.includes(value.current) ||
-    ![...value.availableYears, ...value.unavailableYears].every((year) =>
+    ![...value.availableYears, ...value.unavailableYears, ...value.starterYears].every((year) =>
       value.years.includes(year),
+    ) ||
+    ![...value.unavailableStarterYears, ...value.pendingStarterYears].every((year) =>
+      value.starterYears.includes(year),
     ) ||
     typeof value.after !== "string" ||
     (value.after && !value.after.startsWith(ROTATION_KEY_PREFIX)) ||
     !(value.inventoryDigest === "" || isDigest(value.inventoryDigest)) ||
     !(value.examinedDigest === "" || isDigest(value.examinedDigest)) ||
-    !isRotationCursor(value.rotation) ||
+    !isSourceCursor(value.source, value.starterYears) ||
     !isPendingCursor(value.pending, value.years) ||
     !hasConsistentCounts(value)
   )
     return false;
-  if (value.stage === "inventory" || value.stage === "done")
-    return value.rotation === null && value.pending === null;
-  if (value.stage === "catalogs") return value.rotation !== null && value.pending !== null;
+  if (isInventorying(value) || value.stage === "done")
+    return value.source === null && value.pending === null;
+  if (value.stage === "catalogs") return value.source !== null && value.pending !== null;
   return value.pending === null;
 }
 
@@ -249,10 +266,12 @@ const appendDigest = (previous, key, value) => readValueDigest([previous, key, v
 
 function describeCensus(state, at) {
   const counts = state.counts;
-  const inventoryComplete = state.stage !== "inventory";
+  const inventoryComplete = !isInventorying(state);
+  const inventoryUsable =
+    inventoryComplete && !counts.invalidRotations && !state.unavailableStarterYears.length;
   const complete =
     state.stage === "done" &&
-    counts.invalidRotations === 0 &&
+    inventoryUsable &&
     counts.rotationsExamined === counts.rotations &&
     counts.visited === counts.numbers &&
     counts.selected === counts.examined;
@@ -265,18 +284,18 @@ function describeCensus(state, at) {
   return {
     available: true,
     observedAt: at,
-    scope: "retained_rotation_number_memberships",
+    scope: "retained_starter_number_memberships",
     phase: state.stage,
     rotationsInventoried: counts.rotations,
     rotationDocuments: inventoryComplete ? counts.rotations : null,
     rotationsExamined: counts.rotationsExamined,
-    populationTotal: inventoryComplete && !counts.invalidRotations ? counts.numbers : null,
+    populationTotal: inventoryUsable ? counts.numbers : null,
+    unnamedStarts: inventoryUsable ? counts.unnamedStarts : null,
     visited: counts.visited,
     selected: counts.selected,
     examined: counts.examined,
     absentAssociations: counts.absent,
-    unexamined:
-      inventoryComplete && !counts.invalidRotations ? counts.numbers - counts.visited : null,
+    unexamined: inventoryUsable ? counts.numbers - counts.visited : null,
     pendingAssociations: counts.selected - counts.examined,
     coherent: counts.coherent,
     inconsistent: counts.inconsistent,
@@ -292,21 +311,25 @@ function describeCensus(state, at) {
         ? "verification_pending"
         : counts.invalidRotations
           ? "rotation_evidence_unavailable"
-          : counts.unresolved
-            ? "unresolved_associations"
-            : counts.inconsistent
-              ? "inconsistent_associations"
-              : counts.excluded
-                ? "excluded_competition"
-                : verified
-                  ? "retained_scope_verified"
-                  : "no_retained_rotation_numbers",
+          : state.unavailableStarterYears.length
+            ? "starter_catalog_unavailable"
+            : counts.unresolved
+              ? "unresolved_associations"
+              : counts.inconsistent
+                ? "inconsistent_associations"
+                : counts.excluded
+                  ? "excluded_competition"
+                  : verified
+                    ? "retained_scope_verified"
+                    : "no_retained_starter_numbers",
     groups: state.groups,
     source: {
       sport: 1,
       requestedYears: state.years,
       availableYears: state.availableYears,
       unavailableYears: state.unavailableYears,
+      starterYears: state.starterYears,
+      unavailableStarterYears: state.unavailableStarterYears,
       freshness: "retained_not_refetched",
     },
   };
@@ -351,60 +374,108 @@ async function inventoryRotations(reader, state) {
     else {
       state.counts.numbers += scope.ids.length;
       state.years = addYears(state.years, [scope.season, Math.min(scope.season + 1, current)]);
+      state.starterYears = addYears(state.starterYears, [scope.season]);
     }
     state.after = key;
   }
   if (rows.size < INVENTORY_BATCH) {
-    state.stage = "associations";
+    state.stage = "starters";
+    state.pendingStarterYears = [...state.starterYears];
     state.after = "";
   }
   return null;
 }
 
-async function readRotation(reader, state) {
-  if (state.rotation) {
-    const value = await reader.get(state.rotation.key);
-    if ((await readDigest(state.rotation.key, value)) !== state.rotation.digest)
+async function readYearCatalog(reader, year, at) {
+  const requestPath = listMlbRequests(year, at).seasonGames;
+  const key = nameStoredFeedKey(await nameFeedKey("seasonGames", requestPath));
+  const catalog = readCatalog(await reader.get(key), at, requestPath, year);
+  return catalog && { requestPath, games: catalog.games };
+}
+
+const hasScheduleRevision = async (reader, year) =>
+  (await readScheduleRevision({ read: (name) => reader.get(name) }, year)) !== null;
+
+async function readStarterScope(reader, year, at) {
+  const catalog = await readYearCatalog(reader, year, at);
+  const starters = catalog && readCatalogStarters(catalog);
+  return starters && { season: year, ...starters };
+}
+
+// Rotations keep only a club's latest starters, so each of their seasons' catalogs names the rest.
+async function inventoryStarters(reader, state, at) {
+  const year = state.pendingStarterYears.shift();
+  if (year !== undefined) {
+    const scope = await readStarterScope(reader, year, at);
+    if (scope && (await hasScheduleRevision(reader, year))) {
+      state.inventoryDigest = await appendDigest(state.inventoryDigest, year, scope);
+      state.counts.numbers += scope.ids.length;
+      state.counts.unnamedStarts += scope.unnamedStarts;
+    } else state.unavailableStarterYears = addYears(state.unavailableStarterYears, [year]);
+  }
+  if (!state.pendingStarterYears.length) {
+    state.stage = "associations";
+    state.pendingStarterYears = state.starterYears.filter(
+      (season) => !state.unavailableStarterYears.includes(season),
+    );
+  }
+  return null;
+}
+
+async function readSource(reader, state, at) {
+  if (state.source) {
+    const { key, year, digest } = state.source;
+    const value = key === null ? await readStarterScope(reader, year, at) : await reader.get(key);
+    if ((await readDigest(key ?? year, value)) !== digest)
       return { error: "evidence_inputs_changed" };
-    return { value, scope: readRotationScope(state.rotation.key, value) };
+    return { scope: key === null ? value : readRotationScope(key, value) };
   }
   const rows = await reader.list({
     prefix: ROTATION_KEY_PREFIX,
     ...(state.after && { startAfter: state.after }),
     limit: 1,
   });
-  if (!rows.size) {
+  if (!rows.size) return readNextStarters(reader, state, at);
+  const [key, value] = [...rows][0];
+  state.examinedDigest = await appendDigest(state.examinedDigest, key, value);
+  state.counts.rotationsExamined++;
+  state.source = { key, year: null, offset: 0, digest: await readDigest(key, value) };
+  return { scope: readRotationScope(key, value) };
+}
+
+async function readNextStarters(reader, state, at) {
+  const year = state.pendingStarterYears.shift();
+  if (year === undefined) {
     if (state.examinedDigest !== state.inventoryDigest) return { error: "evidence_inputs_changed" };
     state.stage = "done";
     return {};
   }
-  const [key, value] = [...rows][0];
-  state.examinedDigest = await appendDigest(state.examinedDigest, key, value);
-  state.counts.rotationsExamined++;
-  state.rotation = { key, offset: 0, digest: await readDigest(key, value) };
-  return { value, scope: readRotationScope(key, value) };
+  const scope = await readStarterScope(reader, year, at);
+  state.examinedDigest = await appendDigest(state.examinedDigest, year, scope);
+  state.source = { key: null, year, offset: 0, digest: await readDigest(year, scope) };
+  return { scope };
 }
 
-function advanceRotation(state) {
-  state.after = state.rotation.key;
-  state.rotation = null;
+function advanceSource(state) {
+  state.after = state.source.key ?? state.after;
+  state.source = null;
 }
 
-async function enumerateAssociations(reader, state) {
-  const row = await readRotation(reader, state);
+async function enumerateAssociations(reader, state, at) {
+  const row = await readSource(reader, state, at);
   if (row.error || state.stage === "done") return row.error ?? null;
   if (!row.scope || row.scope.season > state.current) {
-    advanceRotation(state);
+    advanceSource(state);
     return null;
   }
-  if (state.rotation.offset > row.scope.ids.length) return "evidence_checkpoint_unavailable";
+  if (state.source.offset > row.scope.ids.length) return "evidence_checkpoint_unavailable";
   const lookup = createIdentityLookup(reader, "mlb");
   for (
     let count = 0;
-    count < ASSOCIATION_BATCH && state.rotation.offset < row.scope.ids.length;
+    count < ASSOCIATION_BATCH && state.source.offset < row.scope.ids.length;
     count++
   ) {
-    const id = row.scope.ids[state.rotation.offset++];
+    const id = row.scope.ids[state.source.offset++];
     const association = await lookup.readAssociation("game", "mlb", id);
     const problem = await lookup.readAssociationProblem("game", "mlb", id);
     state.counts.visited++;
@@ -431,15 +502,15 @@ async function enumerateAssociations(reader, state) {
     state.stage = "catalogs";
     return null;
   }
-  if (state.rotation.offset >= row.scope.ids.length) advanceRotation(state);
+  if (state.source.offset >= row.scope.ids.length) advanceSource(state);
   return null;
 }
 
 async function joinCatalogs(reader, state, at) {
-  const row = await readRotation(reader, state);
+  const row = await readSource(reader, state, at);
   if (row.error) return row.error;
   const pending = state.pending;
-  if (!pending || row.scope?.ids[state.rotation.offset - 1] !== pending.id)
+  if (!pending || row.scope?.ids[state.source.offset - 1] !== pending.id)
     return "evidence_checkpoint_unavailable";
   const lookup = createIdentityLookup(reader, "mlb");
   const inspected = await lookup.inspectAssociation("game", "mlb", pending.id);
@@ -463,14 +534,8 @@ async function joinCatalogs(reader, state, at) {
     pending.factsDigest = factsDigest;
     for (let count = 0; count < CATALOG_BATCH && pending.yearOffset < state.years.length; count++) {
       const year = state.years[pending.yearOffset++];
-      const requestPath = listMlbRequests(year, at).seasonGames;
-      const key = nameStoredFeedKey(await nameFeedKey("seasonGames", requestPath));
-      const record = await reader.get(key);
-      const catalog = readCatalog(record, at, requestPath, year);
-      const revision = catalog
-        ? await readScheduleRevision({ read: (name) => reader.get(name) }, year)
-        : null;
-      if (!catalog || revision === null) {
+      const catalog = await readYearCatalog(reader, year, at);
+      if (!catalog || !(await hasScheduleRevision(reader, year))) {
         state.unavailableYears = addYears(state.unavailableYears, [year]);
         continue;
       }
@@ -478,8 +543,7 @@ async function joinCatalogs(reader, state, at) {
       const source = {
         provider: "mlb-stats",
         selection: "configured-season",
-        requestPath,
-        games: catalog.games,
+        ...catalog,
       };
       const independent = readIndependentEvidence(source, pending.id);
       if (!independent.evidence.length) continue;
@@ -507,12 +571,12 @@ async function joinCatalogs(reader, state, at) {
   }
   state.pending = null;
   state.stage = "associations";
-  if (state.rotation.offset >= row.scope.ids.length) advanceRotation(state);
+  if (state.source.offset >= row.scope.ids.length) advanceSource(state);
   return null;
 }
 
 /**
- * Reads one bounded part of the retained rotation population; cursors never leave the audit.
+ * Reads one bounded part of the retained starter population; cursors never leave the audit.
  * @param {{get: (key: string) => Promise<any>, list: (options: any) => Promise<Map<string, any>>}} reader
  * @param {any} after
  * @param {number} at
@@ -527,7 +591,8 @@ export async function readEvidenceCohort(reader, after, at) {
   let error;
   try {
     if (state.stage === "inventory") error = await inventoryRotations(reader, state);
-    else if (state.stage === "associations") error = await enumerateAssociations(reader, state);
+    else if (state.stage === "starters") error = await inventoryStarters(reader, state, at);
+    else if (state.stage === "associations") error = await enumerateAssociations(reader, state, at);
     else if (state.stage === "catalogs") error = await joinCatalogs(reader, state, at);
   } catch (failure) {
     if (failure instanceof RangeError || failure instanceof TypeError) throw failure;

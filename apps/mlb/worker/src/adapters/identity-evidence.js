@@ -1,5 +1,5 @@
 import { SEASON_PARAM, isCalendarDay } from "../mlb.js";
-import { LISTED_GAME_TYPES, normalizeGame, listScheduledGames } from "./feed-games.js";
+import { isFinal, LISTED_GAME_TYPES, normalizeGame, listScheduledGames } from "./feed-games.js";
 import { listSeasonListings } from "./feed-schedule.js";
 import { readMlbTeamId } from "../../../page/js/mlb-ids.js";
 import { ROTATION_KEY_PREFIX } from "./rotations.js";
@@ -7,6 +7,7 @@ import { ROTATION_KEY_PREFIX } from "./rotations.js";
 export const MAX_CATALOG_BYTES = 2_000_000;
 export const MAX_CATALOG_GAMES = 10_000;
 export const MAX_ROTATION_ROWS = 1000;
+export const MAX_SEASON_STARTERS = 2000;
 
 /** @param {any} catalog */
 function readCatalogScope(catalog) {
@@ -143,6 +144,27 @@ export function readIndependentEvidence(catalog, id) {
       };
   }
   return { evidence, malformed };
+}
+
+/**
+ * Each distinct starter a season's catalog names, played or announced, and how many starts of its
+ * finished games it leaves unnamed. Null when a starter is malformed or there are too many to check.
+ * @param {{ games: any[] }} catalog
+ */
+export function readCatalogStarters(catalog) {
+  const ids = new Set();
+  let unnamedStarts = 0;
+  for (const game of catalog.games) {
+    for (const { probablePitcher } of [game.teams.away, game.teams.home]) {
+      if (probablePitcher === undefined || probablePitcher === null) {
+        if (isFinal(game)) unnamedStarts++;
+        continue;
+      }
+      if (!Number.isSafeInteger(probablePitcher.id) || probablePitcher.id <= 0) return null;
+      ids.add(String(probablePitcher.id));
+    }
+  }
+  return ids.size > MAX_SEASON_STARTERS ? null : { ids: [...ids].sort(), unnamedStarts };
 }
 
 /** @param {string} key @param {any} rotation */
