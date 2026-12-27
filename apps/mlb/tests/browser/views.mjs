@@ -177,7 +177,7 @@ export const VIEW_GROUPS = {
       name: "a club's sheet",
       open: async (page) => {
         await openSeasonPart(page, "Standings");
-        await page.locator('.div-grid tr[data-team="CLE"] .team-open').click();
+        await page.locator('.div-grid tr[data-team="LAD"] .team-open').click();
       },
       shown: (page) => page.locator("#teamSheet .leader-stat").first(),
       close: (page) => page.keyboard.press("Escape"),

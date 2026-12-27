@@ -1147,6 +1147,18 @@ test("a champion counts this season's title, and the team it beat is out in the 
   assert.match(readTeam(season, "LVA").body, / Playoffs Out Finals /);
 });
 
+test("a champion whose title this season is already listed counts it once", () => {
+  const finals = { id: "3-0", round: 3, top: { team: "GSV" }, bottom: { team: "LVA" } };
+  const season = {
+    ...SEASON,
+    series: [
+      ...SEASON.series.filter((series) => series.id !== "3-0"),
+      { ...finals, winner: "GSV", status: "GSV wins 4-2", nextGame: null },
+    ],
+  };
+  assert.match(readTeam(season, "GSV").body, / Playoffs Champions .* Titles 1 \| 2026$/);
+});
+
 test("before the playoffs, a team has no seed or playoff run, and its season shows what it has", () => {
   const standings = SEASON.standings.map(({ team, conference, wins, losses, place, lastTen }) => ({
     team,
@@ -1187,6 +1199,15 @@ test("each team that moved has a history, whose years in bold are the titles it 
     assert.deepEqual(listBoldYears(code), wonBefore, code);
   }
   assert.deepEqual(listBoldYears("HOU"), [1997, 2000]);
+  for (const [code, city] of [
+    ["CON", "Connecticut"],
+    ["DAL", "Dallas"],
+    ["HOU", "Houston"],
+    ["LVA", "Las Vegas"],
+  ]) {
+    const { since, paragraphs } = TEAM_HISTORIES[code];
+    assert.ok(paragraphs[0].text.includes(`Moved to ${city} in ${since} and became`), code);
+  }
 });
 
 test("the Sun's history says the Comets haven't won only while they haven't", () => {

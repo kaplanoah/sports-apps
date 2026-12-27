@@ -154,8 +154,8 @@ export const renderTeamDetail = (label, content) =>
 /**
  * @typedef {object} TeamHistory where a team that moved was before, told only for such a team
  * @property {number} since its first season under the city and name it has now
- * @property {Markup[]} paragraphs its moves and what it won before them, each such title's year in
- *   a <b>
+ * @property {Markup[]} paragraphs its moves and what it won before them, and any titles won by an
+ *   earlier team of its name, each title's year in a <b>
  */
 
 /** @param {TeamHistory} history */
@@ -172,8 +172,8 @@ const renderTitleYears = (years) =>
     : html`<span class="team-titles-none">None</span>`;
 
 /**
- * A team's titles part, how many it has won under its city and name and each season it did, then,
- * for a team that moved, its history, which tells of those it won before.
+ * A team's titles part, how many it has won since it moved to its city and each season it did,
+ * then, for a team that moved, its history, which tells of those it won before.
  * @param {number[]} years every title, newest first
  * @param {{ history?: TeamHistory, aside?: Markup | string | false }} [options] `aside` says how
  *   long ago the last title was, across from the part's title, and is left out when the history
