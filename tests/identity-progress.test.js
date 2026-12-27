@@ -239,15 +239,16 @@ test("allowance health follows the evidence search's slice only while that searc
     assert.equal(allowance.dailyLimit, AUDIT_PACE.perDay);
     assert.equal(allowance.nextReservationAt, now);
   }
-  const unsearched = await createStatusReader(harness, () => now).readStatus(0);
-  assert.equal(unsearched.checks.verified, true);
-  assert.equal(unsearched.backfill.allowance.dailyLimit, AUDIT_PACE.perDay);
   harness.stored.set(IDENTITY_EVIDENCE_REVISION_KEY, "changed-inputs");
   const changed = createStatusReader(harness, () => now, {
     evidence: { ...evidence, isSourceKey: () => true },
   });
   const restarted = await changed.readStatus(0);
   assert.equal(restarted.backfill.allowance.dailyLimit, EVIDENCE_ALLOWANCE_CEILING);
+  harness.stored.set("identity:backfill", { version: IDENTITY_AUDIT_VERSION, complete: true });
+  const unsearched = await createStatusReader(harness, () => now).readStatus(0);
+  assert.equal(unsearched.checks.verified, true);
+  assert.equal(unsearched.backfill.allowance.dailyLimit, AUDIT_PACE.perDay);
 });
 
 test("MLB's stores audit in larger steps than the WNBA's", async () => {
