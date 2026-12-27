@@ -249,11 +249,16 @@ function seedComplete(h) {
   });
 }
 
-async function readToStage(h, stage) {
+async function readUntil(h, isReached) {
   let step = await h.readStep();
-  while (step.cursor.stage !== stage) step = await h.readStep(step.cursor);
+  while (!isReached(step.cursor)) {
+    assert.ok(!step.done, "The census ended before the step the test waits for");
+    step = await h.readStep(step.cursor);
+  }
   return step;
 }
+
+const readToStage = (h, stage) => readUntil(h, (cursor) => cursor.stage === stage);
 
 async function finishEvidence(h, maximum = 500) {
   for (let count = 0; count < maximum; count++) {
@@ -1556,11 +1561,7 @@ test("a rotation season without its catalog's starters leaves the population unk
 
 test("starters that change during the pass restart it", async () => {
   const seedStarters = (h, count) => seedCatalog(h.stored, 2025, createStarterGames(2025, count));
-  const readToStarters = async (h) => {
-    let step = await readToStage(h, "associations");
-    while (step.cursor.source?.year !== 2025) step = await h.readStep(step.cursor);
-    return step;
-  };
+  const readToStarters = (h) => readUntil(h, (cursor) => cursor.source?.year === 2025);
   for (const readToChange of [(h) => readToStage(h, "associations"), readToStarters]) {
     const h = await createHarness();
     await seedStarters(h, 10);

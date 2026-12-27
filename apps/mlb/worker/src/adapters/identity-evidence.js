@@ -1,8 +1,7 @@
 import { SEASON_PARAM, isCalendarDay } from "../mlb.js";
-import { LISTED_GAME_TYPES, normalizeGame, listScheduledGames } from "./feed-games.js";
+import { isFinal, LISTED_GAME_TYPES, normalizeGame, listScheduledGames } from "./feed-games.js";
 import { listSeasonListings } from "./feed-schedule.js";
 import { readMlbTeamId } from "../../../page/js/mlb-ids.js";
-import { readGameState } from "./mlb.js";
 import { ROTATION_KEY_PREFIX } from "./rotations.js";
 
 export const MAX_CATALOG_BYTES = 2_000_000;
@@ -155,10 +154,10 @@ export function readIndependentEvidence(catalog, id) {
 export function readCatalogStarters(catalog) {
   const ids = new Set();
   let unnamedStarts = 0;
-  for (const { status, teams } of catalog.games) {
-    for (const { probablePitcher } of [teams.away, teams.home]) {
+  for (const game of catalog.games) {
+    for (const { probablePitcher } of [game.teams.away, game.teams.home]) {
       if (probablePitcher === undefined || probablePitcher === null) {
-        if (readGameState(status ?? {}) === "final") unnamedStarts++;
+        if (isFinal(game)) unnamedStarts++;
         continue;
       }
       if (!Number.isSafeInteger(probablePitcher.id) || probablePitcher.id <= 0) return null;
