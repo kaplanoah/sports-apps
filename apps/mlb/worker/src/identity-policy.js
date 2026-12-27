@@ -14,6 +14,8 @@ export const identityPolicy = {
   league: "mlb",
   vendor: "mlb",
   auditVersionOffset: 1,
+  // A step runs at most once an alarm, so a ledger this large takes bigger ones to be checked in days.
+  auditPace: { perRun: 100, perDay: 75_000 },
   evidence: {
     read: readEvidenceCohort,
     unavailable: describeUnavailableEvidence,

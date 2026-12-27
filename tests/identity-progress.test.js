@@ -1,20 +1,24 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 import { SeasonStore as MlbStore } from "../apps/mlb/worker/src/store.js";
+import { identityPolicy as mlbIdentityPolicy } from "../apps/mlb/worker/src/identity-policy.js";
 import { SeasonStore as WnbaStore } from "../apps/wnba/worker/src/store.js";
 import {
+  AUDIT_PACE,
+  EVIDENCE_ALLOWANCE_CEILING,
   createIdentityBackfill,
   IDENTITY_AUDIT_VERSION,
   IDENTITY_WORK_PER_DAY,
   IDENTITY_WORK_PER_RUN,
   IDENTITY_WORK_INTERVAL_MS,
 } from "../shared/worker/identity-backfill.js";
+import { IDENTITY_EVIDENCE_REVISION_KEY } from "../shared/worker/identity.js";
 import { createDurableObjectContext } from "./durable-object-context.js";
 import { createGame, nameStoredGameId } from "./identity-fixtures.js";
 
 const DAY_MS = 24 * 60 * 60 * 1000;
 
-function createStatusReader(harness, now) {
+function createStatusReader(harness, now, options = {}) {
   return createIdentityBackfill(
     harness.ctx.storage,
     {
@@ -24,6 +28,7 @@ function createStatusReader(harness, now) {
       hasFailedSources: async () => assert.fail("Status must not scan failures"),
       forgetSource: async () => assert.fail("Status must not clear source metadata"),
       registerObservations: async () => assert.fail("Status must not register identities"),
+      ...options,
     },
     now,
   );
@@ -154,9 +159,9 @@ test("legacy, obsolete and malformed checkpoints remain honestly unclassified", 
   assert.doesNotMatch(JSON.stringify(status), /private-/);
 });
 
-for (const [app, Store] of /** @type {const} */ ([
-  ["mlb", MlbStore],
-  ["wnba", WnbaStore],
+for (const [app, Store, pace] of /** @type {const} */ ([
+  ["mlb", MlbStore, mlbIdentityPolicy.auditPace],
+  ["wnba", WnbaStore, AUDIT_PACE],
 ])) {
   test(`${app}: flat document counts expose nested progress, allowance waits and resumed checkpoints`, async () => {
     const harness = createDurableObjectContext();
@@ -182,7 +187,7 @@ for (const [app, Store] of /** @type {const} */ ([
     assert.equal(game.facts.season, 2026);
     assert.ok(early.checkpoint.offset > 0);
     assert.equal(early.checkpoint.savedAt, now);
-    assert.equal(early.allowance.reserved, IDENTITY_WORK_PER_RUN);
+    assert.equal(early.allowance.reserved, pace.perRun);
     now += IDENTITY_WORK_INTERVAL_MS;
     const second = new Store(harness.ctx, {}, options);
     await second.identities.backfillWhenDue(second.docs);
@@ -190,8 +195,8 @@ for (const [app, Store] of /** @type {const} */ ([
     assert.equal(later.checkedDocuments, early.checkedDocuments);
     assert.ok(later.checkpoint.offset > early.checkpoint.offset);
     assert.ok(later.checkpoint.savedAt > early.checkpoint.savedAt);
-    assert.equal(later.allowance.reserved, 2 * IDENTITY_WORK_PER_RUN);
-    harness.stored.get("identity:work").used = IDENTITY_WORK_PER_DAY;
+    assert.equal(later.allowance.reserved, 2 * pace.perRun);
+    harness.stored.get("identity:work").used = pace.perDay;
     now += IDENTITY_WORK_INTERVAL_MS;
     await second.identities.backfillWhenDue(second.docs);
     const capped = (await second.identities.readStatus()).backfill;
@@ -203,8 +208,55 @@ for (const [app, Store] of /** @type {const} */ ([
     const resumed = (await second.identities.readStatus()).backfill;
     assert.ok(resumed.checkpoint.offset > capped.checkpoint.offset);
     assert.equal(resumed.checkpoint.savedAt, now);
-    assert.equal(resumed.allowance.reserved, IDENTITY_WORK_PER_RUN);
+    assert.equal(resumed.allowance.reserved, pace.perRun);
     assert.equal(resumed.complete, false);
     assert.equal((await second.identities.readStatus()).checks.verified, false);
   });
 }
+
+test("allowance health follows the evidence search's slice only while that search is what's left", async () => {
+  const harness = createDurableObjectContext();
+  const evidence = {
+    read: async () => assert.fail("Status must not read evidence"),
+    unavailable: (reason) => ({ reason }),
+  };
+  const now = 2 * 60_000;
+  const reader = createStatusReader(harness, () => now, { evidence });
+  harness.stored.set("identity:work", { day: 0, used: EVIDENCE_ALLOWANCE_CEILING, nextAt: now });
+  const readAllowance = async (progress, errors = 0) => {
+    harness.stored.set("identity:backfill", { version: IDENTITY_AUDIT_VERSION, ...progress });
+    return (await reader.readStatus(errors)).backfill.allowance;
+  };
+  const searching = await readAllowance({ complete: true });
+  assert.equal(searching.dailyLimit, EVIDENCE_ALLOWANCE_CEILING);
+  assert.equal(searching.remaining, 0);
+  assert.equal(searching.nextReservationAt, DAY_MS);
+  for (const allowance of [
+    await readAllowance({ complete: false }),
+    await readAllowance({ complete: true }, 1),
+    await readAllowance({ complete: true, evidenceDone: true }),
+  ]) {
+    assert.equal(allowance.dailyLimit, AUDIT_PACE.perDay);
+    assert.equal(allowance.nextReservationAt, now);
+  }
+  harness.stored.set(IDENTITY_EVIDENCE_REVISION_KEY, "changed-inputs");
+  const changed = createStatusReader(harness, () => now, {
+    evidence: { ...evidence, isSourceKey: () => true },
+  });
+  const restarted = await changed.readStatus(0);
+  assert.equal(restarted.backfill.allowance.dailyLimit, EVIDENCE_ALLOWANCE_CEILING);
+  harness.stored.set("identity:backfill", { version: IDENTITY_AUDIT_VERSION, complete: true });
+  const unsearched = await createStatusReader(harness, () => now).readStatus(0);
+  assert.equal(unsearched.checks.verified, true);
+  assert.equal(unsearched.backfill.allowance.dailyLimit, AUDIT_PACE.perDay);
+});
+
+test("MLB's stores audit in larger steps than the WNBA's", async () => {
+  const readPace = async (Store) => {
+    const store = new Store(createDurableObjectContext().ctx, {}, {});
+    const { perRun, dailyLimit } = (await store.identities.readStatus()).backfill.allowance;
+    return { perRun, dailyLimit };
+  };
+  assert.deepEqual(await readPace(MlbStore), { perRun: 100, dailyLimit: 75_000 });
+  assert.deepEqual(await readPace(WnbaStore), { perRun: 20, dailyLimit: 10_000 });
+});
