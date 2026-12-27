@@ -17,6 +17,8 @@ import {
   MAX_CATALOG_BYTES,
   MAX_CATALOG_GAMES,
   MAX_ROTATION_ROWS,
+  MAX_SEASON_STARTERS,
+  readCatalogStarters,
 } from "../worker/src/adapters/identity-evidence.js";
 import { listMlbRequests } from "../worker/src/adapters/feed-requests.js";
 import {
@@ -74,6 +76,45 @@ const rotationFixture = JSON.parse(
 const BASE_TIME = Date.parse(fixture.now);
 const marker = "schedule-revisions/2026";
 
+const nameCatalogKey = async (year) =>
+  nameStoredFeedKey(await nameFeedKey("seasonGames", listMlbRequests(year, BASE_TIME).seasonGames));
+
+function nameStarters(row, starters) {
+  const { away, home } = row.teams;
+  return {
+    ...structuredClone(row),
+    teams: {
+      away: { ...away, probablePitcher: starters[0] && { id: starters[0] } },
+      home: { ...home, probablePitcher: starters[1] && { id: starters[1] } },
+    },
+  };
+}
+
+function createSeasonGame(year, starters = [], index = 0) {
+  const officialDate = `${year}-06-01`;
+  return {
+    ...nameStarters(game, starters),
+    gamePk: year * 100 + index,
+    season: String(year),
+    officialDate,
+    gameDate: `${officialDate}T18:00:00Z`,
+  };
+}
+
+async function seedCatalog(stored, year, games = [createSeasonGame(year)]) {
+  stored.set(await nameCatalogKey(year), {
+    answer: {
+      at: BASE_TIME - 1000,
+      data: { dates: games.map((row) => ({ date: row.officialDate, games: [row] })) },
+    },
+  });
+  stored.set(`schedule-revisions/${year}`, {
+    edition: SCHEDULE_EDITION,
+    revision: 1,
+    isWhole: true,
+  });
+}
+
 async function createHarness(facts = {}) {
   const context = createDurableObjectContext();
   const clock = { at: BASE_TIME };
@@ -101,17 +142,10 @@ async function createHarness(facts = {}) {
     },
   ]);
   const entry = await store.identities.lookup.readEntry("game", id);
-  const catalogKey = nameStoredFeedKey(
-    await nameFeedKey("seasonGames", listMlbRequests(fixture.season, BASE_TIME).seasonGames),
-  );
-  context.stored.set(catalogKey, {
-    answer: {
-      at: BASE_TIME - 1000,
-      data: { dates: [{ date: game.officialDate, games: [structuredClone(game)] }] },
-    },
-  });
+  const catalogKey = await nameCatalogKey(fixture.season);
+  for (const year of [2023, 2024, 2025]) await seedCatalog(context.stored, year);
+  await seedCatalog(context.stored, fixture.season, [nameStarters(game, [])]);
   context.stored.set(CURRENT_SEASON_PATH, { season: fixture.season });
-  context.stored.set(marker, { edition: SCHEDULE_EDITION, revision: 1, isWhole: true });
   context.stored.set("push:reminder-games", { games: [{ id: "private-link", season: 2025 }] });
   context.stored.set("push:devices", {
     "private-device": { endpoint: "https://example.test/private" },
@@ -215,6 +249,12 @@ function seedComplete(h) {
   });
 }
 
+async function readToStage(h, stage) {
+  let step = await h.readStep();
+  while (step.cursor.stage !== stage) step = await h.readStep(step.cursor);
+  return step;
+}
+
 async function finishEvidence(h, maximum = 500) {
   for (let count = 0; count < maximum; count++) {
     await h.store.identities.backfillWhenDue(h.store.docs);
@@ -268,7 +308,7 @@ test("a full retained population preserves the same-number game, mappings and us
   const h = await createHarness();
   const before = structuredClone([...h.stored]);
   const body = await h.read();
-  assert.equal(body.scope, "retained_rotation_number_memberships");
+  assert.equal(body.scope, "retained_starter_number_memberships");
   assert.equal(body.populationTotal, 1);
   assert.equal(body.visited, 1);
   assert.equal(body.selected, 1);
@@ -313,10 +353,11 @@ test("an early rotation-local catalog miss cannot hide a later usable source", a
   const rotation = h.stored.get(nameRotationKey(2025, "PHI"));
   h.stored.delete(nameRotationKey(2025, "PHI"));
   h.stored.set(nameRotationKey(2026, "PHI"), rotation);
+  h.stored.delete(await nameCatalogKey(2025));
   h.stored.set(CURRENT_SEASON_PATH, { season: 2027 });
   const body = await h.read();
   assert.deepEqual(body.source.requestedYears, [2024, 2025, 2026, 2027]);
-  assert.deepEqual(body.source.availableYears, [2026]);
+  assert.deepEqual(body.source.availableYears, [2024, 2026]);
   assert.equal(body.examined, 2);
   assert.equal(body.unresolved, 1);
   assert.equal(body.coherent, 1);
@@ -395,8 +436,10 @@ test("an already completed v6 audit resumes the population without structural re
 
 test("a durable population resumes beyond the shared sample limit and daily slice without replay", async () => {
   const h = await createHarness();
-  for (let year = 1995; year < 2040; year++)
+  for (let year = 1995; year < 2040; year++) {
     h.stored.set(nameRotationKey(year, "ATL"), { club: "ATL", games: [{ id: 1 }] });
+    if (year !== fixture.season) await seedCatalog(h.stored, year);
+  }
   h.stored.set(CURRENT_SEASON_PATH, { season: 2040 });
   seedComplete(h);
   let status;
@@ -516,7 +559,7 @@ test("unchanged source refresh and idempotent association writes preserve the pr
 test("mixed source inputs during continuation restart only the optional population", async () => {
   const h = await createHarness();
   seedComplete(h);
-  for (let count = 0; count < 2; count++) {
+  for (let count = 0; count < 3; count++) {
     await h.store.identities.backfillWhenDue(h.store.docs);
     h.clock.at += IDENTITY_WORK_INTERVAL_MS;
   }
@@ -528,7 +571,7 @@ test("mixed source inputs during continuation restart only the optional populati
   await h.store.identities.backfillWhenDue(h.store.docs);
   const status = await h.store.identities.readStatus();
   assert.equal(status.evidenceSearch.attempts, 1);
-  assert.equal(status.evidence.phase, "associations");
+  assert.equal(status.evidence.phase, "starters");
   assert.equal(status.evidence.examined, 0);
   assert.equal(status.backfill.checkedDocuments, 999);
 });
@@ -543,7 +586,11 @@ test("invalid cursors, unknown groups and malformed source scope cannot expose p
     (cursor) => (cursor.counts.visited = -1),
     (cursor) =>
       (cursor.groups = [{ classification: "private-detail", reason: "private-source", count: 1 }]),
-    (cursor) => (cursor.rotation = { key: "private-key", offset: 0, digest: "bad" }),
+    (cursor) => (cursor.source = { key: "private-key", year: null, offset: 0, digest: "bad" }),
+    (cursor) => (cursor.starterYears = [LAST_SEASON]),
+    (cursor) => (cursor.pendingStarterYears = ["private-year"]),
+    (cursor) => (cursor.pendingStarterYears = [2026]),
+    (cursor) => (cursor.unavailableStarterYears = [2026]),
   ]) {
     const cursor = structuredClone(first.cursor);
     mutate(cursor);
@@ -641,7 +688,7 @@ test("the real archived snapshot loader retains the exact catalog key used after
   const body = await h.read();
   assert.equal(body.coherent, 1);
   assert.equal(body.scopeVerified, true);
-  assert.deepEqual(body.source.availableYears, [2026]);
+  assert.deepEqual(body.source.availableYears, [2025, 2026]);
   assertPrivate(body);
   assert.deepEqual([...h.stored], before);
 });
@@ -957,7 +1004,10 @@ test("contradictory independent catalogs remain unresolved across catalog batche
 test("transient read failure retains only committed progress and resumes at normal pacing", async () => {
   const h = await createHarness();
   seedComplete(h);
-  await h.store.identities.backfillWhenDue(h.store.docs);
+  for (let count = 0; count < 2; count++) {
+    await h.store.identities.backfillWhenDue(h.store.docs);
+    h.clock.at += IDENTITY_WORK_INTERVAL_MS;
+  }
   const before = structuredClone(h.stored.get(IDENTITY_BACKFILL_KEY).evidenceCursor);
   const transact = h.ctx.storage.transaction;
   let failed = false;
@@ -974,7 +1024,6 @@ test("transient read failure retains only committed progress and resumes at norm
         },
       }),
     );
-  h.clock.at += IDENTITY_WORK_INTERVAL_MS;
   await h.store.identities.backfillWhenDue(h.store.docs);
   let status = await h.store.identities.readStatus();
   assert.equal(status.evidence.reason, "evidence_read_failed");
@@ -1001,22 +1050,7 @@ test("independent catalog batches fit the read bound when every source year is p
   const h = await createHarness();
   h.stored.set(CURRENT_SEASON_PATH, { season: 2027 });
   h.stored.set(nameRotationKey(2023, "ATL"), { club: "ATL", games: [{ id: 1 }] });
-  for (const year of [2023, 2024, 2025, 2027]) {
-    const row = structuredClone(game);
-    row.gamePk = 1000000 + year;
-    row.season = year;
-    row.officialDate = `${year}-09-29`;
-    row.gameDate = `${year}-09-29T18:00:00Z`;
-    const path = listMlbRequests(year, BASE_TIME).seasonGames;
-    h.stored.set(nameStoredFeedKey(await nameFeedKey("seasonGames", path)), {
-      answer: { at: BASE_TIME - 1, data: { dates: [{ date: row.officialDate, games: [row] }] } },
-    });
-    h.stored.set(`schedule-revisions/${year}`, {
-      edition: SCHEDULE_EDITION,
-      revision: 1,
-      isWhole: true,
-    });
-  }
+  await seedCatalog(h.stored, 2027);
   const body = await h.read();
   assert.deepEqual(body.source.availableYears, [2023, 2024, 2025, 2026, 2027]);
   assert.equal(body.coherent, 1);
@@ -1025,9 +1059,7 @@ test("independent catalog batches fit the read bound when every source year is p
 
 test("malformed pending comparisons fail closed before publishing cursor values", async () => {
   const h = await createHarness();
-  let step = await h.readStep();
-  step = await h.readStep(step.cursor);
-  assert.equal(step.cursor.stage, "catalogs");
+  const step = await readToStage(h, "catalogs");
   for (const mutate of [
     (cursor) =>
       (cursor.pending.chosen = {
@@ -1036,7 +1068,7 @@ test("malformed pending comparisons fail closed before publishing cursor values"
       }),
     (cursor) => (cursor.pending.factsDigest = "private-facts"),
     (cursor) => (cursor.pending.id = "private-id"),
-    (cursor) => (cursor.rotation.offset = 100),
+    (cursor) => (cursor.source.offset = 100),
     (cursor) => (cursor.counts.selected = 0),
   ]) {
     const cursor = structuredClone(step.cursor);
@@ -1219,9 +1251,9 @@ test("actual rotation content binds a resumed document even when markers are unc
   const h = await createHarness();
   const rotation = h.stored.get(nameRotationKey(2025, "PHI"));
   rotation.games.push(...Array.from({ length: 8 }, (_, index) => ({ id: index + 1 })));
-  let step = await h.readStep();
+  let step = await readToStage(h, "associations");
   step = await h.readStep(step.cursor);
-  assert.ok(step.cursor.rotation);
+  assert.ok(step.cursor.source);
   rotation.games[0].date = "2025-06-01";
   step = await h.readStep(step.cursor);
   assert.equal(step.done, true);
@@ -1230,9 +1262,7 @@ test("actual rotation content binds a resumed document even when markers are unc
 
 test("association tokens bind a pending comparison without changing its target", async () => {
   const h = await createHarness();
-  let step = await h.readStep();
-  step = await h.readStep(step.cursor);
-  assert.equal(step.cursor.stage, "catalogs");
+  let step = await readToStage(h, "catalogs");
   h.stored.get("identity:vendor:mlb:mlb:game:" + h.id).associationToken = crypto.randomUUID();
   step = await h.readStep(step.cursor);
   assert.equal(step.done, true);
@@ -1308,7 +1338,7 @@ test("a club with no finished game yet holds no numbers and leaves the populatio
   assert.equal(empty.populationTotal, 0);
   assert.equal(empty.populationComplete, true);
   assert.equal(empty.scopeVerified, false);
-  assert.equal(empty.reason, "no_retained_rotation_numbers");
+  assert.equal(empty.reason, "no_retained_starter_numbers");
 });
 
 test("a failed revision leaves every source document and its origins as they were", async () => {
@@ -1441,4 +1471,165 @@ test("a release that marked no revisions leaves no evidence current when any rel
     assert.equal((await verify()).evidence.populationTotal, populationTotal + 1);
     assert.equal(await update("tracked-3"), true, "the release after it");
   }
+});
+
+const createStarterGames = (year, count) =>
+  Array.from({ length: count / 2 }, (_, index) =>
+    createSeasonGame(year, [500001 + index * 2, 500002 + index * 2], index),
+  );
+
+const saveStarterAsGame = (h, id) =>
+  h.store.identities.lookup.save([
+    {
+      type: "game",
+      vendor: "mlb",
+      vendorId: String(id),
+      internalId: String(id),
+      facts: { season: 2025 },
+      evidence: { method: "existing-id" },
+    },
+  ]);
+
+test("starters a club's rotation no longer keeps are checked from the season's catalog", async () => {
+  const h = await createHarness();
+  await seedCatalog(h.stored, 2025, createStarterGames(2025, 10));
+  const clean = await h.read();
+  assert.equal(clean.populationTotal, 11);
+  assert.equal(clean.visited, 11);
+  assert.equal(clean.absentAssociations, 10);
+  assert.equal(clean.coherent, 1);
+  assert.equal(clean.scopeVerified, true);
+  assert.deepEqual(clean.source.starterYears, [2025]);
+  assert.deepEqual(clean.source.unavailableStarterYears, []);
+
+  await saveStarterAsGame(h, 500007);
+  const before = structuredClone([...h.stored]);
+  const wrong = await h.read();
+  assert.equal(wrong.populationTotal, 11);
+  assert.equal(wrong.selected, 2);
+  assert.equal(wrong.coherent, 1);
+  assert.equal(wrong.unresolved, 1);
+  assert.equal(wrong.populationComplete, true);
+  assert.equal(wrong.scopeVerified, false);
+  assert.equal(wrong.reason, "unresolved_associations");
+  assert.ok(!JSON.stringify(wrong).includes("500007"));
+  assertPrivate(wrong);
+  assert.deepEqual([...h.stored], before);
+});
+
+test("every rotation season's starters are checked, whichever season comes last", async () => {
+  const h = await createHarness();
+  for (const year of [2023, 2024])
+    h.stored.set(nameRotationKey(year, "ATL"), { club: "ATL", games: [] });
+  for (const year of [2023, 2024, 2025])
+    await seedCatalog(h.stored, year, createStarterGames(year, 6));
+  await saveStarterAsGame(h, 500006);
+  const body = await h.read();
+  assert.deepEqual(body.source.starterYears, [2023, 2024, 2025]);
+  assert.equal(body.populationTotal, 19);
+  assert.equal(body.visited, 19);
+  assert.equal(body.unresolved, 3);
+  assert.equal(body.populationComplete, true);
+});
+
+test("a rotation season without its catalog's starters leaves the population unknown", async () => {
+  const catalogKey = await nameCatalogKey(2025);
+  const changes = {
+    missing: (h) => h.stored.delete(catalogKey),
+    unmarked: (h) => h.stored.delete("schedule-revisions/2025"),
+    malformed: (h) => seedCatalog(h.stored, 2025, [createSeasonGame(2025, ["private-starter"])]),
+  };
+  for (const [name, change] of Object.entries(changes)) {
+    const h = await createHarness();
+    await change(h);
+    const body = await h.read();
+    assert.equal(body.reason, "starter_catalog_unavailable", name);
+    assert.deepEqual(body.source.unavailableStarterYears, [2025], name);
+    assert.equal(body.populationTotal, null, name);
+    assert.equal(body.unexamined, null, name);
+    assert.equal(body.populationComplete, false, name);
+    assert.equal(body.scopeVerified, false, name);
+    assert.equal(body.examined, 1, name);
+    assertPrivate(body);
+  }
+});
+
+test("starters that change during the pass restart it", async () => {
+  const seedStarters = (h, count) => seedCatalog(h.stored, 2025, createStarterGames(2025, count));
+  const readToStarters = async (h) => {
+    let step = await readToStage(h, "associations");
+    while (step.cursor.source?.year !== 2025) step = await h.readStep(step.cursor);
+    return step;
+  };
+  for (const readToChange of [(h) => readToStage(h, "associations"), readToStarters]) {
+    const h = await createHarness();
+    await seedStarters(h, 10);
+    let step = await readToChange(h);
+    await seedStarters(h, 8);
+    while (!step.done) step = await h.readStep(step.cursor);
+    assert.equal(step.receipt.reason, "evidence_inputs_changed");
+  }
+});
+
+test("a season's starters are listed once each, and never when malformed or too many", () => {
+  const readPairs = (...pairs) =>
+    readCatalogStarters({ games: pairs.map((pair) => nameStarters(game, pair)) });
+  assert.deepEqual(readPairs([500002, 500001], [500001, 500002]).ids, ["500001", "500002"]);
+  for (const id of ["500001", -1, 1.5, {}]) assert.equal(readPairs([500002, id]), null);
+  for (const starter of [{}, { id: null }, { fullName: "Example" }, "bad", 7, []]) {
+    const row = nameStarters(game, [500002]);
+    row.teams.home.probablePitcher = starter;
+    assert.equal(readCatalogStarters({ games: [row] }), null);
+  }
+  const seasonOf = (count) => Array.from({ length: count }, (_, index) => [index + 1]);
+  assert.equal(readPairs(...seasonOf(MAX_SEASON_STARTERS)).ids.length, MAX_SEASON_STARTERS);
+  assert.equal(readPairs(...seasonOf(MAX_SEASON_STARTERS + 1)), null);
+});
+
+test("finished games that name no starter are counted, and unplayed ones aren't", async () => {
+  const unplayed = {
+    ...createSeasonGame(2025, [], 1),
+    status: { abstractGameState: "Preview", codedGameState: "S", detailedState: "Scheduled" },
+  };
+  const h = await createHarness();
+  await seedCatalog(h.stored, 2025, [
+    createSeasonGame(2025, [500001]),
+    createSeasonGame(2025, [], 2),
+    unplayed,
+  ]);
+  const body = await h.read();
+  assert.equal(body.populationTotal, 2);
+  assert.equal(body.unnamedStarts, 3);
+  const uncounted = await readToStage(h, "starters");
+  assert.equal(uncounted.receipt.unnamedStarts, null);
+});
+
+test("the population stays unknown until its starters are counted", async () => {
+  const h = await createHarness();
+  await seedCatalog(h.stored, 2025, createStarterGames(2025, 10));
+  const uncounted = await readToStage(h, "starters");
+  assert.equal(uncounted.receipt.populationTotal, null);
+  assert.equal(uncounted.receipt.unexamined, null);
+  const counted = await readToStage(h, "associations");
+  assert.equal(counted.receipt.populationTotal, 11);
+  assert.equal(counted.receipt.unexamined, 11);
+});
+
+test("saved starter progress resumes only when its seasons and counts hold together", async () => {
+  const h = await createHarness();
+  const { cursor } = await readToStage(h, "associations");
+  const resumeWith = async (changes) =>
+    (await h.readStep({ ...structuredClone(cursor), ...changes })).receipt.reason;
+  const digest = "0".repeat(64);
+  for (const changes of [
+    { starterYears: [2025, 2025] },
+    { starterYears: [2024, 2025] },
+    { pendingStarterYears: [2025, 2025] },
+    { pendingStarterYears: undefined },
+    { unavailableStarterYears: [2025, 2025] },
+    { source: { key: null, year: 2026, offset: 0, digest } },
+  ])
+    assert.equal(await resumeWith(changes), "evidence_checkpoint_unavailable");
+  const numbers = MAX_EVIDENCE_ROTATIONS * MAX_ROTATION_ROWS + 1;
+  assert.equal(await resumeWith({ counts: { ...cursor.counts, numbers } }), "verification_pending");
 });
