@@ -106,7 +106,7 @@ export const VIEW_GROUPS = {
       open: async (page) => {
         await openSeasonPart(page, "Standings");
         await page
-          .getByRole("button", { name: /^Wings\b.*team details$/ })
+          .getByRole("button", { name: /^Aces\b.*team details$/ })
           .first()
           .click();
       },
