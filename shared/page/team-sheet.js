@@ -29,13 +29,8 @@ import { openSheet, wireSheet } from "./sheet.js";
 let league = null;
 /** @type {string | null} */
 let shownTeam = null;
-let areAllTitlesShown = false;
 /** @type {ReturnType<typeof wireSheetSections> | null} */
 let sections = null;
-
-const TITLES_SHOWN = 3;
-// A shorter list reads in about the room its button would take, so it shows whole.
-const MOST_TITLES_LISTED = 6;
 
 const findSheet = () => /** @type {HTMLElement} */ (document.getElementById("teamSheet"));
 const findElement = (id) => /** @type {HTMLElement} */ (document.getElementById(id));
@@ -56,7 +51,6 @@ function renderSheet() {
  */
 function showTeam(team, section) {
   shownTeam = team;
-  areAllTitlesShown = false;
   renderSheet();
   sections?.showFirstSection();
   if (section) sections?.showSection(section, true);
@@ -76,18 +70,16 @@ function openTeamSheet(team, section = "") {
 const readShownTeam = () =>
   shownTeam && {
     team: shownTeam,
-    areAllTitlesShown,
     section: sections?.readShown() ?? null,
     sectionsRead: league?.sectionsKeeper?.read() ?? null,
   };
 
 /**
- * @param {{ team: string, areAllTitlesShown: boolean, section?: unknown, sectionsRead?: unknown } | null} shown
+ * @param {{ team: string, section?: unknown, sectionsRead?: unknown } | null} shown
  */
 function reopenTeamSheet(shown) {
   if (!shown || !league?.isTeam(shown.team)) return false;
   shownTeam = shown.team;
-  areAllTitlesShown = shown.areAllTitlesShown === true;
   league.sectionsKeeper?.reopen(shown.sectionsRead ?? null);
   renderSheet();
   if (typeof shown.section === "string") sections?.showSection(shown.section, true);
@@ -107,13 +99,6 @@ function openFromTap(event) {
   if (button?.dataset.team) openTeamSheet(button.dataset.team, button.dataset.teamSection);
 }
 
-/** @param {Event} event */
-function showAllTitlesOnTap(event) {
-  if (!(/** @type {Element} */ (event.target).closest(".team-titles-more"))) return;
-  areAllTitlesShown = true;
-  renderSheet();
-}
-
 /** @param {League} teams */
 export function startTeamSheet(teams) {
   league = teams;
@@ -127,7 +112,6 @@ export function startTeamSheet(teams) {
       shownTeam = null;
     },
   });
-  findElement("teamBody").addEventListener("click", showAllTitlesOnTap);
   watchGameCards(findElement("teamBody"));
   document.addEventListener("click", openFromTap);
 }
@@ -167,31 +151,40 @@ export function renderTeamStats(stats, columns = 3) {
 export const renderTeamDetail = (label, content) =>
   html`<p class="team-detail"><span class="team-label">${label}</span>${content}</p>`;
 
-/** @param {(Markup | string | number)[]} years */
-const joinYears = (years) => html`${years.map((year, index) => html`${index > 0 && ", "}${year}`)}`;
+/**
+ * @typedef {object} TeamHistory where a team that moved was before, told only for such a team
+ * @property {number} since its first season under the city and name it has now
+ * @property {Markup[]} paragraphs its moves and what it won before them, and any titles won by an
+ *   earlier team of its name, each title's year in a <b>
+ */
 
-/** @param {(Markup | string | number)[]} years */
-const countHiddenTitles = (years) =>
-  areAllTitlesShown || years.length <= MOST_TITLES_LISTED ? 0 : years.length - TITLES_SHOWN;
+/** @param {TeamHistory} history */
+const renderHistory = ({ paragraphs }) =>
+  renderSheetPart(
+    "History",
+    html`<div class="team-history">${paragraphs.map((words) => html`<p>${words}</p>`)}</div>`,
+  );
 
-/** @param {(Markup | string | number)[]} years newest first */
-function renderTitleYears(years) {
-  const hidden = countHiddenTitles(years);
-  const shown = joinYears(years.slice(0, years.length - hidden));
-  if (!hidden) return html`<span class="tabular">${shown}</span>`;
-  return html`<span class="tabular">${shown}</span>
-    <button type="button" class="team-titles-more">and ${hidden} more</button>`;
-}
+/** @param {number[]} years */
+const renderTitleYears = (years) =>
+  years.length
+    ? joinWithSeparator([html`<b>${years.length}</b>`, html`<span>${years.join(", ")}</span>`])
+    : html`<span class="team-titles-none">None</span>`;
 
 /**
- * A team's titles part: how many it has won and every season, or for a long list the latest few,
- * with a button for the rest that lists them all until the sheet shows another team.
- * @param {(Markup | string | number)[]} years newest first
- * @param {Markup | string | false} [aside] across from the part's title
+ * A team's titles part, how many it has won since it moved to its city and each season it did,
+ * then, for a team that moved, its history, which tells of those it won before.
+ * @param {number[]} years every title, newest first
+ * @param {{ history?: TeamHistory, aside?: Markup | string | false }} [options] `aside` says how
+ *   long ago the last title was, across from the part's title, and is left out when the history
+ *   tells of that title instead
  */
-export function renderTitles(years, aside = false) {
-  const body = years.length
-    ? joinWithSeparator([html`<b>${years.length}</b>`, renderTitleYears(years)])
-    : html`<span class="team-titles-none">None yet</span>`;
-  return renderSheetPart("Titles", html`<p class="team-titles">${body}</p>`, aside);
+export function renderTitles(years, { history, aside = false } = {}) {
+  const wonHere = history ? years.filter((year) => year >= history.since) : years;
+  const isLastTitleShown = wonHere[0] === years[0];
+  return html`${renderSheetPart(
+    "Titles",
+    html`<p class="team-titles">${renderTitleYears(wonHere)}</p>`,
+    isLastTitleShown && aside,
+  )}${history && renderHistory(history)}`;
 }

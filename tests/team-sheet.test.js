@@ -66,14 +66,12 @@ function tapTeam(document, team) {
   document.dispatchEvent(event);
 }
 
-const BOS_TITLES = [2018, 2013, 2007, 2004, 1918, 1916, 1915];
-
 const page = createPage();
 let season = "the season so far";
 /** @param {string} team */
 function renderSheet(team) {
   const sheet = { heading: html`<b>${team}</b>`, note: `${team} note` };
-  return { ...sheet, body: team === "BOS" ? renderTitles(BOS_TITLES) : html`<p>${season}</p>` };
+  return { ...sheet, body: html`<p>${season}</p>` };
 }
 
 /** @type {string[]} */
@@ -89,15 +87,6 @@ startTeamSheet({
     reopen: (saved) => filledSections.push(`took back ${saved}`),
   },
 });
-
-// A tap on the titles' button for the rest, or on something else in the sheet's body.
-function tapInBody(body, isOnMore) {
-  const event = new Event("click");
-  Object.defineProperty(event, "target", {
-    value: { closest: (selector) => (isOnMore && selector === ".team-titles-more" ? {} : null) },
-  });
-  body.dispatchEvent(event);
-}
 
 test("a tap on a team's button opens its sheet, and a tap on another's shows that one in its place", () => {
   tapTeam(page.document, "NYY");
@@ -187,35 +176,44 @@ const readText = (markup) =>
     .replace(/\s+/g, " ")
     .trim();
 
-test("a team's titles list every season up to six, beyond that the latest three and how many more, and none yet for a team without", () => {
-  const titles = renderTitles([2024, 2018, 2013, 2007, 2004, 2001, 1998], "20 yrs");
-  assert.equal(readText(titles), "Titles 20 yrs 7 | 2024, 2018, 2013 and 4 more");
-  assert.match(titles.text, /<button type="button" class="team-titles-more">and 4 more<\/button>/);
-  const six = renderTitles([2024, 2018, 2013, 2007, 2004, 2001]);
-  assert.equal(readText(six), "Titles 6 | 2024, 2018, 2013, 2007, 2004, 2001");
-  assert.doesNotMatch(six.text, /team-titles-more/);
-  assert.match(renderTitles([]).text, /<span class="team-titles-none">None yet<\/span>/);
+test("a team's titles list how many it has won and every season, however many, and none for a team without", () => {
+  const years = [2018, 2013, 2007, 2004, 1918, 1916, 1915, 1912, 1903];
+  assert.equal(
+    readText(renderTitles(years, { aside: "8 yrs ago" })),
+    `Titles 8 yrs ago 9 | ${years.join(", ")}`,
+  );
+  assert.equal(readText(renderTitles([], { aside: "Since 1977" })), "Titles Since 1977 None");
 });
 
-test("a tap on the titles' button lists them all until the sheet shows another team", () => {
-  const readBody = () => readText(page.elements.teamBody.innerHTML);
-  tapTeam(page.document, "BOS");
-  tapInBody(page.elements.teamBody, false);
-  assert.equal(readBody(), "Titles 7 | 2018, 2013, 2007 and 4 more");
-  tapInBody(page.elements.teamBody, true);
-  assert.equal(readBody(), "Titles 7 | 2018, 2013, 2007, 2004, 1918, 1916, 1915");
-  refreshTeamSheet();
-  assert.equal(readBody(), "Titles 7 | 2018, 2013, 2007, 2004, 1918, 1916, 1915");
-  tapTeam(page.document, "NYY");
-  tapTeam(page.document, "BOS");
-  assert.equal(readBody(), "Titles 7 | 2018, 2013, 2007 and 4 more");
-  page.dialog.close();
+test("a team that moved counts only the titles won since, and its history tells of the rest", () => {
+  const history = {
+    since: 1958,
+    paragraphs: [html`Won the <b>1955</b> title in Brooklyn.`, html`Moved in 1958.`],
+  };
+  assert.equal(
+    readText(renderTitles([1959, 1958, 1955], { history, aside: "Last year" })),
+    "Titles Last year 2 | 1959, 1958 History Won the 1955 title in Brooklyn.Moved in 1958.",
+  );
+  assert.match(
+    renderTitles([1955], { history }).text,
+    /<p>Won the <b>1955<\/b> title in Brooklyn\.<\/p>\s*<p>Moved in 1958\.<\/p>/,
+  );
 });
 
-test("a sheet a reload put back open shows its team again, with every title if they were listed, and one the league doesn't know closes", () => {
-  const readBody = () => readText(page.elements.teamBody.innerHTML);
+test("a team that has won only before it moved says none, without how long ago its last title was", () => {
+  const history = { since: 1958, paragraphs: [html`Won the <b>1955</b> title.`] };
+  assert.equal(
+    readText(renderTitles([1955], { history, aside: "4 yrs ago" })),
+    "Titles None History Won the 1955 title.",
+  );
+  assert.equal(
+    readText(renderTitles([], { history, aside: "Since 1901" })),
+    "Titles Since 1901 None History Won the 1955 title.",
+  );
+});
+
+test("a sheet a reload put back open shows its team again, and one the league doesn't know closes", () => {
   tapTeam(page.document, "BOS");
-  tapInBody(page.elements.teamBody, true);
   const saved = listOpenSheets();
   tapTeam(page.document, "NYY");
   page.dialog.close();
@@ -223,7 +221,7 @@ test("a sheet a reload put back open shows its team again, with every title if t
   page.dialog.open = true;
   reopenSheets(saved);
   assert.equal(page.dialog.open, true);
-  assert.equal(readBody(), "Titles 7 | 2018, 2013, 2007, 2004, 1918, 1916, 1915");
+  assert.equal(page.elements.teamTitle.innerHTML, "<b>BOS</b>");
   page.dialog.close();
 
   page.dialog.open = true;

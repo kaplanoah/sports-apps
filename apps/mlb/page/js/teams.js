@@ -1,9 +1,10 @@
 import { createTeamFinder } from "#shared/team-finder.js";
 
 // `city` is the place in the club's name, as in "New York Mets", and empty for the Athletics, who
-// name none. `titles` are the seasons the franchise won the World Series, under any name or city, which a
-// tracked season's champion adds to (see listTitles in clubs.js). `firstSeason` is only needed
-// while a club has never won. `color` and `color2` are the halves of the club's dot. `chartColors`
+// name none. `titles` are the seasons the franchise won the World Series, under any name or city,
+// which a tracked season's champion adds to (see listTitles in clubs.js), and team-history.js tells
+// of those it won before it moved. `firstSeason` is only needed while a club has never won. `color`
+// and `color2` are the halves of the club's dot. `chartColors`
 // are what the pitching matchup marks the club's starter in on Night Game, first choice then other,
 // as shared/team-colors.js picks them: each of the club's own two colors made just light enough to
 // read as text on the sheet, keeping its hue, and black the light gray #e4e4e4. The first choice is

@@ -21,6 +21,7 @@ import { describeStampProblem, renderStampLines } from "../page/js/stamp.js";
 import { renderStandings, renderStandingsLists } from "../page/js/standings-view.js";
 import { renderTeamSheet } from "../page/js/team-view.js";
 import { placeOnRange } from "../../../shared/page/rank-curve.js";
+import { TEAM_HISTORIES } from "../page/js/team-history.js";
 import { TEAMS } from "../page/js/teams.js";
 import { dropSpokenOnly, normalizeSpaces } from "../../../tests/text.js";
 import { checkInTimeZone, EASTERN } from "../../../tests/time-zone.js";
@@ -908,11 +909,11 @@ test("a team's sheet shows its nearest games, its playoffs across from the field
         "Home 15-7 3rd of 15 Road 15-7 3rd of 15 Last 10 9-1 Streak W 5 " +
         "Leading scorers Per game Player Pts Reb Ast FG% Min Allisha Gray 19.0 3.5 2.6 46.3 32.6 " +
         "Rhyne Howard 17.7 3.8 3.7 40.5 34.2 Angel Reese 16.4 12.1 2.8 45.1 31.0 " +
-        "Jordin Canada 11.6 3.5 7.3 43.1 31.1 DeWanna Bonner 10.4 6.0 1.6 40.2 26.8 Titles None yet",
+        "Jordin Canada 11.6 3.5 7.3 43.1 31.1 DeWanna Bonner 10.4 6.0 1.6 40.2 26.8 Titles None",
     );
     assert.match(
       readTeam(SEASON, "DAL").body,
-      / Playoffs 1st Rd .* Titles 3 \| 2008 \(as Detroit Shock\), 2006 \(as Detroit Shock\), 2003 \(as Detroit Shock\)$/,
+      / Playoffs 1st Rd .* Titles None History Won three titles as the Detroit Shock: 2003 , 2006 , and 2008 \. Moved to Tulsa in 2010\. Moved to Dallas in 2016 and became the Wings\.$/,
     );
     assert.match(
       readTeam(SEASON, "MIN").body,
@@ -1141,9 +1142,21 @@ test("a champion counts this season's title, and the team it beat is out in the 
   const dallas = readTeam(season, "DAL");
   assert.match(
     dallas.body,
-    / Playoffs Champions .* Titles 4 \| 2026, 2008 \(as Detroit Shock\), 2006 \(as Detroit Shock\), 2003 \(as Detroit Shock\)$/,
+    / Playoffs Champions .* Titles 1 \| 2026 History Won three titles as the Detroit Shock: /,
   );
   assert.match(readTeam(season, "LVA").body, / Playoffs Out Finals /);
+});
+
+test("a champion whose title this season is already listed counts it once", () => {
+  const finals = { id: "3-0", round: 3, top: { team: "GSV" }, bottom: { team: "LVA" } };
+  const season = {
+    ...SEASON,
+    series: [
+      ...SEASON.series.filter((series) => series.id !== "3-0"),
+      { ...finals, winner: "GSV", status: "GSV wins 4-2", nextGame: null },
+    ],
+  };
+  assert.match(readTeam(season, "GSV").body, / Playoffs Champions .* Titles 1 \| 2026$/);
 });
 
 test("before the playoffs, a team has no seed or playoff run, and its season shows what it has", () => {
@@ -1161,6 +1174,45 @@ test("before the playoffs, a team has no seed or playoff run, and its season sho
     minnesota.body,
     "Regular season 44 games Last 10 6-4 Titles 4 | 2017, 2015, 2013, 2011",
   );
+});
+
+test("each season's Finals have one winner, but for those won by teams that folded", () => {
+  const wonByFoldedTeams = [1997, 1998, 1999, 2000, 2005];
+  const won = Object.values(TEAMS).flatMap((team) => team.titles);
+  const years = [...won, ...wonByFoldedTeams].sort((first, second) => first - second);
+  assert.deepEqual(
+    years,
+    years.map((_, index) => 1997 + index),
+  );
+  assert.ok(won.includes(2026));
+});
+
+test("each team that moved has a history, whose years in bold are the titles it won before it did, and the first Comets'", () => {
+  const listBoldYears = (code) =>
+    TEAM_HISTORIES[code].paragraphs.flatMap((words) =>
+      [...words.text.matchAll(/<b>(\d{4})<\/b>/g)].map(([, year]) => Number(year)),
+    );
+  assert.deepEqual(Object.keys(TEAM_HISTORIES).sort(), ["CON", "DAL", "HOU", "LVA"]);
+  for (const code of ["CON", "DAL", "LVA"]) {
+    const { since } = TEAM_HISTORIES[code];
+    const wonBefore = TEAMS[code].titles.filter((year) => year < since);
+    assert.deepEqual(listBoldYears(code), wonBefore, code);
+  }
+  assert.deepEqual(listBoldYears("HOU"), [1997, 2000]);
+  for (const [code, city] of [
+    ["CON", "Connecticut"],
+    ["DAL", "Dallas"],
+    ["HOU", "Houston"],
+    ["LVA", "Las Vegas"],
+  ]) {
+    const { since, paragraphs } = TEAM_HISTORIES[code];
+    assert.ok(paragraphs[0].text.includes(`Moved to ${city} in ${since} and became`), code);
+  }
+});
+
+test("the Sun's history says the Comets haven't won only while they haven't", () => {
+  const history = TEAM_HISTORIES.CON.paragraphs.map((words) => words.text).join(" ");
+  assert.equal(history.includes("who haven't won one yet"), TEAMS.HOU.titles.length === 0);
 });
 
 /** @param {{ text: string }} markup */

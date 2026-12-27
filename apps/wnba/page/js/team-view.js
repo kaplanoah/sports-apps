@@ -20,6 +20,7 @@ import { formatMarkColors } from "./sheet-colors.js";
 import { renderPlayerTable } from "./sheet-parts.js";
 import { renderPlayerButton } from "./player-button.js";
 import { ROUNDS } from "./snapshot.js";
+import { TEAM_HISTORIES } from "./team-history.js";
 import { TEAMS } from "./teams.js";
 
 /** @typedef {import("./games-view.js").Game} Game */
@@ -170,14 +171,14 @@ export const renderChip = (chip) =>
   chip && html`<span class="chip ${chip.look} status-chip ${chip.kind}">${chip.label}</span>`;
 
 /**
- * The seasons a team won it all: those it had won before, and this one once it has.
+ * The seasons a team won it all, newest first, with the one shown once it has.
  * @param {string} code
  * @param {Run | undefined} run
  * @param {number} year
  */
 function listTitles(code, run, year) {
-  const before = TEAMS[code].titles.filter((title) => title !== year);
-  return { before, now: run?.isChampion ? [year] : [] };
+  const titles = new Set([...TEAMS[code].titles, ...(run?.isChampion ? [year] : [])]);
+  return [...titles].sort((first, second) => second - first);
 }
 
 /** @param {StandingsRow} row */
@@ -320,19 +321,6 @@ function renderRegularSeason(code, standings) {
     </div>`,
     `${games} ${games === 1 ? "game" : "games"}`,
   );
-}
-
-/**
- * The seasons a team won it all, newest first, each it won under an earlier name saying so.
- * @param {string} code
- * @param {{ before: number[], now: number[] }} titles
- */
-function listTitleYears(code, titles) {
-  const formerTeam = TEAMS[code].titlesAs;
-  const before = [...titles.before]
-    .sort((first, second) => second - first)
-    .map((year) => (formerTeam ? `${year} (as ${formerTeam})` : String(year)));
-  return [...titles.now.map(String), ...before];
 }
 
 /**
@@ -485,7 +473,7 @@ const renderTeamHeading = (code) =>
 /**
  * The sheet a team opens: its name, its conference, seed, and record, then its nearest games, its
  * regular season with its leading scorers and its playoffs, the playoffs first for a team that made
- * them, then its titles.
+ * them, then its titles and, once it has moved, its history.
  * @param {Season | null} season
  * @param {string} code
  * @param {{ year: number, now: number }} options
@@ -493,7 +481,6 @@ const renderTeamHeading = (code) =>
 export function renderTeamSheet(season, code, { year, now }) {
   const row = season?.standings?.find((each) => each.team === code);
   const { run, games, isPlaying, chip } = readTeamPlayoffs(season, code);
-  const titles = listTitles(code, run, year);
   const regularSeason = html`${renderRegularSeason(code, season?.standings ?? [])}
   ${renderLeadingScorers(findTeamLeaders(season, code))}`;
   const playoffs = renderPlayoffs(code, games, chip, {
@@ -507,6 +494,6 @@ export function renderTeamSheet(season, code, { year, now }) {
     note: joinWithSeparator(listFacts(row, run)),
     body: html`${renderNearestGames(season ?? {}, code, now)}
     ${run ? html`${playoffs}${regularSeason}` : html`${regularSeason}${playoffs}`}
-    ${renderTitles(listTitleYears(code, titles))}`,
+    ${renderTitles(listTitles(code, run, year), { history: TEAM_HISTORIES[code] })}`,
   };
 }

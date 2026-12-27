@@ -2653,7 +2653,8 @@ nav.tabs .search-tab,
   font-weight: var(--type-detail-weight);
   line-height: calc(1.5 * var(--leading));
 }
-.team-titles b {
+.team-titles b,
+.team-history b {
   font-weight: calc(var(--type-detail-weight) + 150);
 }
 /* The cards of the club's nearest games sit under the sheet's top and reach nearer its sides than

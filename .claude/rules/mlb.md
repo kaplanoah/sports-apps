@@ -14,6 +14,7 @@ paths:
   - cards of its nearest games from the slate
   - its season's runs, runs allowed, and records at home and on the road, ranked among every club's on curves
   - its postseason's as dots against the playoff field's
+  - its titles since it moved to its city, and, for a club that moved, its history, which tells of those before (`page/js/team-history.js`)
 - A club's leaders, on its sheet (`page/js/leaders-view.js`):
   - its leaders in MLB's headline numbers, from its roster
   - AVG, OPS, and ERA count only qualified players

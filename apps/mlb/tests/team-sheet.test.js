@@ -6,6 +6,7 @@ import { renderNextCell } from "../page/js/standings.js";
 import { keepRanking } from "../page/js/kept-on-device.js";
 import { reopenRoster } from "../page/js/roster-section.js";
 import { renderTeamSheet } from "../page/js/team-view.js";
+import { TEAM_HISTORIES } from "../page/js/team-history.js";
 import { TEAMS } from "../page/js/teams.js";
 import { dropSpokenOnly, stripTags } from "../../../tests/text.js";
 import { EASTERN, checkInTimeZone, useTimeZone } from "../../../tests/time-zone.js";
@@ -33,7 +34,7 @@ const listParts = (markup) =>
 // The text of one titled part, from its title to the next part's.
 const readPart = (markup, title) =>
   readText(markup).match(
-    new RegExp(`${title} (.*?)(?= (?:Playoffs|Regular season|Leaders|Titles) |$)`),
+    new RegExp(`${title} (.*?)(?= (?:Playoffs|Regular season|Leaders|Titles|History) |$)`),
   )?.[1];
 
 const row = (id, w, l, fields = {}) => ({
@@ -78,16 +79,23 @@ const NL_WEST_IN_SEPTEMBER = {
   },
 };
 
-test("a division leader in September: its division, seed, record, and percentage, its place, lead, and magic number, and every title", () => {
+test("a division leader in September: its division, seed, record, and percentage, its place, lead, and magic number, every title since it moved, and the one before", () => {
   session.standings = NL_WEST_IN_SEPTEMBER;
   const sheet = renderTeamSheet("LAD");
 
   assert.equal(readText(sheet.heading), "Los Angeles Dodgers");
   assert.equal(readText(sheet.note), "NL West | 2 seed | 89-61 | .593");
-  assert.deepEqual(listParts(sheet.body), ["Regular season", "Leaders", "Titles"]);
+  assert.deepEqual(listParts(sheet.body), ["Regular season", "Leaders", "Titles", "History"]);
   assert.deepEqual(readStats(sheet.body), ["NL West 1st", "Lead +6.0", "M# 7"]);
   assert.match(readPart(sheet.body, "Regular season"), /^12 left NL West 1st /);
-  assert.equal(readPart(sheet.body, "Titles"), "Defending 9 | 2025, 2024, 2020 and 6 more");
+  assert.equal(
+    readPart(sheet.body, "Titles"),
+    "Defending 8 | 2025, 2024, 2020, 1988, 1981, 1965, 1963, 1959",
+  );
+  assert.equal(
+    readPart(sheet.body, "History"),
+    "Won the 1955 title in Brooklyn. Moved to Los Angeles in 1958.",
+  );
 });
 
 test("a club chasing a wild card has a row for each race, each starting with its place, and a club that never won says so", () => {
@@ -112,7 +120,7 @@ test("a club chasing a wild card has a row for each race, each starting with its
     "WCGB 1.0",
     "WCE 12",
   ]);
-  assert.equal(readPart(sheet.body, "Titles"), "Since 1977 None yet");
+  assert.equal(readPart(sheet.body, "Titles"), "Since 1977 None");
 });
 
 test("a race number shows in copper while it counts down, as a gold dash once clinched, and as E once out", () => {
@@ -261,7 +269,7 @@ test("a club the standings don't list yet still shows its league and its titles"
 
   assert.equal(readText(sheet.note), "NL");
   assert.deepEqual(listParts(sheet.body), ["Titles"]);
-  assert.equal(readPart(sheet.body, "Titles"), "Since 1993 None yet");
+  assert.equal(readPart(sheet.body, "Titles"), "Since 1993 None");
 });
 
 test("a season the store tracked adds its champion's title, whether the page kept one year or a list", () => {
@@ -270,6 +278,41 @@ test("a season the store tracked adds its champion's title, whether the page kep
   assert.equal(readPart(renderTeamSheet("SEA").body, "Titles"), "Defending 2 | 2027, 2026");
   session.trackedTitles = { SEA: 2027 };
   assert.equal(readPart(renderTeamSheet("SEA").body, "Titles"), "Defending 1 | 2027");
+});
+
+test("a club that has won only in other cities says none, and not how long ago", () => {
+  assert.equal(readPart(renderTeamSheet("ATH").body, "Titles"), "None");
+  session.trackedTitles = { ATH: [2026] };
+  session.currentSeason = 2027;
+  assert.equal(readPart(renderTeamSheet("ATH").body, "Titles"), "Defending 1 | 2026");
+});
+
+test("each club that moved has a history, whose years in bold are the titles it won before it did", () => {
+  assert.deepEqual(Object.keys(TEAM_HISTORIES).sort(), [
+    "ATH",
+    "ATL",
+    "BAL",
+    "LAD",
+    "MIL",
+    "MIN",
+    "SF",
+    "TEX",
+    "WSH",
+  ]);
+  for (const [id, { since, paragraphs }] of Object.entries(TEAM_HISTORIES)) {
+    const text = paragraphs.map((words) => words.text).join(" ");
+    const boldYears = [...text.matchAll(/<b>(\d{4})<\/b>/g)].map(([, year]) => Number(year));
+    assert.deepEqual(
+      boldYears,
+      TEAMS[id].titles.filter((year) => year < since),
+      id,
+    );
+    assert.match(
+      text,
+      new RegExp(`Moved to [\\w. ]+ in ${since}\\b[^.]*\\.( No titles in [\\w. ]+)?$`),
+      id,
+    );
+  }
 });
 
 test("every World Series since the first, but for 1904 and 1994, has one champion", () => {

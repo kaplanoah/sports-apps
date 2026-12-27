@@ -4,7 +4,6 @@ import { measurePlacedLegend } from "../../../../tests/browser/placed-legend.mjs
 import { listTextOffRoles, readRole } from "../../../../tests/browser/type-roles.mjs";
 import { listChipsOffCenter } from "../../../../tests/browser/chip-centering.mjs";
 import { openSeasonPart } from "../../../../tests/browser/season-tab.mjs";
-import { THEMES } from "../../../../tests/browser/theme-layout.mjs";
 
 test.use({ contextOptions: { reducedMotion: "reduce" } });
 
@@ -15,7 +14,7 @@ test.describe("on a phone, a team's sheet", () => {
     isMobile: true,
   });
 
-  test("sets its name like every team's sheet, its numbers in Barlow Condensed like a game preview's, its text in medium but None yet a step lighter, and its title on the sheet's own color with no line under it, like a game's, with the titles of its nearest games 11.5px under it and its first part 16px under their cards", async ({
+  test("sets its name like every team's sheet, its numbers in Barlow Condensed like a game preview's, its text in medium but None a step lighter, and its title on the sheet's own color with no line under it, like a game's, with the titles of its nearest games 11.5px under it and its first part 16px under their cards", async ({
     page,
   }) => {
     await openApp(page);
@@ -33,7 +32,7 @@ test.describe("on a phone, a team's sheet", () => {
       /^"Barlow Condensed"/,
     );
     await expect(sheet.locator(".team-titles")).toHaveCSS("font-weight", "500");
-    await expect(sheet.locator(".team-titles")).toHaveText("None yet");
+    await expect(sheet.locator(".team-titles")).toHaveText("None");
     await expect(sheet.locator(".team-titles-none")).toHaveCSS("font-weight", "400");
     await expect(sheet.locator(".team-game").first()).toHaveCSS("font-weight", "500");
 
@@ -70,39 +69,15 @@ test.describe("on a phone, a team's sheet", () => {
   });
 });
 
-test.describe("a team's sheet in each theme", () => {
-  for (const colorScheme of THEMES) {
-    test(`sets the button for the rest of a long list of titles in the orange of a tap, not the teal of its part's title, in ${colorScheme}`, async ({
-      page,
-    }) => {
-      await page.emulateMedia({ colorScheme });
-      await openApp(page);
-      await openSeasonPart(page, "Standings");
-      await page.locator('#standings-league tr[data-team="ATL"] .team-open').click();
-      const titles = page.locator("#teamSheet .team-titles");
-      await expect(titles).toHaveText("None yet");
+test("a team's history sets the years it won heavier than its words", async ({ page }) => {
+  await openApp(page);
+  await openSeasonPart(page, "Standings");
+  await page.locator('#standings-league tr[data-team="DAL"] .team-open').click();
+  const history = page.locator("#teamSheet .team-history");
 
-      // No team has won enough titles yet to show the button, so it stands in one like the sheet's.
-      const colors = await titles.evaluate((line) => {
-        const button = document.createElement("button");
-        button.className = "team-titles-more";
-        button.textContent = "and 4 more";
-        line.append(button);
-        const part = /** @type {HTMLElement} */ (line.closest(".sheet-part"));
-        const readColor = (element) => getComputedStyle(element).color;
-        const accent = document.createElement("span");
-        accent.style.color = "var(--accent)";
-        part.append(accent);
-        return {
-          button: readColor(button),
-          head: readColor(/** @type {HTMLElement} */ (part.querySelector("h3"))),
-          accent: readColor(accent),
-        };
-      });
-      expect(colors.button).toBe(colors.accent);
-      expect(colors.button).not.toBe(colors.head);
-    });
-  }
+  await expect(history.locator("b")).toHaveText(["2003", "2006", "2008"]);
+  await expect(history.locator("p")).toHaveCSS("font-weight", "400");
+  await expect(history.locator("b").first()).toHaveCSS("font-weight", "500");
 });
 
 test.describe("a team's sheet", () => {

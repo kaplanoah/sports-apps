@@ -7,9 +7,9 @@
  * Apps link it after sheet.css, before their own styles.css, which sets the title's font and may
  * refine these rules.
  *
- * Beside chrome.css's --card-border, --accent, and --radius-card, an app's :root
- * defines these tokens:
- *   --ink-mid              text between --ink and --ink-dim, for the note and the labels
+ * Beside chrome.css's --card-border and --radius-card, an app's :root defines these tokens:
+ *   --ink-mid              text between --ink and --ink-dim, for the note, the labels, and a
+ *                          team's history
  *   --ink-hover            a team's or player's name under the pointer, --ink with enough of
  *                          --accent to see
  */
@@ -111,14 +111,18 @@
 .team-detail .tabular {
   white-space: nowrap;
 }
-/* The rest of a team's titles open in place, so the button reads as part of the line, set off in
-   the color of the part's title. */
-.team-titles-more {
-  padding: 0;
-  border: 0;
-  background: none;
-  font: inherit;
-  letter-spacing: inherit;
-  color: var(--accent);
-  cursor: pointer;
+/* Where a team was before it moved, in sentences a step back from its titles, but for the years it
+   won there, whose weight each app sets. */
+.team-history {
+  font-size: var(--type-detail-size);
+  font-weight: var(--type-detail-weight);
+  line-height: calc(1.4 * var(--leading));
+  color: var(--ink-mid);
+}
+.team-history p {
+  margin: 0;
+  text-wrap: pretty;
+}
+.team-history p + p {
+  margin-top: 10px;
 }
