@@ -12,6 +12,7 @@ import {
   IDENTITY_WORK_PER_RUN,
   IDENTITY_WORK_INTERVAL_MS,
 } from "../shared/worker/identity-backfill.js";
+import { IDENTITY_EVIDENCE_REVISION_KEY } from "../shared/worker/identity.js";
 import { createDurableObjectContext } from "./durable-object-context.js";
 import { createGame, nameStoredGameId } from "./identity-fixtures.js";
 
@@ -238,6 +239,15 @@ test("allowance health follows the evidence search's slice only while that searc
     assert.equal(allowance.dailyLimit, AUDIT_PACE.perDay);
     assert.equal(allowance.nextReservationAt, now);
   }
+  const unsearched = await createStatusReader(harness, () => now).readStatus(0);
+  assert.equal(unsearched.checks.verified, true);
+  assert.equal(unsearched.backfill.allowance.dailyLimit, AUDIT_PACE.perDay);
+  harness.stored.set(IDENTITY_EVIDENCE_REVISION_KEY, "changed-inputs");
+  const changed = createStatusReader(harness, () => now, {
+    evidence: { ...evidence, isSourceKey: () => true },
+  });
+  const restarted = await changed.readStatus(0);
+  assert.equal(restarted.backfill.allowance.dailyLimit, EVIDENCE_ALLOWANCE_CEILING);
 });
 
 test("MLB's stores audit in larger steps than the WNBA's", async () => {
