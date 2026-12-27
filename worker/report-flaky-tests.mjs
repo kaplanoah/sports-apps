@@ -23,8 +23,8 @@ export const ISSUE_TITLE = "Flaky browser tests";
 const DAYS_KEPT = 7;
 const DAY_MS = 24 * 60 * 60 * 1000;
 const ARTIFACTS_SHOWN = 20;
-// CI keeps a run's report only when a test needed its retry or failed, and burn-in's list only when
-// it named a test.
+// CI keeps a run's report only when a test needed its retry or failed, and keeps every burn-in
+// machine's list of the tests the pull request didn't write.
 const RUN_ARTIFACT = /^(?:browser-report|burn-in-flaky)-/;
 export const ROUTINE_TIMEOUT_MS = 10000;
 const FAILED_STATUSES = new Set(["failed", "timedOut"]);
@@ -108,17 +108,12 @@ const listReportsTests = (reports) =>
 const isFailedEveryTry = (test) => (test.results ?? []).length > 0 && test.results.every(isFailed);
 
 /**
- * Each test that failed in any of its runs across the reports, the most failed first. A test run
- * many times over appears once for each run. A retried run where some test failed every try
- * names none: its change broke that test, and likely the ones a retry passed too, and the nightly
- * run still finds any that only fail some of the time.
- * @param {any[]} reports Playwright JSON reports
- * @param {{ isRetried?: boolean }} [options] whether the run retried a failed test
+ * Each test in the reports with its runs and failures, the most failed first. A test run many
+ * times over appears once, with every run counted.
+ * @param {{ spec: any, test: any, titles: string[] }[]} tests
  * @returns {TestRuns[]}
  */
-export function listFailedTests(reports, { isRetried = false } = {}) {
-  const tests = listReportsTests(reports);
-  if (isRetried && tests.some(({ test }) => isFailedEveryTry(test))) return [];
+const countTestRuns = (tests) => {
   /** @type {Map<string, TestRuns>} */
   const byName = new Map();
   for (const entry of tests) {
@@ -132,9 +127,36 @@ export function listFailedTests(reports, { isRetried = false } = {}) {
     }
     byName.set(name, counted);
   }
-  return [...byName.values()]
-    .filter((counted) => counted.failures > 0)
-    .sort((a, b) => b.failures - a.failures || a.name.localeCompare(b.name));
+  return [...byName.values()].sort(
+    (a, b) => b.failures - a.failures || a.name.localeCompare(b.name),
+  );
+};
+
+/**
+ * The tests that failed in any of their runs.
+ * @param {TestRuns[]} tests
+ */
+export const keepFailedTests = (tests) => tests.filter(({ failures }) => failures > 0);
+
+/**
+ * Every test in Playwright JSON reports with its runs and failures, those that never failed too.
+ * @param {any[]} reports
+ * @returns {TestRuns[]}
+ */
+export const listTestRuns = (reports) => countTestRuns(listReportsTests(reports));
+
+/**
+ * Each test that failed in any of its runs across the reports, the most failed first. A retried
+ * run where some test failed every try names none: its change broke that test, and likely the ones
+ * a retry passed too, and the nightly run still finds any that only fail some of the time.
+ * @param {any[]} reports Playwright JSON reports
+ * @param {{ isRetried?: boolean }} [options] whether the run retried a failed test
+ * @returns {TestRuns[]}
+ */
+export function listFailedTests(reports, { isRetried = false } = {}) {
+  const tests = listReportsTests(reports);
+  if (isRetried && tests.some(({ test }) => isFailedEveryTry(test))) return [];
+  return keepFailedTests(countTestRuns(tests));
 }
 
 /**
@@ -146,12 +168,12 @@ const pickLatestRun = (first, second) =>
   first && (!second || Date.parse(first.at) >= Date.parse(second.at)) ? first : second;
 
 /**
- * The tests of several lists of failed tests, each test's runs and failures added up, with the
- * latest run it failed in, the most failed first.
+ * The tests of several lists, each test's runs and failures added up whether or not it failed, with
+ * the latest run it failed in, the most failed first.
  * @param {TestRuns[][]} lists
  * @returns {TestRuns[]}
  */
-export function mergeFailedTests(lists) {
+export function mergeTestRuns(lists) {
   /** @type {Map<string, TestRuns>} */
   const byName = new Map();
   for (const test of lists.flat()) {
@@ -574,10 +596,12 @@ const readJsonFiles = (directory, name) =>
  * @returns {TestRuns[]}
  */
 export const readRunFailures = (directory, foundIn) =>
-  mergeFailedTests([
-    listFailedTests(readJsonFiles(directory, "report.json"), { isRetried: true }),
-    ...readJsonFiles(directory, "burn-in-flaky.json"),
-  ]).map((test) => ({ ...test, foundIn }));
+  keepFailedTests(
+    mergeTestRuns([
+      listFailedTests(readJsonFiles(directory, "report.json"), { isRetried: true }),
+      ...readJsonFiles(directory, "burn-in-flaky.json"),
+    ]),
+  ).map((test) => ({ ...test, foundIn }));
 
 /**
  * Runs a command, killing it once its timeout passes, without holding up the event loop: a
@@ -762,7 +786,7 @@ export async function collectFailedTests({
     );
   } catch (error) {
     return {
-      failed: mergeFailedTests(failed),
+      failed: mergeTestRuns(failed),
       counted,
       skipped,
       problem: describeCollectionFailure(error),
@@ -793,7 +817,7 @@ export async function collectFailedTests({
     counted.push(...run.artifacts.map(({ id, at }) => ({ id, at })));
   }
   return {
-    failed: mergeFailedTests(failed),
+    failed: mergeTestRuns(failed),
     counted,
     skipped,
     ...(deferred ? { deferred } : {}),

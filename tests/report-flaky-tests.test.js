@@ -16,7 +16,7 @@ import {
   downloadRun,
   listFailedTests,
   listUncountedArtifacts,
-  mergeFailedTests,
+  mergeTestRuns,
   postReport,
   readCounted,
   readLedger,
@@ -387,14 +387,27 @@ test("a run with no failures keeps the issue open while a row is under a week ol
   assert.equal(github.written[0].body.state, undefined);
 });
 
-test("lists of failed tests add up each test's runs and failures, the most failed first", () => {
+test("lists of test runs add up each test's runs and failures, a test that never failed too, the most failed first", () => {
+  const passing = {
+    name: "[wnba] page.spec.mjs:90 > a test that passed",
+    runs: 4,
+    failures: 0,
+    message: "",
+  };
   const once = { name: AT_REST, runs: 10, failures: 1, message: "Error: first" };
   const again = { name: AT_REST, runs: 3, failures: 2, message: "Error: second" };
   const other = { name: LAST_DRAWN, runs: 10, failures: 2, message: "" };
-  assert.deepEqual(mergeFailedTests([[once, other], [again]]), [
-    { name: AT_REST, runs: 13, failures: 3, message: "Error: first" },
-    other,
-  ]);
+  assert.deepEqual(
+    mergeTestRuns([
+      [once, other, passing],
+      [again, passing],
+    ]),
+    [
+      { name: AT_REST, runs: 13, failures: 3, message: "Error: first" },
+      other,
+      { ...passing, runs: 8 },
+    ],
+  );
 });
 
 test("a test new to the table starts the fix routine through its API trigger, naming the test", async () => {
@@ -634,19 +647,37 @@ test("a run's tests are those its retry passed and those burn-in named, each fou
   assert.deepEqual(readRunFailures(broken, CI_RUN), []);
 });
 
+test("ten burn-in machines' one-run lists count a test that failed on three as 3 of 10, and leave out one that never failed", () => {
+  const oneRun = (isFailed) => ({
+    name: BURN_IN_FLAKY.name,
+    runs: 1,
+    failures: isFailed ? 1 : 0,
+    message: isFailed ? "Timed out" : "",
+  });
+  const steady = {
+    name: "[wnba] page.spec.mjs:80 > a steady test",
+    runs: 1,
+    failures: 0,
+    message: "",
+  };
+  const files = {};
+  for (let machine = 1; machine <= 10; machine += 1) {
+    files[`burn-in-flaky-${machine}/burn-in-flaky.json`] = [oneRun(machine <= 3), steady];
+  }
+  const failed = readRunFailures(writeRunFolder(files), CI_RUN);
+  assert.deepEqual(
+    failed.map(({ name, runs, failures }) => ({ name, runs, failures })),
+    [{ name: BURN_IN_FLAKY.name, runs: 10, failures: 3 }],
+  );
+});
+
 test("a test only a CI run found names that run as its last, and one found in two runs names the newer", async () => {
   const earlier = { url: nameRunUrl(1), at: "2026-10-09T12:00:00Z" };
   const later = { url: nameRunUrl(7), at: "2026-10-09T18:00:00Z" };
   const test1 = { name: RETRY_PASSED, runs: 2, failures: 1, message: "Expected: null" };
-  const merged = mergeFailedTests([
-    [{ ...test1, foundIn: later }],
-    [{ ...test1, foundIn: earlier }],
-  ]);
+  const merged = mergeTestRuns([[{ ...test1, foundIn: later }], [{ ...test1, foundIn: earlier }]]);
   assert.deepEqual(merged[0].foundIn, later);
-  assert.deepEqual(
-    mergeFailedTests([[{ ...test1, foundIn: earlier }], [test1]])[0].foundIn,
-    earlier,
-  );
+  assert.deepEqual(mergeTestRuns([[{ ...test1, foundIn: earlier }], [test1]])[0].foundIn, earlier);
 
   const github = createFakeGitHub([]);
   await post(github, [{ ...test1, foundIn: earlier }], WITH_ROUTINE);

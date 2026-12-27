@@ -119,8 +119,8 @@ const burnInReport = {
   ],
 };
 
-test("burn-in fails the pull request only on a test it wrote or edited, and calls the rest flaky", () => {
-  const { edited, flaky, runErrors } = sortBurnInFailures(burnInReport, new Set([`${SPEC}:5`]));
+test("burn-in fails the pull request only on a test it wrote or edited, and keeps the rest's runs", () => {
+  const { edited, others, runErrors } = sortBurnInFailures(burnInReport, new Set([`${SPEC}:5`]));
   assert.deepEqual(edited, [
     {
       name: `[wnba] ${SPEC}:5 > the pill switches lists`,
@@ -130,13 +130,27 @@ test("burn-in fails the pull request only on a test it wrote or edited, and call
     },
   ]);
   assert.deepEqual(runErrors, []);
-  assert.deepEqual(flaky, [
+  assert.deepEqual(others, [
     {
       name: `[wnba] ${SPEC}:13 > on a phone > rows fit at 390px`,
       runs: 3,
       failures: 1,
       message: "Error: off",
     },
+  ]);
+});
+
+test("burn-in keeps a test the pull request didn't write that passed every run, with its runs", () => {
+  const report = {
+    suites: [
+      {
+        file: SPEC,
+        specs: [reportSpec(5, "the pill switches lists", ["passed", "passed"])],
+      },
+    ],
+  };
+  assert.deepEqual(sortBurnInFailures(report, new Set()).others, [
+    { name: `[wnba] ${SPEC}:5 > the pill switches lists`, runs: 2, failures: 0, message: "" },
   ]);
 });
 
@@ -158,10 +172,10 @@ test("an edited adapter owns failures whose declarations are in a shared helper"
       { file: "apps/mlb/tests/browser/layout.spec.mjs", specs: [helperSpec] },
     ],
   };
-  const { edited, flaky } = sortBurnInFailures(report, editedTests);
+  const { edited, others } = sortBurnInFailures(report, editedTests);
   assert.equal(edited.length, 1);
   assert.equal(edited[0].failures, 1);
-  assert.equal(flaky.length, 1);
+  assert.equal(others.length, 1);
 });
 
 test("an edited helper declaration fails every app that runs that test", () => {
@@ -173,11 +187,11 @@ test("an edited helper declaration fails every app that runs that test", () => {
       specs: [helperSpec],
     })),
   };
-  const { edited, flaky } = sortBurnInFailures(report, editedTests);
+  const { edited, others } = sortBurnInFailures(report, editedTests);
   assert.equal(edited.length, 1);
   assert.equal(edited[0].runs, 4);
   assert.equal(edited[0].failures, 2);
-  assert.deepEqual(flaky, []);
+  assert.deepEqual(others, []);
 });
 
 test("an allowed js helper is gated while production files stay unread", () => {
