@@ -469,7 +469,7 @@ export async function deploy({
     if ((await readSecretNames({ base, name, callCloudflare })).includes(STORE_KEY)) return false;
     if (!migrationTag) return true;
     throw new Error(
-      `The ${worker} Worker has a store but no ${STORE_KEY}, and a new one opens nothing it stored. Roll back to a version that has it.`,
+      `The ${worker} Worker has a store but no ${STORE_KEY}, and a new one opens nothing it stored. No script here puts it back, so stop and tell the owner.`,
     );
   }
 
