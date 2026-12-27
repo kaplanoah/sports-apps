@@ -373,6 +373,19 @@ export function createIdentityBackfill(storage, options, now) {
     await saveProgress(previous, progress, isActive);
   }
 
+  const evidenceLimit = options.evidence?.limit ?? EVIDENCE_SOURCE_LIMIT;
+
+  /** The revision of the evidence policy's inputs, and whether saved progress was made on it. */
+  async function readEvidenceRevision(reader, progress) {
+    const generation = options.evidence?.isSourceKey
+      ? ((await reader.get(IDENTITY_EVIDENCE_REVISION_KEY)) ?? null)
+      : null;
+    const compatible =
+      (progress?.evidenceVersion ?? 0) === (options.evidence?.version ?? 0) &&
+      (progress?.evidenceGeneration ?? null) === generation;
+    return { generation, compatible };
+  }
+
   async function readEvidenceAdmission(transaction, isActive, at) {
     let progress = await transaction.get(IDENTITY_BACKFILL_KEY);
     const revision = (await transaction.get(IDENTITY_COVERAGE_KEY)) ?? null;
@@ -388,13 +401,7 @@ export function createIdentityBackfill(storage, options, now) {
     )
       return null;
     if ((await transaction.list({ prefix: IDENTITY_ERROR_PREFIX, limit: 1 })).size) return null;
-    const policy = options.evidence;
-    const generation = policy.isSourceKey
-      ? ((await transaction.get(IDENTITY_EVIDENCE_REVISION_KEY)) ?? null)
-      : null;
-    const compatible =
-      (progress.evidenceVersion ?? 0) === (policy.version ?? 0) &&
-      (progress.evidenceGeneration ?? null) === generation;
+    const { generation, compatible } = await readEvidenceRevision(transaction, progress);
     if (!compatible)
       progress = {
         ...progress,
@@ -404,14 +411,13 @@ export function createIdentityBackfill(storage, options, now) {
         evidence: undefined,
       };
     if (progress.evidenceDone) return null;
-    const limit = policy.limit ?? EVIDENCE_SOURCE_LIMIT;
     const seen = progress.evidenceSources ?? 0;
     if (
-      !Number.isSafeInteger(limit) ||
-      limit < 1 ||
+      !Number.isSafeInteger(evidenceLimit) ||
+      evidenceLimit < 1 ||
       !Number.isSafeInteger(seen) ||
       seen < 0 ||
-      seen >= limit
+      seen >= evidenceLimit
     )
       return null;
     const previous = await transaction.get(IDENTITY_WORK_KEY);
@@ -431,7 +437,7 @@ export function createIdentityBackfill(storage, options, now) {
       !canReserveWork(budget, at, EVIDENCE_ALLOWANCE_CEILING)
     )
       return null;
-    return { progress, seen, budget, generation, limit };
+    return { progress, seen, budget, generation };
   }
 
   function createEvidenceReader(transaction) {
@@ -478,7 +484,7 @@ export function createIdentityBackfill(storage, options, now) {
     await storage.transaction(async (transaction) => {
       const admitted = await readEvidenceAdmission(transaction, isActive, at);
       if (!admitted) return;
-      const { progress, seen, budget, generation, limit } = admitted;
+      const { progress, seen, budget, generation } = admitted;
       await transaction.put(IDENTITY_WORK_KEY, describeWorkReservation(budget, at));
       const result = await readEvidenceResult(
         transaction,
@@ -492,11 +498,11 @@ export function createIdentityBackfill(storage, options, now) {
         ...progress,
         evidenceCursor: result.cursor ?? progress.evidenceCursor ?? "",
         evidenceSources: sources,
-        evidenceDone: result.done || sources >= limit,
+        evidenceDone: result.done || sources >= evidenceLimit,
         evidenceVersion: policy.version ?? 0,
         evidenceGeneration: generation,
         evidence:
-          !result.done && sources >= limit
+          !result.done && sources >= evidenceLimit
             ? {
                 ...result.receipt,
                 reason: "evidence_source_limit",
@@ -516,13 +522,7 @@ export function createIdentityBackfill(storage, options, now) {
       progress?.version === auditVersion &&
       (progress?.coverageRevision ?? null) === coverageRevision;
     const complete = !!progress?.complete && current;
-    const generation = policy?.isSourceKey
-      ? ((await storage.get(IDENTITY_EVIDENCE_REVISION_KEY)) ?? null)
-      : null;
-    const evidenceCurrent =
-      current &&
-      (progress?.evidenceVersion ?? 0) === (policy?.version ?? 0) &&
-      (progress?.evidenceGeneration ?? null) === generation;
+    const evidenceCurrent = current && (await readEvidenceRevision(storage, progress)).compatible;
     const allowance = await storage.get(IDENTITY_WORK_KEY);
     return {
       checks: {
@@ -549,7 +549,7 @@ export function createIdentityBackfill(storage, options, now) {
         evidenceSearch: current
           ? {
               attempts: evidenceCurrent ? readOptionalCount(progress?.evidenceSources ?? 0) : 0,
-              limit: policy.limit ?? EVIDENCE_SOURCE_LIMIT,
+              limit: evidenceLimit,
               stopped: evidenceCurrent && progress?.evidenceDone === true,
               populationComplete:
                 evidenceCurrent && progress?.evidence?.populationComplete === true,

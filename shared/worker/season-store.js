@@ -703,6 +703,7 @@ export function createSeasonStore(league) {
       try {
         await this.noteEvidenceWriter();
         const seasonDueAt = await this.updateSeasonWhenDue(now);
+        await this.noteEvidenceWriter();
         await this.reminders.checkDue();
         const jobDueTimes = await this.startDueJobs(now);
         this.startHistory(requestsBefore, generation);
@@ -720,12 +721,13 @@ export function createSeasonStore(league) {
       }
     }
 
-    // An update saves its release, so this reads the last one's before this release's first.
+    // An update saves its release, so this reads the last release's before this one's first update
+    // and its own after, before any job counts evidence on it.
     async noteEvidenceWriter() {
       if (this.hasNotedEvidenceWriter || !this.identities) return;
-      const schedule = await this.ctx.storage.get(SCHEDULE_KEY);
-      await this.identities.noteEvidenceWriter(schedule?.release ?? null, release);
-      this.hasNotedEvidenceWriter = true;
+      const updatedBy = (await this.ctx.storage.get(SCHEDULE_KEY))?.release ?? null;
+      await this.identities.noteEvidenceWriter(updatedBy, release);
+      this.hasNotedEvidenceWriter = updatedBy === release;
     }
 
     async armReminderAlarm() {

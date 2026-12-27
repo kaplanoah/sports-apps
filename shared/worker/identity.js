@@ -38,7 +38,15 @@ export const nameIdentityErrorKey = (key, kind) =>
 export const IDENTITY_PREFIX_END = namePrefixEnd(IDENTITY_PREFIX);
 const VENDOR_PREFIX = `${IDENTITY_PREFIX}vendor:`;
 const ENTITY_PREFIX = `${IDENTITY_PREFIX}entity:`;
-export const isIdentityVendorKey = (key) => key.startsWith(VENDOR_PREFIX);
+/** A vendor key's vendor, league, type and ID, as `nameVendorKey` lays them out. */
+const readVendorKeyParts = (key) =>
+  key.slice(VENDOR_PREFIX.length).split(":").map(decodeURIComponent);
+export function isIdentityVendorKey(key, league = null, type = null) {
+  if (!key.startsWith(VENDOR_PREFIX)) return false;
+  if (league === null) return true;
+  const [, keyLeague, keyType] = readVendorKeyParts(key);
+  return keyLeague === league && keyType === type;
+}
 const nameStatusKey = (league) => `${IDENTITY_PREFIX}status:${encodeURIComponent(league)}`;
 export const IDENTITY_CANDIDATE_PREFIX = `${IDENTITY_PREFIX}candidate:`;
 export const IDENTITY_CANDIDATE_END = namePrefixEnd(IDENTITY_CANDIDATE_PREFIX);
@@ -79,7 +87,7 @@ const createBlankStatus = () => ({ games: 0, players: 0, unmatched: 0, disputed:
 
 function readProblem(key, value, league) {
   try {
-    const parts = key.slice(PROBLEM_PREFIX.length).split(":").map(decodeURIComponent);
+    const parts = readVendorKeyParts(key.slice(nameProblemKey("").length));
     if (parts.length !== 4 || !parts.every(Boolean)) return { reason: "invalid_problem" };
     const [vendor, storedLeague, type, id] = parts;
     if (storedLeague !== league) return null;
@@ -429,12 +437,7 @@ export function createIdentityLookup(
   const tracksGame = (key) => {
     if (typeof key !== "string") return false;
     const input = key.startsWith(nameProblemKey("")) ? key.slice(nameProblemKey("").length) : key;
-    return (
-      isIdentityEntityKey(input, league, "game") ||
-      (isIdentityVendorKey(input) &&
-        input.split(":")[3] === encodeURIComponent(league) &&
-        input.split(":")[4] === "game")
-    );
+    return isIdentityEntityKey(input, league, "game") || isIdentityVendorKey(input, league, "game");
   };
   const createTrackedTransaction = (transaction) => {
     if (!onGameChange) return transaction;

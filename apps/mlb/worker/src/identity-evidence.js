@@ -5,7 +5,7 @@ import { hashTextInFull } from "../../../../shared/worker/hash-text.js";
 import { nameFeedKey, nameStoredFeedKey } from "../../../../shared/worker/feed-keeper.js";
 import { CURRENT_SEASON_PATH } from "../../../../shared/page/store-path.js";
 import { LAST_SEASON } from "../../../../shared/worker/seasons.js";
-import { FIRST_SEASON } from "./mlb.js";
+import { FIRST_SEASON, SEASON_PARAM } from "./mlb.js";
 import { listMlbRequests } from "./adapters/feed-requests.js";
 import { ROTATION_KEY_PREFIX } from "./adapters/rotations.js";
 import { readScheduleRevision, isScheduleRevisionKey } from "./season-updater.js";
@@ -24,6 +24,7 @@ import {
 
 export const EVIDENCE_VERSION = 2;
 export const MAX_EVIDENCE_ROTATIONS = 1000;
+const FEED_PREFIX = nameStoredFeedKey("");
 const INVENTORY_BATCH = 5;
 const ASSOCIATION_BATCH = 4;
 const CATALOG_BATCH = 3;
@@ -76,12 +77,12 @@ export async function isEvidenceSourceKey(key) {
     isScheduleRevisionKey(key)
   )
     return true;
-  return key.startsWith("feed:") && (await listCatalogKeys()).has(key);
+  return key.startsWith(FEED_PREFIX) && (await listCatalogKeys()).has(key);
 }
 
 /** @param {string} key @param {any} value @param {number} at */
 export function readEvidenceSourceValue(key, value, at) {
-  if (!key.startsWith("feed:")) return value;
+  if (!key.startsWith(FEED_PREFIX)) return value;
   const captured = value?.answer?.at;
   return {
     data: value?.answer?.data ?? null,
@@ -123,7 +124,7 @@ function createCensus() {
   };
 }
 
-const isYear = (value) => Number.isInteger(value) && value >= FIRST_SEASON && value <= LAST_SEASON;
+const isYear = SEASON_PARAM.isSeason;
 const isOffset = (value) => Number.isSafeInteger(value) && value >= 0;
 const isDigest = (value) => typeof value === "string" && /^[0-9a-f]{64}$/.test(value);
 const FACT_FIELDS = new Set(EVIDENCE_FACT_FIELDS);
@@ -204,9 +205,6 @@ function isPendingCursor(value, years) {
     value === null ||
     (typeof value?.id === "string" &&
       /^[1-9][0-9]{0,15}$/.test(value.id) &&
-      typeof value.internalId === "string" &&
-      value.internalId.length > 0 &&
-      value.internalId.length <= 256 &&
       isOffset(value.yearOffset) &&
       value.yearOffset <= years.length &&
       isDigest(value.associationDigest) &&
@@ -422,23 +420,8 @@ async function enumerateAssociations(reader, state) {
       });
       continue;
     }
-    if (
-      association?.league !== "mlb" ||
-      association.type !== "game" ||
-      association.vendor !== "mlb" ||
-      association.vendorId !== id ||
-      typeof association.internalId !== "string" ||
-      !association.internalId
-    ) {
-      recordOutcome(state, {
-        classification: EVIDENCE_CLASSIFICATIONS.unresolved,
-        reason: LOCAL_REASONS.associationMismatch,
-      });
-      continue;
-    }
     state.pending = {
       id,
-      internalId: association.internalId,
       associationDigest: await readValueDigest(association),
       factsDigest: null,
       yearOffset: 0,

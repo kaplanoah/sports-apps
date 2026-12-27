@@ -107,8 +107,8 @@ export function createIdentityDocuments(storage, policy, now = Date.now) {
   }
   /**
    * Withdraws saved evidence when the store's last update came from a release that kept no
-   * evidence revisions, as after a rollback, since its writes could change a source unmarked. A
-   * release interrupted before its own first update still recognizes the one it followed.
+   * evidence revisions, as after a rollback, since its writes could change a source unmarked. Only
+   * until a release's first update is saved does it also recognize the release it follows.
    * @param {string | null} updatedBy the release that last updated the store
    * @param {string | null} release the release now running
    */
@@ -121,8 +121,8 @@ export function createIdentityDocuments(storage, policy, now = Date.now) {
         (writer.release === updatedBy ||
           (writer.release === release && writer.follows === updatedBy));
       if (!isTracked) await invalidateIdentityEvidence(transaction);
-      if (writer?.release !== release)
-        await transaction.put(IDENTITY_EVIDENCE_WRITER_KEY, { release, follows: updatedBy });
+      const noted = updatedBy === release ? { release } : { release, follows: updatedBy };
+      if (!isSameJson(writer, noted)) await transaction.put(IDENTITY_EVIDENCE_WRITER_KEY, noted);
     });
   }
   const nameExistingIds = (observations) =>

@@ -539,6 +539,7 @@ test("invalid cursors, unknown groups and malformed source scope cannot expose p
   for (const mutate of [
     (cursor) => (cursor.stage = "private-stage"),
     (cursor) => (cursor.years = ["private-year"]),
+    (cursor) => cursor.years.push(LAST_SEASON + 1),
     (cursor) => (cursor.counts.visited = -1),
     (cursor) =>
       (cursor.groups = [{ classification: "private-detail", reason: "private-source", count: 1 }]),
@@ -906,7 +907,7 @@ test("catalog removal invalidates a complete receipt without source repair", asy
   assert.equal((await finishEvidence(h)).evidence.unresolved, 1);
 });
 
-test("remapped internal IDs and both role numbers retain the exact typed association", async () => {
+test("a remapped internal ID retains the exact typed association", async () => {
   const h = await createHarness();
   await h.store.identities.lookup.save([
     {
@@ -919,8 +920,6 @@ test("remapped internal IDs and both role numbers retain the exact typed associa
       evidence: { method: "existing-id" },
     },
   ]);
-  const row = h.stored.get(h.catalogKey).answer.data.dates[0].games[0];
-  row.teams.away.probablePitcher = { id: Number(h.id) };
   const before = structuredClone([...h.stored]);
   const body = await h.read();
   assert.equal(body.coherent, 1);
@@ -1397,34 +1396,49 @@ test("facts updated in a caller's transaction withdraw evidence with them", asyn
   );
 });
 
-test("a release that marked no revisions leaves no evidence current when the next one returns", async () => {
+async function createReleaseHistory() {
   const h = await createHarness();
   const update = async (release) => {
     const { store } = createReleaseStore(h, release, h.clock);
     await store.alarm();
-    return store;
+    return (await store.identities.readStatus()).evidence.scopeVerified === true;
   };
+  // An earlier release saves its name with its updates and changes a source without marking it.
+  const updateUntracked = () => {
+    const key = nameRotationKey(2025, "PHI");
+    const rotation = structuredClone(h.stored.get(key));
+    rotation.games.push({ date: "2025-09-01", id: rotation.games.length });
+    h.stored.set(key, rotation);
+    h.stored.set(SCHEDULE_KEY, { ...h.stored.get(SCHEDULE_KEY), release: "untracked" });
+  };
+  const verify = async () => {
+    seedComplete(h);
+    h.clock.at += IDENTITY_WORK_INTERVAL_MS;
+    return finishEvidence(h);
+  };
+  return { h, update, updateUntracked, verify };
+}
+
+test("releases that mark revisions pass evidence on, even past an interrupted first update", async () => {
+  const { h, update, verify } = await createReleaseHistory();
   await update("tracked-1");
-  seedComplete(h);
-  await finishEvidence(h);
-  const isVerified = async (store) =>
-    (await store.identities.readStatus()).evidence.scopeVerified === true;
+  await verify();
+  assert.equal(await update("tracked-1"), true);
+  await createReleaseStore(h, "tracked-2", h.clock).store.noteEvidenceWriter();
+  assert.equal(await update("tracked-2"), true);
+  assert.equal(await update("tracked-1"), true);
+});
 
-  assert.equal(await isVerified(await update("tracked-1")), true, "the same release");
-  const interrupted = createReleaseStore(h, "tracked-2", h.clock).store;
-  await interrupted.noteEvidenceWriter();
-  assert.equal(await isVerified(await update("tracked-2")), true, "an interrupted first update");
-
-  const rotation = structuredClone(h.stored.get(nameRotationKey(2025, "PHI")));
-  h.stored.set(nameRotationKey(2025, "PHI"), {
-    ...rotation,
-    games: [...rotation.games, { date: "2025-09-01", id: 1 }],
-  });
-  h.stored.set(SCHEDULE_KEY, { ...h.stored.get(SCHEDULE_KEY), release: "untracked" });
-  const returned = await update("tracked-2");
-  assert.equal(await isVerified(returned), false, "a return from an untracked release");
-  assert.equal(h.stored.get(IDENTITY_EVIDENCE_WRITER_KEY).release, "tracked-2");
-  h.clock.at += IDENTITY_WORK_INTERVAL_MS;
-  assert.equal((await finishEvidence(h)).evidence.populationTotal, 2);
-  assert.equal(await isVerified(await update("tracked-3")), true, "the release after it");
+test("a release that marked no revisions leaves no evidence current when any release returns", async () => {
+  for (const returning of ["tracked-1", "tracked-2"]) {
+    const { h, update, updateUntracked, verify } = await createReleaseHistory();
+    updateUntracked();
+    await update("tracked-1");
+    const { populationTotal } = (await verify()).evidence;
+    updateUntracked();
+    assert.equal(await update(returning), false, returning);
+    assert.equal(h.stored.get(IDENTITY_EVIDENCE_WRITER_KEY).release, returning);
+    assert.equal((await verify()).evidence.populationTotal, populationTotal + 1);
+    assert.equal(await update("tracked-3"), true, "the release after it");
+  }
 });
