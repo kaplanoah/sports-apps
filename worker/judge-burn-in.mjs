@@ -7,13 +7,19 @@
 // Changed helpers also count their own declarations. A run broken outside its tests fails too.
 // The shared browser-file inventory filters the full diff.
 // Usage: git diff -U0 --no-renames <base> <head> | node worker/judge-burn-in.mjs <report>
-// It writes the flaky tests beside the report, in burn-in-flaky.json.
+// It writes every test that isn't the pull request's, with its runs, beside the report, in
+// burn-in-flaky.json, so the nightly report counts the runs of each machine that passed.
 import { existsSync, readFileSync, writeFileSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { findTestLines } from "./browser-test-calls.mjs";
 import { listBrowserTestFiles, readRepoText } from "./browser-scope.mjs";
-import { listFailedTests, readFirstLine } from "./report-flaky-tests.mjs";
+import {
+  keepFailedTests,
+  listFailedTests,
+  listTestRuns,
+  readFirstLine,
+} from "./report-flaky-tests.mjs";
 
 /**
  * The lines a diff with no context changes in each file, numbered as the new file has them. A
@@ -90,7 +96,7 @@ const keepSpecs = (suite, isKept, owner) => ({
 });
 
 /**
- * Burn-in's failed tests, those the pull request wrote or edited apart from the rest, and the
+ * Burn-in's failed tests the pull request wrote or edited, every other test with its runs, and the
  * errors that broke the run outside any test.
  * @param {any} report a Playwright JSON report, with no retry
  * @param {Set<string>} editedTests
@@ -106,7 +112,7 @@ export function sortBurnInFailures(report, editedTests) {
   });
   return {
     edited: listFailedTests([keep(isEdited)]),
-    flaky: listFailedTests([keep((spec, owner) => !isEdited(spec, owner))]),
+    others: listTestRuns([keep((spec, owner) => !isEdited(spec, owner))]),
     runErrors: (report.errors ?? []).map((/** @type {any} */ error) =>
       readFirstLine(error.message),
     ),
@@ -120,12 +126,12 @@ if (process.argv[1] === fileURLToPath(import.meta.url)) {
     process.exit(1);
   }
   const editedTests = listEditedBrowserTests(readFileSync(0, "utf8"));
-  const { edited, flaky, runErrors } = sortBurnInFailures(
+  const { edited, others, runErrors } = sortBurnInFailures(
     JSON.parse(readFileSync(reportPath, "utf8")),
     editedTests,
   );
-  writeFileSync(join(dirname(reportPath), "burn-in-flaky.json"), JSON.stringify(flaky));
-  for (const test of flaky) {
+  writeFileSync(join(dirname(reportPath), "burn-in-flaky.json"), JSON.stringify(others));
+  for (const test of keepFailedTests(others)) {
     console.log(
       `::warning::A test this pull request didn't write or edit failed ${test.failures} of ${test.runs} runs, so it goes to the issue Flaky browser tests: ${test.name}`,
     );

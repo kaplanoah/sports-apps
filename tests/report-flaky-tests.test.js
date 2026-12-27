@@ -634,6 +634,30 @@ test("a run's tests are those its retry passed and those burn-in named, each fou
   assert.deepEqual(readRunFailures(broken, CI_RUN), []);
 });
 
+test("ten burn-in machines' one-run lists count a test that failed on three as 3 of 10, and leave out one that never failed", () => {
+  const oneRun = (isFailed) => ({
+    name: BURN_IN_FLAKY.name,
+    runs: 1,
+    failures: isFailed ? 1 : 0,
+    message: isFailed ? "Timed out" : "",
+  });
+  const steady = {
+    name: "[wnba] page.spec.mjs:80 > a steady test",
+    runs: 1,
+    failures: 0,
+    message: "",
+  };
+  const files = {};
+  for (let machine = 1; machine <= 10; machine += 1) {
+    files[`burn-in-flaky-${machine}/burn-in-flaky.json`] = [oneRun(machine <= 3), steady];
+  }
+  const failed = readRunFailures(writeRunFolder(files), CI_RUN);
+  assert.deepEqual(
+    failed.map(({ name, runs, failures }) => ({ name, runs, failures })),
+    [{ name: BURN_IN_FLAKY.name, runs: 10, failures: 3 }],
+  );
+});
+
 test("a test only a CI run found names that run as its last, and one found in two runs names the newer", async () => {
   const earlier = { url: nameRunUrl(1), at: "2026-10-09T12:00:00Z" };
   const later = { url: nameRunUrl(7), at: "2026-10-09T18:00:00Z" };

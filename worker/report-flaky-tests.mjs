@@ -108,17 +108,12 @@ const listReportsTests = (reports) =>
 const isFailedEveryTry = (test) => (test.results ?? []).length > 0 && test.results.every(isFailed);
 
 /**
- * Each test that failed in any of its runs across the reports, the most failed first. A test run
- * many times over appears once for each run. A retried run where some test failed every try
- * names none: its change broke that test, and likely the ones a retry passed too, and the nightly
- * run still finds any that only fail some of the time.
- * @param {any[]} reports Playwright JSON reports
- * @param {{ isRetried?: boolean }} [options] whether the run retried a failed test
+ * Each test in the reports with its runs and failures, the most failed first. A test run many
+ * times over appears once, with every run counted.
+ * @param {{ test: any }[]} tests
  * @returns {TestRuns[]}
  */
-export function listFailedTests(reports, { isRetried = false } = {}) {
-  const tests = listReportsTests(reports);
-  if (isRetried && tests.some(({ test }) => isFailedEveryTry(test))) return [];
+const countTestRuns = (tests) => {
   /** @type {Map<string, TestRuns>} */
   const byName = new Map();
   for (const entry of tests) {
@@ -132,9 +127,37 @@ export function listFailedTests(reports, { isRetried = false } = {}) {
     }
     byName.set(name, counted);
   }
-  return [...byName.values()]
-    .filter((counted) => counted.failures > 0)
-    .sort((a, b) => b.failures - a.failures || a.name.localeCompare(b.name));
+  return [...byName.values()].sort(
+    (a, b) => b.failures - a.failures || a.name.localeCompare(b.name),
+  );
+};
+
+/**
+ * The tests that failed in any of their runs.
+ * @param {TestRuns[]} tests
+ */
+export const keepFailedTests = (tests) => tests.filter(({ failures }) => failures > 0);
+
+/**
+ * Every test in Playwright JSON reports with its runs and failures, those that never failed too.
+ * @param {any[]} reports
+ * @returns {TestRuns[]}
+ */
+export const listTestRuns = (reports) => countTestRuns(listReportsTests(reports));
+
+/**
+ * Each test that failed in any of its runs across the reports, the most failed first. A test run
+ * many times over appears once for each run. A retried run where some test failed every try
+ * names none: its change broke that test, and likely the ones a retry passed too, and the nightly
+ * run still finds any that only fail some of the time.
+ * @param {any[]} reports Playwright JSON reports
+ * @param {{ isRetried?: boolean }} [options] whether the run retried a failed test
+ * @returns {TestRuns[]}
+ */
+export function listFailedTests(reports, { isRetried = false } = {}) {
+  const tests = listReportsTests(reports);
+  if (isRetried && tests.some(({ test }) => isFailedEveryTry(test))) return [];
+  return keepFailedTests(countTestRuns(tests));
 }
 
 /**
@@ -574,10 +597,12 @@ const readJsonFiles = (directory, name) =>
  * @returns {TestRuns[]}
  */
 export const readRunFailures = (directory, foundIn) =>
-  mergeFailedTests([
-    listFailedTests(readJsonFiles(directory, "report.json"), { isRetried: true }),
-    ...readJsonFiles(directory, "burn-in-flaky.json"),
-  ]).map((test) => ({ ...test, foundIn }));
+  keepFailedTests(
+    mergeFailedTests([
+      listFailedTests(readJsonFiles(directory, "report.json"), { isRetried: true }),
+      ...readJsonFiles(directory, "burn-in-flaky.json"),
+    ]),
+  ).map((test) => ({ ...test, foundIn }));
 
 /**
  * Runs a command, killing it once its timeout passes, without holding up the event loop: a
