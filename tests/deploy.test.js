@@ -325,7 +325,7 @@ test("deployRelease reports each Worker it checked, each service that answered, 
 });
 
 /**
- * @param {{ refuse?: string, isNew?: boolean, answerWorker?: () => Response, refuseRollback?: boolean, migrationTag?: string, liveCommit?: string, secrets?: object[], olderBindings?: object[] | null, deployments?: object[] }} [options]
+ * @param {{ refuse?: string, isNew?: boolean, answerWorker?: () => Response, refuseRollback?: boolean, migrationTag?: string, liveCommit?: string, secrets?: object[] }} [options]
  */
 function createFakeCloudflare({
   refuse,
@@ -335,8 +335,6 @@ function createFakeCloudflare({
   migrationTag,
   liveCommit,
   secrets = [{ name: "STORE_KEY", type: "secret_text" }],
-  olderBindings = [],
-  deployments = LIVE_DEPLOYMENTS,
 } = {}) {
   const calls = [];
   const fetchImpl = async (url, init) => {
@@ -370,15 +368,12 @@ function createFakeCloudflare({
     if (url.endsWith("/workers/scripts"))
       result = isNew ? [] : [{ id: "mlb-app", migration_tag: migrationTag }];
     if (url.endsWith("/secrets")) result = secrets;
-    if (isDeployments && init.method === "GET") result = { deployments };
+    if (isDeployments && init.method === "GET") result = { deployments: LIVE_DEPLOYMENTS };
     if (url.endsWith("/versions/v-live"))
       result = {
         id: "v-live",
         annotations: liveCommit ? { "workers/message": liveCommit } : {},
-        resources: { bindings: [] },
       };
-    if (url.endsWith("/versions/v-older"))
-      result = { id: "v-older", resources: { bindings: olderBindings } };
     return new Response(JSON.stringify({ success: true, result }));
   };
   return { fetchImpl, calls };
@@ -564,7 +559,7 @@ async function deployForStoreKey(cloudflareState, worker = "mlb") {
   return { key: metadata.bindings.find(({ name }) => name === "STORE_KEY"), lines };
 }
 
-test("a Worker that never had a key, whose store keeps private records, gets its own random key once, never logged", async () => {
+test("a Worker with no store yet, whose store will keep private records, gets its own random key once, never logged", async () => {
   const made = [];
   for (const worker of ["mlb", "wnba", "email"])
     for (const state of [
@@ -583,26 +578,10 @@ test("a Worker that never had a key, whose store keeps private records, gets its
   assert.equal((await deployForStoreKey({ secrets: [] }, "accounts")).key, undefined);
 });
 
-test("a live Worker that lost its key, or may have, gets no other, and nothing is uploaded", async () => {
+test("a Worker with a store but no key gets no other, and nothing is uploaded", async () => {
   const { deploy } = await loadDeployModule();
-  const hadKey = [{ name: "STORE_KEY", type: "secret_text" }];
-  const fullPage = Array.from({ length: 10 }, () => LIVE_DEPLOYMENTS[0]);
-  for (const { liveCommit, olderBindings, deployments, problem } of [
-    { liveCommit: LIVE_COMMIT, olderBindings: hadKey, problem: /has lost its STORE_KEY/ },
-    { liveCommit: undefined, olderBindings: hadKey, problem: /has lost its STORE_KEY/ },
-    { liveCommit: LIVE_COMMIT, olderBindings: null, problem: /didn't list a version's bindings/ },
-    {
-      liveCommit: LIVE_COMMIT,
-      deployments: fullPage,
-      problem: /too many deployments to tell.*README/,
-    },
-  ]) {
-    const cloudflare = createFakeCloudflare({
-      secrets: [],
-      liveCommit,
-      olderBindings,
-      deployments,
-    });
+  for (const liveCommit of [LIVE_COMMIT, undefined]) {
+    const cloudflare = createFakeCloudflare({ secrets: [], migrationTag: "v1", liveCommit });
     const deploying = deploy({
       worker: "mlb",
       fetchImpl: cloudflare.fetchImpl,
@@ -613,7 +592,7 @@ test("a live Worker that lost its key, or may have, gets no other, and nothing i
       log: () => {},
       pause: skipPause,
     });
-    await assert.rejects(deploying, problem);
+    await assert.rejects(deploying, /has a store but no STORE_KEY/);
     assert.ok(!cloudflare.calls.some((call) => call.init.method === "PUT"));
   }
 });
