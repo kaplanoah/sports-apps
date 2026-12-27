@@ -51,27 +51,34 @@ const chooseWorkAllowance = (previous, at) => {
   return previous?.day >= day ? previous : { day, used: 0, nextAt: 0 };
 };
 
-const canReserveWork = (budget, at, ceiling) =>
-  !(budget.nextAt > at || budget.used + IDENTITY_WORK_PER_RUN > ceiling);
+/** @typedef {{ perRun: number, perDay: number }} WorkPace the units a step reserves, and a day's */
 
-function describeWorkReservation(budget, at) {
+/** @type {WorkPace} */
+export const AUDIT_PACE = { perRun: IDENTITY_WORK_PER_RUN, perDay: IDENTITY_WORK_PER_DAY };
+/** @type {WorkPace} */
+const EVIDENCE_PACE = { perRun: IDENTITY_WORK_PER_RUN, perDay: EVIDENCE_ALLOWANCE_CEILING };
+
+const canReserveWork = (budget, at, pace) =>
+  !(budget.nextAt > at || budget.used + pace.perRun > pace.perDay);
+
+function describeWorkReservation(budget, at, pace) {
   return {
     day: budget.day,
-    used: budget.used + IDENTITY_WORK_PER_RUN,
+    used: budget.used + pace.perRun,
     nextAt: at + IDENTITY_WORK_INTERVAL_MS,
   };
 }
 
-function describeWorkAllowance(previous, at) {
+function describeWorkAllowance(previous, at, pace) {
   const allowance = chooseWorkAllowance(previous, at);
   const resetsAt = (allowance.day + 1) * DAY_MS;
-  const nextDay = allowance.used + IDENTITY_WORK_PER_RUN > IDENTITY_WORK_PER_DAY;
+  const nextDay = allowance.used + pace.perRun > pace.perDay;
   return {
-    perRun: IDENTITY_WORK_PER_RUN,
-    dailyLimit: IDENTITY_WORK_PER_DAY,
+    perRun: pace.perRun,
+    dailyLimit: pace.perDay,
     minimumIntervalMs: IDENTITY_WORK_INTERVAL_MS,
     reserved: readOptionalCount(allowance.used),
-    remaining: readOptionalCount(Math.max(0, IDENTITY_WORK_PER_DAY - allowance.used)),
+    remaining: readOptionalCount(Math.max(0, pace.perDay - allowance.used)),
     resetsAt: readOptionalCount(resetsAt),
     lastReservedAt: readOptionalCount(previous?.nextAt - IDENTITY_WORK_INTERVAL_MS),
     nextReservationAt: readOptionalCount(
@@ -109,7 +116,7 @@ const countMissingNatives = (pending) => pending.nativeMissingEntries ?? 0;
 
 /**
  * @param {any} storage
- * @param {{ lookup: any, auditVersionOffset?: number, evidence?: EvidencePolicy, isInternalMode: (reader: any) => Promise<boolean>, describeSource: (key: string, value: any, phase: string, docs: any) => Promise<any>, hasFailedSources: () => Promise<boolean>, forgetSource: (key: string) => Promise<boolean>, registerObservations: (observations: any[], source: import("./identity.js").IdentitySource) => Promise<any[]> }} options
+ * @param {{ lookup: any, auditVersionOffset?: number, auditPace?: WorkPace, evidence?: EvidencePolicy, isInternalMode: (reader: any) => Promise<boolean>, describeSource: (key: string, value: any, phase: string, docs: any) => Promise<any>, hasFailedSources: () => Promise<boolean>, forgetSource: (key: string) => Promise<boolean>, registerObservations: (observations: any[], source: import("./identity.js").IdentitySource) => Promise<any[]> }} options
  * @param {() => number} now
  */
 export function createIdentityBackfill(storage, options, now) {
@@ -120,6 +127,7 @@ export function createIdentityBackfill(storage, options, now) {
     hasFailedSources,
     forgetSource,
     registerObservations,
+    auditPace = AUDIT_PACE,
   } = options;
 
   const auditVersion = IDENTITY_AUDIT_VERSION + Math.max(0, options.auditVersionOffset ?? 0);
@@ -149,8 +157,8 @@ export function createIdentityBackfill(storage, options, now) {
       if (!isActive()) return false;
       const previous = await transaction.get(IDENTITY_WORK_KEY);
       const budget = chooseWorkAllowance(previous, at);
-      if (!canReserveWork(budget, at, IDENTITY_WORK_PER_DAY)) return false;
-      await transaction.put(IDENTITY_WORK_KEY, describeWorkReservation(budget, at));
+      if (!canReserveWork(budget, at, auditPace)) return false;
+      await transaction.put(IDENTITY_WORK_KEY, describeWorkReservation(budget, at, auditPace));
       return true;
     });
   }
@@ -326,7 +334,7 @@ export function createIdentityBackfill(storage, options, now) {
     const current = currentProgress ?? (await readDueProgress());
     if (!current) return;
     const { previous, progress } = current;
-    const work = { remaining: IDENTITY_WORK_PER_RUN };
+    const work = { remaining: auditPace.perRun };
     while (work.remaining && isActive()) {
       const pendingKey = progress.pending?.key;
       const entries = pendingKey
@@ -434,7 +442,7 @@ export function createIdentityBackfill(storage, options, now) {
       budget.used < 0 ||
       !Number.isFinite(budget.nextAt) ||
       budget.nextAt < 0 ||
-      !canReserveWork(budget, at, EVIDENCE_ALLOWANCE_CEILING)
+      !canReserveWork(budget, at, EVIDENCE_PACE)
     )
       return null;
     return { progress, seen, budget, generation };
@@ -485,7 +493,7 @@ export function createIdentityBackfill(storage, options, now) {
       const admitted = await readEvidenceAdmission(transaction, isActive, at);
       if (!admitted) return;
       const { progress, seen, budget, generation } = admitted;
-      await transaction.put(IDENTITY_WORK_KEY, describeWorkReservation(budget, at));
+      await transaction.put(IDENTITY_WORK_KEY, describeWorkReservation(budget, at, EVIDENCE_PACE));
       const result = await readEvidenceResult(
         transaction,
         progress.evidenceCursor ?? "",
@@ -540,7 +548,7 @@ export function createIdentityBackfill(storage, options, now) {
         complete,
         checkedDocuments: progress?.checkedDocuments ?? 0,
         checkpoint: describeCheckpoint(progress, current),
-        allowance: describeWorkAllowance(allowance, now()),
+        allowance: describeWorkAllowance(allowance, now(), auditPace),
       },
       ...(policy && {
         evidence: evidenceCurrent

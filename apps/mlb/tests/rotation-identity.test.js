@@ -10,8 +10,6 @@ import {
 import { SeasonStore } from "../worker/src/store.js";
 import {
   IDENTITY_AUDIT_VERSION,
-  IDENTITY_WORK_PER_DAY,
-  IDENTITY_WORK_PER_RUN,
   IDENTITY_WORK_INTERVAL_MS,
 } from "../../../shared/worker/identity-backfill.js";
 import { identityPolicy } from "../worker/src/identity-policy.js";
@@ -26,6 +24,8 @@ const schedule = JSON.parse(
   readFileSync(new URL("./fixtures/rotation-identity-schedule.json", import.meta.url), "utf8"),
 );
 const KEY = nameRotationKey(2026, "PHI");
+const PACE = identityPolicy.auditPace;
+const LONG_ROTATION = PACE.perRun + 10;
 const OPTIONS = { fetchImpl: async () => assert.fail("Unexpected provider request") };
 
 function createRotation(count = 1) {
@@ -106,7 +106,7 @@ test("rotation ingestion preserves a legitimate same-number game and genuine gam
 
 test("rotation audit resumes nested slices and interruption without inventing games or changing saved links", async () => {
   const context = createDurableObjectContext();
-  const rotation = createRotation(30);
+  const rotation = createRotation(LONG_ROTATION);
   context.stored.set(KEY, rotation);
   const reminders = { games: [{ id: "123", season: 2026 }], verifiedAt: 1234 };
   context.stored.set("push:reminder-games", structuredClone(reminders));
@@ -130,7 +130,7 @@ test("rotation audit resumes nested slices and interruption without inventing ga
   assert.equal(status.backfill.complete, true);
   assert.equal(status.checks.verified, true);
   assert.equal(status.games, 0);
-  assert.equal(status.players, 30);
+  assert.equal(status.players, LONG_ROTATION);
   assert.deepEqual(await store.docs.read(KEY), rotation);
   assert.deepEqual(context.stored.get("push:reminder-games"), reminders);
   const completed = structuredClone([...context.stored]);
@@ -191,7 +191,7 @@ for (const version of [3, IDENTITY_AUDIT_VERSION]) {
     const context = createDurableObjectContext();
     const clock = { at: Date.parse("2026-10-09T18:00:00Z") };
     const options = { ...OPTIONS, now: () => clock.at };
-    context.stored.set(KEY, createRotation(30));
+    context.stored.set(KEY, createRotation(LONG_ROTATION));
     context.stored.set("identity:backfill", {
       version,
       complete: true,
@@ -229,7 +229,7 @@ for (const version of [3, IDENTITY_AUDIT_VERSION]) {
 
 test("MLB failed-source recovery retains its compatibility epoch", async () => {
   const context = createDurableObjectContext();
-  context.stored.set(KEY, createRotation(30));
+  context.stored.set(KEY, createRotation(LONG_ROTATION));
   context.stored.set("identity:backfill", {
     version: IDENTITY_AUDIT_VERSION + identityPolicy.auditVersionOffset,
     complete: true,
@@ -259,7 +259,7 @@ test("MLB replay respects retained allowance and pacing without switching IDs or
     return block(callback);
   };
   const options = { ...OPTIONS, now: () => now };
-  const rotation = createRotation(30);
+  const rotation = createRotation(LONG_ROTATION);
   const targets = { games: [{ id: "example-game", season: 2026 }], verifiedAt: 1234 };
   context.stored.set(KEY, rotation);
   context.stored.set(nameIdentityModeKey("mlb"), "vendor");
@@ -269,7 +269,7 @@ test("MLB replay respects retained allowance and pacing without switching IDs or
     complete: true,
     checkedDocuments: 999,
   });
-  const exhausted = { day: 2, used: IDENTITY_WORK_PER_DAY, nextAt: now };
+  const exhausted = { day: 2, used: PACE.perDay, nextAt: now };
   context.stored.set(IDENTITY_WORK_KEY, exhausted);
   let store = new SeasonStore(context.ctx, {}, options);
   await store.identities.backfillWhenDue(store.docs);
@@ -277,7 +277,7 @@ test("MLB replay respects retained allowance and pacing without switching IDs or
   assert.equal(context.stored.get("identity:backfill").checkedDocuments, 999);
   now += 86_400_000;
   await store.identities.backfillWhenDue(store.docs);
-  assert.equal(context.stored.get(IDENTITY_WORK_KEY).used, IDENTITY_WORK_PER_RUN);
+  assert.equal(context.stored.get(IDENTITY_WORK_KEY).used, PACE.perRun);
   assert.equal(
     context.stored.get("identity:backfill").version,
     IDENTITY_AUDIT_VERSION + identityPolicy.auditVersionOffset,
@@ -293,7 +293,7 @@ test("MLB replay respects retained allowance and pacing without switching IDs or
     await store.identities.backfillWhenDue(store.docs);
   }
   assert.equal((await store.identities.readStatus()).checks.verified, true);
-  assert.ok(context.stored.get(IDENTITY_WORK_KEY).used <= IDENTITY_WORK_PER_DAY);
+  assert.ok(context.stored.get(IDENTITY_WORK_KEY).used <= PACE.perDay);
   assert.equal(context.stored.get(nameIdentityModeKey("mlb")), "vendor");
   assert.equal(context.stored.has(IDENTITY_MIGRATION_KEY), false);
   assert.equal(moves, 0);

@@ -7,6 +7,7 @@ import { identityPolicy } from "../apps/wnba/worker/src/identity-policy.js";
 import { createIdentityDocuments } from "../shared/worker/identity-documents.js";
 import { createSeasonStore } from "../shared/worker/season-store.js";
 import {
+  AUDIT_PACE,
   IDENTITY_AUDIT_VERSION,
   IDENTITY_WORK_PER_RUN,
   IDENTITY_WORK_PER_DAY,
@@ -33,6 +34,7 @@ import { createDurableObjectContext } from "./durable-object-context.js";
 import { createGame, nameStoredGameId } from "./identity-fixtures.js";
 import { LEAGUE, LeagueStore } from "./league-store.js";
 
+const MLB_PACE = mlbIdentityPolicy.auditPace;
 const OPTIONAL_WORK_AT = Date.parse("2026-10-09T18:00:00Z");
 const describeOptionalUnavailable = (reason, observedAt) => ({
   policy: "test-only",
@@ -102,9 +104,9 @@ async function finishBackfill(store, limit = 1000) {
   assert.fail("Backfill did not finish within its bounded steps");
 }
 
-for (const [app, Store] of /** @type {const} */ ([
-  ["mlb", MlbStore],
-  ["wnba", WnbaStore],
+for (const [app, Store, { perRun }] of /** @type {const} */ ([
+  ["mlb", MlbStore, MLB_PACE],
+  ["wnba", WnbaStore, AUDIT_PACE],
 ])) {
   test(`${app}: a thousand nested identities stay within each storage-work slice and resume across evictions`, async () => {
     const harness = createMeasuredContext();
@@ -112,20 +114,17 @@ for (const [app, Store] of /** @type {const} */ ([
     harness.stored.set("seasons/2026", { year: 2026, games: ids.map(createGame) });
     let store = new Store(harness.ctx, {}, harness.options);
     await store.identities.backfill(store.docs);
-    assert.ok(harness.calls.get < IDENTITY_WORK_PER_RUN * 12 + 30);
+    assert.ok(harness.calls.get < perRun * 12 + 30);
     assert.ok((await store.identities.readStatus()).players === 0);
-    assert.ok((await store.identities.readStatus()).games <= IDENTITY_WORK_PER_RUN);
+    assert.ok((await store.identities.readStatus()).games <= perRun);
     assert.equal((await store.identities.readStatus()).checks.verified, false);
     let completed = false;
     for (let step = 0; step < 1000; step += 1) {
       if (step % 3 === 0) store = new Store(harness.ctx, {}, harness.options);
       harness.resetCalls();
       await store.identities.backfill(store.docs);
-      assert.ok(
-        harness.calls.get < IDENTITY_WORK_PER_RUN * 12 + 30,
-        `step ${step}: ${harness.calls.get} reads`,
-      );
-      assert.ok(harness.calls.rows <= IDENTITY_WORK_PER_RUN + 20);
+      assert.ok(harness.calls.get < perRun * 12 + 30, `step ${step}: ${harness.calls.get} reads`);
+      assert.ok(harness.calls.rows <= perRun + 20);
       if ((await store.identities.readStatus()).backfill.complete) {
         completed = true;
         break;
@@ -148,7 +147,7 @@ test("a concurrent writer's content and IDs survive and the interrupted pass ver
   const key = "seasons/2026";
   harness.stored.set(key, {
     year: 2026,
-    games: Array.from({ length: 60 }, (_, index) => createGame(index + 1)),
+    games: Array.from({ length: MLB_PACE.perRun * 3 }, (_, index) => createGame(index + 1)),
   });
   let store = new MlbStore(harness.ctx, {}, harness.options);
   await store.identities.backfill(store.docs);
@@ -173,11 +172,11 @@ test("the durable optional-work allowance survives eviction, simultaneous calls 
   const first = new MlbStore(harness.ctx, {}, options);
   const second = new MlbStore(harness.ctx, {}, options);
   await Promise.all([first, second].map((store) => store.identities.backfillWhenDue(store.docs)));
-  assert.equal(harness.stored.get("identity:work").used, IDENTITY_WORK_PER_RUN);
+  assert.equal(harness.stored.get("identity:work").used, MLB_PACE.perRun);
   now = -24 * 60 * 60 * 1000;
   await second.identities.backfillWhenDue(second.docs);
   assert.equal(harness.stored.get("identity:work").day, 0);
-  assert.equal(harness.stored.get("identity:work").used, IDENTITY_WORK_PER_RUN);
+  assert.equal(harness.stored.get("identity:work").used, MLB_PACE.perRun);
   now = 0;
   const progress = structuredClone(harness.stored.get("identity:backfill"));
   await new MlbStore(harness.ctx, {}, options).identities.backfillWhenDue(first.docs);
@@ -186,10 +185,10 @@ test("the durable optional-work allowance survives eviction, simultaneous calls 
   harness.stored.set("identity:work", {
     day: 0,
     nextAt: now,
-    used: IDENTITY_WORK_PER_DAY - IDENTITY_WORK_PER_RUN,
+    used: MLB_PACE.perDay - MLB_PACE.perRun,
   });
   await first.identities.backfillWhenDue(first.docs);
-  assert.equal(harness.stored.get("identity:work").used, IDENTITY_WORK_PER_DAY);
+  assert.equal(harness.stored.get("identity:work").used, MLB_PACE.perDay);
   const limited = structuredClone(harness.stored.get("identity:backfill"));
   now += IDENTITY_WORK_INTERVAL_MS;
   await second.identities.backfillWhenDue(second.docs);
@@ -197,8 +196,41 @@ test("the durable optional-work allowance survives eviction, simultaneous calls 
   now = 24 * 60 * 60 * 1000;
   await second.identities.backfillWhenDue(second.docs);
   assert.equal(harness.stored.get("identity:work").day, 1);
-  assert.equal(harness.stored.get("identity:work").used, IDENTITY_WORK_PER_RUN);
+  assert.equal(harness.stored.get("identity:work").used, MLB_PACE.perRun);
   assert.equal(harness.calls.vendor, 0);
+});
+
+test("a league's faster pace resumes a spent day's audit from its checkpoint", async () => {
+  const pace = { perRun: AUDIT_PACE.perRun * 5, perDay: AUDIT_PACE.perDay * 5 };
+  const harness = createMeasuredContext();
+  let now = 0;
+  const createStore = (auditPace) => {
+    const Store = createSeasonStore({
+      release: "example",
+      ...LEAGUE,
+      identity: { ...mlbIdentityPolicy, auditPace },
+    });
+    return new Store(harness.ctx, {}, { ...harness.options, now: () => now });
+  };
+  const games = Array.from({ length: pace.perRun * 2 }, (_, index) => createGame(index + 1));
+  harness.stored.set("seasons/2026", { year: 2026, games });
+  const shared = createStore(undefined);
+  await shared.identities.backfillWhenDue(shared.docs);
+  const { offset } = harness.stored.get(IDENTITY_BACKFILL_KEY).pending;
+  assert.ok(offset > 0 && offset <= AUDIT_PACE.perRun);
+  now += IDENTITY_WORK_INTERVAL_MS;
+  harness.stored.set(IDENTITY_WORK_KEY, { day: 0, used: AUDIT_PACE.perDay, nextAt: now });
+  await shared.identities.backfillWhenDue(shared.docs);
+  assert.equal(harness.stored.get(IDENTITY_BACKFILL_KEY).pending.offset, offset);
+  const faster = createStore(pace);
+  await faster.identities.backfillWhenDue(faster.docs);
+  const advanced = harness.stored.get(IDENTITY_BACKFILL_KEY).pending.offset - offset;
+  assert.ok(advanced > AUDIT_PACE.perRun && advanced <= pace.perRun);
+  assert.equal(harness.stored.get(IDENTITY_WORK_KEY).used, AUDIT_PACE.perDay + pace.perRun);
+  const { allowance } = (await faster.identities.readStatus()).backfill;
+  assert.equal(allowance.perRun, pace.perRun);
+  assert.equal(allowance.dailyLimit, pace.perDay);
+  assert.equal(allowance.remaining, pace.perDay - AUDIT_PACE.perDay - pace.perRun);
 });
 
 test("unrelated releases preserve current coverage while an older identity writer version cannot verify", async () => {
@@ -264,14 +296,14 @@ test("a late failing identity transaction still spends its reserved work before 
   for (let season = 2020; season < 2026; season += 1) {
     harness.stored.set(`seasons/${season}`, {
       year: season,
-      games: Array.from({ length: 19 }, (_, index) =>
-        createGame(`${season}-${index === 18 ? "fail" : index}`),
+      games: Array.from({ length: MLB_PACE.perRun - 1 }, (_, index) =>
+        createGame(`${season}-${index === MLB_PACE.perRun - 2 ? "fail" : index}`),
       ),
     });
   }
   const store = new MlbStore(harness.ctx, {}, harness.options);
   await store.identities.backfill(store.docs);
-  assert.ok(harness.calls.get < IDENTITY_WORK_PER_RUN * 12 + 30);
+  assert.ok(harness.calls.get < MLB_PACE.perRun * 12 + 30);
   assert.equal((await store.identities.readStatus()).errors, 1);
   assert.equal((await store.identities.readStatus()).checks.verified, false);
 });

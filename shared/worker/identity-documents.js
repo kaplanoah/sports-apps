@@ -64,6 +64,8 @@ const hasIdentifier = (value) =>
  *   associations still register the records from then, and whose IDs still resolve
  * @property {(key: string, field: string) => "player" | "game" | null} [readChildType]
  * @property {number} [auditVersionOffset] the league's nonnegative addition to the shared audit version
+ * @property {import("./identity-backfill.js").WorkPace} [auditPace] how fast the league's stores
+ *   check their coverage, in place of the shared pace
  * @property {string[]} gameFactFields
  * @property {(record: any, season: number | null) => object} readGameFacts
  * @property {(id: string) => object} readSeriesFacts
@@ -432,6 +434,7 @@ export function createIdentityDocuments(storage, policy, now = Date.now) {
     {
       lookup,
       auditVersionOffset: policy.auditVersionOffset,
+      auditPace: policy.auditPace,
       evidence: policy.evidence,
       isInternalMode,
       describeSource: describeBackfillSource,

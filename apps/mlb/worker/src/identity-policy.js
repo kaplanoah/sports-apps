@@ -14,6 +14,9 @@ export const identityPolicy = {
   league: "mlb",
   vendor: "mlb",
   auditVersionOffset: 1,
+  // An alarm comes about every two minutes between seasons, so a step's size sets how soon the
+  // ledger's coverage is known, which moving to the store's own IDs waits on.
+  auditPace: { perRun: 100, perDay: 75_000 },
   evidence: {
     read: readEvidenceCohort,
     unavailable: describeUnavailableEvidence,

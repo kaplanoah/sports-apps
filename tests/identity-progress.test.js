@@ -1,8 +1,10 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 import { SeasonStore as MlbStore } from "../apps/mlb/worker/src/store.js";
+import { identityPolicy as mlbIdentityPolicy } from "../apps/mlb/worker/src/identity-policy.js";
 import { SeasonStore as WnbaStore } from "../apps/wnba/worker/src/store.js";
 import {
+  AUDIT_PACE,
   createIdentityBackfill,
   IDENTITY_AUDIT_VERSION,
   IDENTITY_WORK_PER_DAY,
@@ -154,9 +156,9 @@ test("legacy, obsolete and malformed checkpoints remain honestly unclassified", 
   assert.doesNotMatch(JSON.stringify(status), /private-/);
 });
 
-for (const [app, Store] of /** @type {const} */ ([
-  ["mlb", MlbStore],
-  ["wnba", WnbaStore],
+for (const [app, Store, pace] of /** @type {const} */ ([
+  ["mlb", MlbStore, mlbIdentityPolicy.auditPace],
+  ["wnba", WnbaStore, AUDIT_PACE],
 ])) {
   test(`${app}: flat document counts expose nested progress, allowance waits and resumed checkpoints`, async () => {
     const harness = createDurableObjectContext();
@@ -182,7 +184,7 @@ for (const [app, Store] of /** @type {const} */ ([
     assert.equal(game.facts.season, 2026);
     assert.ok(early.checkpoint.offset > 0);
     assert.equal(early.checkpoint.savedAt, now);
-    assert.equal(early.allowance.reserved, IDENTITY_WORK_PER_RUN);
+    assert.equal(early.allowance.reserved, pace.perRun);
     now += IDENTITY_WORK_INTERVAL_MS;
     const second = new Store(harness.ctx, {}, options);
     await second.identities.backfillWhenDue(second.docs);
@@ -190,8 +192,8 @@ for (const [app, Store] of /** @type {const} */ ([
     assert.equal(later.checkedDocuments, early.checkedDocuments);
     assert.ok(later.checkpoint.offset > early.checkpoint.offset);
     assert.ok(later.checkpoint.savedAt > early.checkpoint.savedAt);
-    assert.equal(later.allowance.reserved, 2 * IDENTITY_WORK_PER_RUN);
-    harness.stored.get("identity:work").used = IDENTITY_WORK_PER_DAY;
+    assert.equal(later.allowance.reserved, 2 * pace.perRun);
+    harness.stored.get("identity:work").used = pace.perDay;
     now += IDENTITY_WORK_INTERVAL_MS;
     await second.identities.backfillWhenDue(second.docs);
     const capped = (await second.identities.readStatus()).backfill;
@@ -203,8 +205,18 @@ for (const [app, Store] of /** @type {const} */ ([
     const resumed = (await second.identities.readStatus()).backfill;
     assert.ok(resumed.checkpoint.offset > capped.checkpoint.offset);
     assert.equal(resumed.checkpoint.savedAt, now);
-    assert.equal(resumed.allowance.reserved, IDENTITY_WORK_PER_RUN);
+    assert.equal(resumed.allowance.reserved, pace.perRun);
     assert.equal(resumed.complete, false);
     assert.equal((await second.identities.readStatus()).checks.verified, false);
   });
 }
+
+test("MLB's stores audit in larger steps than the WNBA's", async () => {
+  const readPace = async (Store) => {
+    const store = new Store(createDurableObjectContext().ctx, {}, {});
+    const { perRun, dailyLimit } = (await store.identities.readStatus()).backfill.allowance;
+    return { perRun, dailyLimit };
+  };
+  assert.deepEqual(await readPace(MlbStore), { perRun: 100, dailyLimit: 75_000 });
+  assert.deepEqual(await readPace(WnbaStore), { perRun: 20, dailyLimit: 10_000 });
+});
