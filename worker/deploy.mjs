@@ -326,13 +326,16 @@ export function createDeploymentsClient({ base, name, callCloudflare }) {
   };
 }
 
+/** @param {string} base @param {string} name */
+export const findSecretsUrl = (base, name) => `${base}/scripts/${name}/secrets`;
+
 /**
  * The names of the secrets a Worker has. An answer that isn't a list is an error, never none.
  * @param {{ base: string, name: string, callCloudflare: ReturnType<typeof createCloudflareCaller> }} options
  * @returns {Promise<string[]>}
  */
 export async function readSecretNames({ base, name, callCloudflare }) {
-  const secrets = await callCloudflare("secrets", `${base}/scripts/${name}/secrets`, {
+  const secrets = await callCloudflare("secrets", findSecretsUrl(base, name), {
     method: "GET",
   });
   if (!Array.isArray(secrets)) throw new Error("Cloudflare didn't list the Worker's secrets.");

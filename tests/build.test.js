@@ -269,6 +269,14 @@ test("a service's Worker loads its packages as a Worker resolves them, importing
   }
 });
 
+// Cloudflare turns nodejs_compat, which has node:buffer and node:crypto, on by default from this date.
+const NODE_MODULES_DATE = "2026-08-04";
+
+test("each Worker's compatibility date gives it the Node modules the build leaves to the runtime", () => {
+  for (const worker of [...listApps(), ...listServices()])
+    assert.ok(loadWorkerConfig(worker).compatibilityDate >= NODE_MODULES_DATE, worker);
+});
+
 /**
  * Whether Cloudflare finds an event handler in a Worker's module: a `fetch` on its default
  * export, or the Durable Object class its upload declares. RPC methods alone don't count.

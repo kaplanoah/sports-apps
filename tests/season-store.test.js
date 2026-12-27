@@ -1,5 +1,4 @@
 import { createDeferred } from "./deferred.js";
-import { randomBytes } from "node:crypto";
 import test, { mock } from "node:test";
 import assert from "node:assert/strict";
 import {
@@ -14,9 +13,9 @@ import { createClaudeService } from "../services/claude/worker/src/service.js";
 import { identityPolicy as wnbaIdentityPolicy } from "../apps/wnba/worker/src/identity-policy.js";
 import { IDENTITY_MIGRATION_KEY, nameIdentityModeKey } from "../shared/worker/identity.js";
 import { keep } from "../shared/worker/identity-migration.js";
-import { encryptText } from "../shared/worker/encryption.js";
 import { createPrivateStorage } from "../shared/worker/private-storage.js";
 import { LEAGUE } from "./league-store.js";
+import { STORE_ENV, encryptRecord } from "./store-key.js";
 
 const ORIGIN = "https://app.example";
 
@@ -176,15 +175,15 @@ test("a store moves its records to its league's ID mode, by its league's renames
 });
 
 test("a store that moves its records moves what an encrypted device names too", async () => {
-  const secret = randomBytes(32);
-  const env = { STORE_KEY: secret.toString("base64url") };
   const key = "push:subscription:device";
   const device = { endpoint: "https://push.example.com/device" };
   const receipts = { reminderReceipts: { g_5f2a9c41d07e: NOW } };
-  const encrypted = encryptText(JSON.stringify({ ...device, ...receipts }), secret, [key]);
-  const { context } = await createMovingStore("vendor", { stored: { [key]: { encrypted } }, env });
+  const { context } = await createMovingStore("vendor", {
+    stored: { [key]: encryptRecord(key, { ...device, ...receipts }) },
+    env: STORE_ENV,
+  });
   assert.equal(context.stored.get(nameIdentityModeKey("wnba")), "vendor");
-  const storage = createPrivateStorage(context.ctx.storage, env.STORE_KEY);
+  const storage = createPrivateStorage(context.ctx.storage, STORE_ENV.STORE_KEY);
   assert.deepEqual(await storage.get(key), { ...device, reminderReceipts: {} });
 });
 

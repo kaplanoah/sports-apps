@@ -2,6 +2,7 @@
 // a host named for one. Each change deploys the Worker's live version again with the new secret.
 import {
   createCloudflareCaller,
+  findSecretsUrl,
   findWorkersApi,
   formatWorkerUrl,
   readAccount,
@@ -28,7 +29,7 @@ export function createSecretsClient({ app, channel, fetchImpl, env, log }) {
   const base = findWorkersApi(readAccount(env));
   const { name } = loadWorkerConfig(app, channel);
   const callCloudflare = createCloudflareCaller({ fetchImpl, env, log });
-  const secretsUrl = `${base}/scripts/${name}/secrets`;
+  const secretsUrl = findSecretsUrl(base, name);
 
   const listSecretNames = () => readSecretNames({ base, name, callCloudflare });
 

@@ -5,7 +5,7 @@ import { fileURLToPath } from "node:url";
 import { normalizeCode } from "../shared/worker/access-gate.js";
 import { checkAppName } from "./apps.mjs";
 import { readCommandLine } from "./channels.mjs";
-import { createKey } from "./set-app-key.mjs";
+import { createSecretText } from "./secret-text.mjs";
 import { createSecretsClient } from "./worker-secrets.mjs";
 
 const CODE_SECRET = "ACCESS_CODE";
@@ -39,7 +39,7 @@ export async function setAccessCode({
   fetchImpl = fetch,
   env = process.env,
   log = console.log,
-  makeSigningKey = createKey,
+  makeSigningKey = createSecretText,
 }) {
   const secrets = createSecretsClient({ app, channel, fetchImpl, env, log });
   if (isRemoving) {

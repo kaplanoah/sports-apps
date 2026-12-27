@@ -1,13 +1,11 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { randomBytes } from "node:crypto";
 import { readFileSync } from "node:fs";
 import * as MLBSnapshot from "../worker/src/adapters/mlb.js";
 import worker from "../worker/src/index.js";
 import { nameInjuriesRequest } from "../worker/src/injuries.js";
 import { NEWS_FEEDS } from "../worker/src/news-feeds.js";
 import { SeasonStore } from "../worker/src/store.js";
-import { encryptText } from "../../../shared/worker/encryption.js";
 import { createPushService } from "../../../shared/worker/push.js";
 import { decodeBase64Url } from "../../../shared/worker/web-push.js";
 import {
@@ -15,12 +13,11 @@ import {
   fireNextAlarm,
 } from "../../../tests/durable-object-context.js";
 import { createBrowserKeys, readPushMessage } from "../../../tests/push-reader.js";
+import { STORE_ENV, encryptRecord } from "../../../tests/store-key.js";
 
 const APP_KEY = "k3y";
 const ORIGIN = "https://mlb-app.example.workers.dev";
 const ENDPOINT = "https://web.push.apple.com/QGuQyavXutnMH";
-
-const STORE_KEY = randomBytes(32);
 
 const EVENING = JSON.parse(
   readFileSync(`${import.meta.dirname}/fixtures/2026-09-24-evening.json`, "utf8"),
@@ -45,15 +42,11 @@ function createPushStore({ pushStatus = 201 } = {}) {
       throw new DOMException("The push service didn't answer", "TimeoutError");
     return new Response(null, { status: harness.pushStatus });
   };
-  const store = new SeasonStore(
-    context.ctx,
-    { STORE_KEY: STORE_KEY.toString("base64url") },
-    {
-      createLoadSnapshot: () => async () => structuredClone(harness.snapshot),
-      now: () => clock.now,
-      fetchImpl,
-    },
-  );
+  const store = new SeasonStore(context.ctx, STORE_ENV, {
+    createLoadSnapshot: () => async () => structuredClone(harness.snapshot),
+    now: () => clock.now,
+    fetchImpl,
+  });
   const env = {
     APP_KEY,
     STORE: {
@@ -155,9 +148,7 @@ test("a device and signing key stored encrypted still get notifications", async 
   const { keys } = await subscribe(env);
   const { publicKey } = await (await requestApp(env, "/push/key")).json();
   for (const key of ["push:signing-key", ...listSubscriptions(context)])
-    context.stored.set(key, {
-      encrypted: encryptText(JSON.stringify(context.stored.get(key)), STORE_KEY, [key]),
-    });
+    context.stored.set(key, encryptRecord(key, context.stored.get(key)));
   assert.equal((await (await requestApp(env, "/push/key")).json()).publicKey, publicKey);
   assert.equal((await sendTest(env)).status, 204);
   const message = await readPushMessage(harness.pushes[0].init.body, keys);

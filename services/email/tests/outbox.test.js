@@ -1,7 +1,7 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 import { createTestOutbox } from "./fake-outbox.js";
-import { encryptText } from "../../../shared/worker/encryption.js";
+import { encryptRecord } from "../../../tests/store-key.js";
 import { EmailOutbox } from "../worker/src/outbox.js";
 
 const ID = "23428fa1-9250-4f13-b567-c094f8bdc448";
@@ -34,10 +34,8 @@ test("durable acceptance includes payload and alarm; concurrent retries create o
 test("a report stored encrypted is sent as it was written", async () => {
   const box = createOutbox();
   await box.submit();
-  const key = Buffer.from(box.env.STORE_KEY, "base64url");
   for (const [name, value] of box.values)
-    if (name.startsWith("payload:"))
-      box.values.set(name, { encrypted: encryptText(JSON.stringify(value), key, [name]) });
+    if (name.startsWith("payload:")) box.values.set(name, encryptRecord(name, value));
   await box.wake();
   const sent = box.calls[0].init.body;
   assert.ok(sent.includes(SUBMISSION.message) && sent.includes(SUBMISSION.email));

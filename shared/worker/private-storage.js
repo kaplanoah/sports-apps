@@ -1,9 +1,8 @@
 import { Buffer } from "node:buffer";
 import { decryptText } from "./encryption.js";
 
-// A record that names a person's device or holds what they wrote is stored encrypted, as
-// { encrypted }, under a key only the Worker's STORE_KEY secret gives. This wraps a Durable
-// Object's storage so its readers get each record as it was before that.
+// Opens each record a Durable Object's storage keeps as { encrypted }, under the key the Worker's
+// STORE_KEY secret gives and tied to its storage key, and gives any other value as it's stored.
 
 /** @param {any} value @returns {value is { encrypted: string }} */
 const isEncryptedRecord = (value) => typeof value?.encrypted === "string";
