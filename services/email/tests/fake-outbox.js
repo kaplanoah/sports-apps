@@ -1,5 +1,6 @@
 import assert from "node:assert/strict";
 import { STORAGE_BATCH_KEYS } from "../../../shared/worker/storage-batches.js";
+import { STORE_ENV } from "../../../tests/store-key.js";
 import { EmailOutbox } from "../worker/src/outbox.js";
 
 /** @param {any} submission */
@@ -60,6 +61,7 @@ export function createTestOutbox(submission) {
     CONTACT_FROM: "reports@example.com",
     CONTACT_TO: "owner@example.com",
     CONTACT_MAIL_KEY: "key",
+    ...STORE_ENV,
   };
   const options = {
     now: () => clock.now,

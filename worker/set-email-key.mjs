@@ -1,14 +1,12 @@
 // Gives the accounts service the EMAIL_KEY secret it hashes each email under, made here at random
 // and never printed, so only the service ever holds it.
-import { randomBytes } from "node:crypto";
 import { fileURLToPath } from "node:url";
 import { readCommandLine } from "./channels.mjs";
+import { createSecretText } from "./secret-text.mjs";
 import { createSecretsClient } from "./worker-secrets.mjs";
 
 const SECRET_NAME = "EMAIL_KEY";
 const SERVICE = "accounts";
-
-const createEmailKey = () => randomBytes(32).toString("base64url");
 
 /**
  * @param {object} options
@@ -26,7 +24,7 @@ export async function setEmailKey({
   const secrets = createSecretsClient({ app: SERVICE, channel, fetchImpl, env, log });
   await secrets.putLastingSecret(
     SECRET_NAME,
-    createEmailKey(),
+    createSecretText(),
     "Every email kept is a hash under it, so a new one would lose every account's email.",
   );
 }

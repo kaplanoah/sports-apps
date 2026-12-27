@@ -13,7 +13,9 @@ import { createClaudeService } from "../services/claude/worker/src/service.js";
 import { identityPolicy as wnbaIdentityPolicy } from "../apps/wnba/worker/src/identity-policy.js";
 import { IDENTITY_MIGRATION_KEY, nameIdentityModeKey } from "../shared/worker/identity.js";
 import { keep } from "../shared/worker/identity-migration.js";
+import { createPrivateStorage } from "../shared/worker/private-storage.js";
 import { LEAGUE } from "./league-store.js";
+import { STORE_ENV, encryptRecord } from "./store-key.js";
 
 const ORIGIN = "https://app.example";
 
@@ -137,9 +139,9 @@ test("every reader a store with a ledger builds names a record by its minted ID 
 /**
  * A store that keeps its WNBA records under minted IDs and one record only its league knows.
  * @param {"vendor" | "internal" | undefined} storeIdMode
- * @param {{ release?: string, stored?: Record<string, unknown> }} [options]
+ * @param {{ release?: string, stored?: Record<string, unknown>, env?: object }} [options]
  */
-async function createMovingStore(storeIdMode, { release, stored = {} } = {}) {
+async function createMovingStore(storeIdMode, { release, stored = {}, env = {} } = {}) {
   const context = createDurableObjectContext();
   await context.ctx.storage.put({
     [nameIdentityModeKey("wnba")]: "internal",
@@ -152,7 +154,7 @@ async function createMovingStore(storeIdMode, { release, stored = {} } = {}) {
     identity: { ...wnbaIdentityPolicy, storeIdMode },
     recordRenames: [{ matches: (key) => key.startsWith("lineups/"), rename: keep }],
   });
-  const store = new Store(context.ctx, {}, { now: () => NOW });
+  const store = new Store(context.ctx, env, { now: () => NOW });
   await Promise.all(context.blocked);
   return { context, store };
 }
@@ -170,6 +172,19 @@ test("a store moves its records to its league's ID mode, by its league's renames
     migratedAt: new Date(NOW).toISOString(),
     changed: 1,
   });
+});
+
+test("a store that moves its records moves what an encrypted device names too", async () => {
+  const key = "push:subscription:device";
+  const device = { endpoint: "https://push.example.com/device" };
+  const receipts = { reminderReceipts: { g_5f2a9c41d07e: NOW } };
+  const { context } = await createMovingStore("vendor", {
+    stored: { [key]: encryptRecord(key, { ...device, ...receipts }) },
+    env: STORE_ENV,
+  });
+  assert.equal(context.stored.get(nameIdentityModeKey("wnba")), "vendor");
+  const storage = createPrivateStorage(context.ctx.storage, STORE_ENV.STORE_KEY);
+  assert.deepEqual(await storage.get(key), { ...device, reminderReceipts: {} });
 });
 
 test("a store on a new release moves its records at once, past the refusal an earlier release saved", async () => {

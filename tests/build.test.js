@@ -251,14 +251,30 @@ test("each app's Worker bundles no page sheet or step log modules", async (conte
   }
 });
 
+// The modules the stores and services use of the Workers runtime's own.
+const RUNTIME_MODULES = ["cloudflare:workers", "node:buffer", "node:crypto"];
+
 test("a service's Worker loads its packages as a Worker resolves them, importing only the runtime", async () => {
   for (const service of listServices()) {
     const built = await buildWorker(service, { release: RELEASE });
     const imports = [...built.matchAll(/^import .* from "([^"]+)";$/gm)].map(([, from]) => from);
-    assert.deepEqual([...new Set(imports)], ["cloudflare:workers"], service);
+    assert.ok(imports.includes("cloudflare:workers"), service);
+    assert.deepEqual(
+      imports.filter((name) => !RUNTIME_MODULES.includes(name)),
+      [],
+      service,
+    );
     const worker = await loadForbiddingGlobalWork(service);
     assert.equal(typeof worker.default, "function", service);
   }
+});
+
+// Cloudflare turns nodejs_compat, which has node:buffer and node:crypto, on by default from this date.
+const NODE_MODULES_DATE = "2026-08-04";
+
+test("each Worker's compatibility date gives it the Node modules the build leaves to the runtime", () => {
+  for (const worker of [...listApps(), ...listServices()])
+    assert.ok(loadWorkerConfig(worker).compatibilityDate >= NODE_MODULES_DATE, worker);
 });
 
 /**

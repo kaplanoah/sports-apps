@@ -39,6 +39,7 @@ function createFakeCloudflare(answerApp) {
     if (url.endsWith("/deployments") && init.method === "GET")
       result = { deployments: LIVE_DEPLOYMENTS };
     if (url.endsWith("/workers/scripts")) result = [{ id: "accounts", migration_tag: "v1" }];
+    if (url.endsWith("/secrets")) result = [{ name: "STORE_KEY", type: "secret_text" }];
     return new Response(JSON.stringify({ success: true, result }));
   };
   return { fetchImpl, calls };
@@ -287,6 +288,7 @@ async function deployServiceAndApps({
             ? []
             : [{ ...LIVE_DEPLOYMENTS[0], versions: previousVersions }],
       };
+    if (url.endsWith("/secrets")) result = [{ name: "STORE_KEY", type: "secret_text" }];
     if (url.endsWith("/versions/v-live"))
       result = {
         annotations: isLiveCommitMissing ? {} : { "workers/message": LIVE_COMMIT },

@@ -13,6 +13,7 @@ import {
   fireNextAlarm,
 } from "../../../tests/durable-object-context.js";
 import { createBrowserKeys, readPushMessage } from "../../../tests/push-reader.js";
+import { STORE_ENV, encryptRecord } from "../../../tests/store-key.js";
 
 const APP_KEY = "k3y";
 const ORIGIN = "https://mlb-app.example.workers.dev";
@@ -41,15 +42,11 @@ function createPushStore({ pushStatus = 201 } = {}) {
       throw new DOMException("The push service didn't answer", "TimeoutError");
     return new Response(null, { status: harness.pushStatus });
   };
-  const store = new SeasonStore(
-    context.ctx,
-    {},
-    {
-      createLoadSnapshot: () => async () => structuredClone(harness.snapshot),
-      now: () => clock.now,
-      fetchImpl,
-    },
-  );
+  const store = new SeasonStore(context.ctx, STORE_ENV, {
+    createLoadSnapshot: () => async () => structuredClone(harness.snapshot),
+    now: () => clock.now,
+    fetchImpl,
+  });
   const env = {
     APP_KEY,
     STORE: {
@@ -144,6 +141,18 @@ test("a test goes to that device, and a gone device is retired", async () => {
     body: { endpoint: ENDPOINT },
   });
   assert.equal(unknown.status, 404);
+});
+
+test("a device and signing key stored encrypted still get notifications", async () => {
+  const { env, context, harness } = createPushStore();
+  const { keys } = await subscribe(env);
+  const { publicKey } = await (await requestApp(env, "/push/key")).json();
+  for (const key of ["push:signing-key", ...listSubscriptions(context)])
+    context.stored.set(key, encryptRecord(key, context.stored.get(key)));
+  assert.equal((await (await requestApp(env, "/push/key")).json()).publicKey, publicKey);
+  assert.equal((await sendTest(env)).status, 204);
+  const message = await readPushMessage(harness.pushes[0].init.body, keys);
+  assert.equal(message.title, "Notifications are on");
 });
 
 /** @param {object} env */
