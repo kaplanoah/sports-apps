@@ -4,7 +4,7 @@ import { html } from "#shared/html.js";
 
 /**
  * Where each club that moved to another city was before, oldest first. A club that only changed its
- * name, like the Guardians, won its titles where it still plays, so it has none.
+ * name, like the Guardians, or moved within its own area, like the Angels, has none.
  * @type {Record<string, TeamHistory>}
  */
 export const TEAM_HISTORIES = {
