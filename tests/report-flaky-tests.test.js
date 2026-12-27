@@ -16,7 +16,7 @@ import {
   downloadRun,
   listFailedTests,
   listUncountedArtifacts,
-  mergeFailedTests,
+  mergeTestRuns,
   postReport,
   readCounted,
   readLedger,
@@ -391,7 +391,7 @@ test("lists of failed tests add up each test's runs and failures, the most faile
   const once = { name: AT_REST, runs: 10, failures: 1, message: "Error: first" };
   const again = { name: AT_REST, runs: 3, failures: 2, message: "Error: second" };
   const other = { name: LAST_DRAWN, runs: 10, failures: 2, message: "" };
-  assert.deepEqual(mergeFailedTests([[once, other], [again]]), [
+  assert.deepEqual(mergeTestRuns([[once, other], [again]]), [
     { name: AT_REST, runs: 13, failures: 3, message: "Error: first" },
     other,
   ]);
@@ -662,15 +662,9 @@ test("a test only a CI run found names that run as its last, and one found in tw
   const earlier = { url: nameRunUrl(1), at: "2026-10-09T12:00:00Z" };
   const later = { url: nameRunUrl(7), at: "2026-10-09T18:00:00Z" };
   const test1 = { name: RETRY_PASSED, runs: 2, failures: 1, message: "Expected: null" };
-  const merged = mergeFailedTests([
-    [{ ...test1, foundIn: later }],
-    [{ ...test1, foundIn: earlier }],
-  ]);
+  const merged = mergeTestRuns([[{ ...test1, foundIn: later }], [{ ...test1, foundIn: earlier }]]);
   assert.deepEqual(merged[0].foundIn, later);
-  assert.deepEqual(
-    mergeFailedTests([[{ ...test1, foundIn: earlier }], [test1]])[0].foundIn,
-    earlier,
-  );
+  assert.deepEqual(mergeTestRuns([[{ ...test1, foundIn: earlier }], [test1]])[0].foundIn, earlier);
 
   const github = createFakeGitHub([]);
   await post(github, [{ ...test1, foundIn: earlier }], WITH_ROUTINE);

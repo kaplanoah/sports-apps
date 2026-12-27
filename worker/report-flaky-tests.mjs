@@ -23,8 +23,8 @@ export const ISSUE_TITLE = "Flaky browser tests";
 const DAYS_KEPT = 7;
 const DAY_MS = 24 * 60 * 60 * 1000;
 const ARTIFACTS_SHOWN = 20;
-// CI keeps a run's report only when a test needed its retry or failed, and burn-in's list only when
-// it named a test.
+// CI keeps a run's report only when a test needed its retry or failed, and keeps every burn-in
+// machine's list of the tests the pull request didn't write.
 const RUN_ARTIFACT = /^(?:browser-report|burn-in-flaky)-/;
 export const ROUTINE_TIMEOUT_MS = 10000;
 const FAILED_STATUSES = new Set(["failed", "timedOut"]);
@@ -146,8 +146,7 @@ export const keepFailedTests = (tests) => tests.filter(({ failures }) => failure
 export const listTestRuns = (reports) => countTestRuns(listReportsTests(reports));
 
 /**
- * Each test that failed in any of its runs across the reports, the most failed first. A test run
- * many times over appears once for each run. A retried run where some test failed every try
+ * Each test that failed in any of its runs across the reports, the most failed first. A retried run where some test failed every try
  * names none: its change broke that test, and likely the ones a retry passed too, and the nightly
  * run still finds any that only fail some of the time.
  * @param {any[]} reports Playwright JSON reports
@@ -169,12 +168,12 @@ const pickLatestRun = (first, second) =>
   first && (!second || Date.parse(first.at) >= Date.parse(second.at)) ? first : second;
 
 /**
- * The tests of several lists of failed tests, each test's runs and failures added up, with the
- * latest run it failed in, the most failed first.
+ * The tests of several lists, each test's runs and failures added up whether or not it failed, with
+ * the latest run it failed in, the most failed first.
  * @param {TestRuns[][]} lists
  * @returns {TestRuns[]}
  */
-export function mergeFailedTests(lists) {
+export function mergeTestRuns(lists) {
   /** @type {Map<string, TestRuns>} */
   const byName = new Map();
   for (const test of lists.flat()) {
@@ -598,7 +597,7 @@ const readJsonFiles = (directory, name) =>
  */
 export const readRunFailures = (directory, foundIn) =>
   keepFailedTests(
-    mergeFailedTests([
+    mergeTestRuns([
       listFailedTests(readJsonFiles(directory, "report.json"), { isRetried: true }),
       ...readJsonFiles(directory, "burn-in-flaky.json"),
     ]),
@@ -787,7 +786,7 @@ export async function collectFailedTests({
     );
   } catch (error) {
     return {
-      failed: mergeFailedTests(failed),
+      failed: mergeTestRuns(failed),
       counted,
       skipped,
       problem: describeCollectionFailure(error),
@@ -818,7 +817,7 @@ export async function collectFailedTests({
     counted.push(...run.artifacts.map(({ id, at }) => ({ id, at })));
   }
   return {
-    failed: mergeFailedTests(failed),
+    failed: mergeTestRuns(failed),
     counted,
     skipped,
     ...(deferred ? { deferred } : {}),

@@ -119,7 +119,7 @@ const burnInReport = {
   ],
 };
 
-test("burn-in fails the pull request only on a test it wrote or edited, and calls the rest flaky", () => {
+test("burn-in fails the pull request only on a test it wrote or edited, and keeps the rest's runs", () => {
   const { edited, others, runErrors } = sortBurnInFailures(burnInReport, new Set([`${SPEC}:5`]));
   assert.deepEqual(edited, [
     {

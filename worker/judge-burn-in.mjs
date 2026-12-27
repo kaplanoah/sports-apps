@@ -8,7 +8,8 @@
 // The shared browser-file inventory filters the full diff.
 // Usage: git diff -U0 --no-renames <base> <head> | node worker/judge-burn-in.mjs <report>
 // It writes every test that isn't the pull request's, with its runs, beside the report, in
-// burn-in-flaky.json, so the nightly report counts the runs of each machine that passed.
+// burn-in-flaky.json, so the nightly report counts the runs of each machine that passed. The name
+// is the artifact prefix the nightly report reads, which runs already kept still carry.
 import { existsSync, readFileSync, writeFileSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
