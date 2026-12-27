@@ -591,7 +591,11 @@ test("a live Worker that lost its key, or may have, gets no other, and nothing i
     { liveCommit: LIVE_COMMIT, olderBindings: hadKey, problem: /has lost its STORE_KEY/ },
     { liveCommit: undefined, olderBindings: hadKey, problem: /has lost its STORE_KEY/ },
     { liveCommit: LIVE_COMMIT, olderBindings: null, problem: /didn't list a version's bindings/ },
-    { liveCommit: LIVE_COMMIT, deployments: fullPage, problem: /too many deployments to tell/ },
+    {
+      liveCommit: LIVE_COMMIT,
+      deployments: fullPage,
+      problem: /too many deployments to tell.*README/,
+    },
   ]) {
     const cloudflare = createFakeCloudflare({
       secrets: [],

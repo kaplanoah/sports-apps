@@ -499,7 +499,7 @@ export async function deploy({
         );
     if (history.length >= DEPLOYMENTS_PAGE_SIZE)
       throw new Error(
-        `The ${worker} Worker has no ${STORE_KEY}, and too many deployments to tell whether it ever had one. A new one opens nothing stored under another.`,
+        `The ${worker} Worker has no ${STORE_KEY}, and too many deployments to tell whether it ever had one. If its store never encrypted anything, its owner sets one by hand, as the README says.`,
       );
   }
 
