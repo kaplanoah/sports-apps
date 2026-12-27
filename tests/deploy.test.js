@@ -325,7 +325,7 @@ test("deployRelease reports each Worker it checked, each service that answered, 
 });
 
 /**
- * @param {{ refuse?: string, isNew?: boolean, answerWorker?: () => Response, refuseRollback?: boolean, migrationTag?: string, liveCommit?: string, secrets?: object[], olderBindings?: object[] | null }} [options]
+ * @param {{ refuse?: string, isNew?: boolean, answerWorker?: () => Response, refuseRollback?: boolean, migrationTag?: string, liveCommit?: string, secrets?: object[], olderBindings?: object[] | null, deployments?: object[] }} [options]
  */
 function createFakeCloudflare({
   refuse,
@@ -336,6 +336,7 @@ function createFakeCloudflare({
   liveCommit,
   secrets = [{ name: "STORE_KEY", type: "secret_text" }],
   olderBindings = [],
+  deployments = LIVE_DEPLOYMENTS,
 } = {}) {
   const calls = [];
   const fetchImpl = async (url, init) => {
@@ -369,7 +370,7 @@ function createFakeCloudflare({
     if (url.endsWith("/workers/scripts"))
       result = isNew ? [] : [{ id: "mlb-app", migration_tag: migrationTag }];
     if (url.endsWith("/secrets")) result = secrets;
-    if (isDeployments && init.method === "GET") result = { deployments: LIVE_DEPLOYMENTS };
+    if (isDeployments && init.method === "GET") result = { deployments };
     if (url.endsWith("/versions/v-live"))
       result = {
         id: "v-live",
@@ -582,15 +583,22 @@ test("a Worker that never had a key, whose store keeps private records, gets its
   assert.equal((await deployForStoreKey({ secrets: [] }, "accounts")).key, undefined);
 });
 
-test("a live Worker that lost its key gets no other, and nothing is uploaded", async () => {
+test("a live Worker that lost its key, or may have, gets no other, and nothing is uploaded", async () => {
   const { deploy } = await loadDeployModule();
   const hadKey = [{ name: "STORE_KEY", type: "secret_text" }];
-  for (const { liveCommit, olderBindings, problem } of [
+  const fullPage = Array.from({ length: 10 }, () => LIVE_DEPLOYMENTS[0]);
+  for (const { liveCommit, olderBindings, deployments, problem } of [
     { liveCommit: LIVE_COMMIT, olderBindings: hadKey, problem: /has lost its STORE_KEY/ },
     { liveCommit: undefined, olderBindings: hadKey, problem: /has lost its STORE_KEY/ },
     { liveCommit: LIVE_COMMIT, olderBindings: null, problem: /didn't list a version's bindings/ },
+    { liveCommit: LIVE_COMMIT, deployments: fullPage, problem: /too many deployments to tell/ },
   ]) {
-    const cloudflare = createFakeCloudflare({ secrets: [], liveCommit, olderBindings });
+    const cloudflare = createFakeCloudflare({
+      secrets: [],
+      liveCommit,
+      olderBindings,
+      deployments,
+    });
     const deploying = deploy({
       worker: "mlb",
       fetchImpl: cloudflare.fetchImpl,

@@ -273,6 +273,10 @@ export function createCloudflareCaller({ fetchImpl, env, log }) {
 export const findMainVersion = (versions) =>
   [...versions].sort((first, second) => second.percentage - first.percentage)[0];
 
+// Cloudflare may list only this many deployments, so a list this long can hide earlier ones.
+// https://developers.cloudflare.com/api/workers/deployments/methods/list/
+const DEPLOYMENTS_PAGE_SIZE = 10;
+
 /** @param {{ created_on: string }} first @param {{ created_on: string }} second */
 const compareNewestFirst = (first, second) =>
   Number(first.created_on < second.created_on) - Number(first.created_on > second.created_on);
@@ -476,8 +480,8 @@ export async function deploy({
     return scripts.find((stored) => stored.id === name)?.migration_tag;
   }
 
-  // Another key would open nothing encrypted under the first, so only a Worker that never had one
-  // gets one.
+  // Another key would open nothing encrypted under the first, so only a Worker whose whole history
+  // shows it never had one gets one.
   async function isStoreKeyMissing(previousVersions) {
     if (!hasPrivateRecords(worker, isPageless)) return false;
     if (!previousVersions) return true;
@@ -487,11 +491,16 @@ export async function deploy({
   }
 
   async function refuseLostStoreKey() {
-    for (const versions of await deployments.listDeployments())
+    const history = await deployments.listDeployments();
+    for (const versions of history)
       if ((await deployments.listBindingNames(versions)).includes(STORE_KEY))
         throw new Error(
           `The ${worker} Worker has lost its ${STORE_KEY}, and a new one opens nothing it stored. Put a version that has it live again.`,
         );
+    if (history.length >= DEPLOYMENTS_PAGE_SIZE)
+      throw new Error(
+        `The ${worker} Worker has no ${STORE_KEY}, and too many deployments to tell whether it ever had one. A new one opens nothing stored under another.`,
+      );
   }
 
   function createStoreKeyBinding() {
