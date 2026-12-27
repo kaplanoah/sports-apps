@@ -249,10 +249,10 @@ test("MLB failed-source recovery retains its compatibility epoch", async () => {
   assert.equal((await recovered.identities.readStatus()).checks.verified, true);
 });
 
-test("MLB replay respects retained allowance and pacing without switching IDs or saved targets", async (test) => {
+test("MLB replay respects retained allowance and pacing without switching IDs or saved targets", async (testContext) => {
   const context = createDurableObjectContext();
   let now = 2 * 86_400_000;
-  const moveStoreIds = test.mock.method(SeasonStore.prototype, "moveStoreIds");
+  const moveStoreIds = testContext.mock.method(SeasonStore.prototype, "moveStoreIds");
   const options = { ...OPTIONS, now: () => now };
   const rotation = createRotation(30);
   const targets = { games: [{ id: "example-game", season: 2026 }], verifiedAt: 1234 };

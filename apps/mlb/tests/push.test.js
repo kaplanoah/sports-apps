@@ -93,7 +93,7 @@ test("the signing key is made once, and its public half is the page's to use", a
   assert.equal(decodeBase64Url(first.publicKey).length, 65);
   const { d } = await openStorage(context).get("push:signing-key");
   assert.ok(d, "the private key is kept");
-  assert.ok(!JSON.stringify(context.stored.get("push:signing-key")).includes(d));
+  assert.deepEqual(Object.keys(context.stored.get("push:signing-key")), ["encrypted"]);
 });
 
 test("a subscription is saved, and only for a real push service", async () => {
@@ -104,7 +104,7 @@ test("a subscription is saved, and only for a real push service", async () => {
   const saved = await openStorage(context).get(key);
   assert.equal(saved.endpoint, ENDPOINT);
   assert.equal(saved.subject, ORIGIN);
-  assert.ok(!JSON.stringify(context.stored.get(key)).includes(ENDPOINT));
+  assert.deepEqual(Object.keys(context.stored.get(key)), ["encrypted"]);
 
   const elsewhere = await subscribe(env, "https://example.com/push");
   assert.equal(elsewhere.response.status, 400);

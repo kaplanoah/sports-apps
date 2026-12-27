@@ -33,6 +33,13 @@ export class EmailOutbox {
     this.env = env;
     this.now = now;
     this.fetchImpl = fetchImpl;
+    ctx.blockConcurrencyWhile(() =>
+      this.storage
+        .encryptStoredRecords()
+        .catch((/** @type {unknown} */ error) =>
+          console.error("The waiting reports weren't encrypted", error),
+        ),
+    );
   }
 
   /** @param {Request} request */
@@ -58,7 +65,7 @@ export class EmailOutbox {
           receipt.fingerprint === fingerprint ? 200 : 409,
         );
       const pending = await storage.list({ prefix: "pending:" });
-      const rateKey = `sender:${submission.app}:${hashPrivately(sender, this.env.STORE_KEY)}`;
+      const rateKey = `sender:${submission.app}:${await hashPrivately(sender, this.env.STORE_KEY)}`;
       const previous = await storage.get(rateKey);
       const rate =
         previous?.until > this.now() ? previous : { count: 0, until: this.now() + HOUR_MS };

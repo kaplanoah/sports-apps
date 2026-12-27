@@ -290,12 +290,10 @@ export function createSeasonStore(league) {
     ) {
       this.ctx = ctx;
       this.privateStorage = createPrivateStorage(ctx.storage, env.STORE_KEY, PUSH_PRIVATE_PREFIXES);
-      this.encryptDevices();
       this.identities = league.identity
         ? createIdentityDocuments(ctx.storage, league.identity, now)
         : null;
-      const storeIdMode = league.identity?.storeIdMode;
-      if (this.identities && storeIdMode) this.moveStoreIds(storeIdMode, league.recordRenames);
+      ctx.blockConcurrencyWhile(() => this.prepareRecords());
       this.recordIds = this.identities?.recordIds ?? LEAGUE_RECORD_IDS;
       this.env = env;
       this.requestCount = 0;
@@ -371,6 +369,20 @@ export function createSeasonStore(league) {
       });
     }
 
+    // One step at a time, since both write the records that name a device.
+    async prepareRecords() {
+      await this.encryptDevices();
+      const storeIdMode = league.identity?.storeIdMode;
+      if (storeIdMode) await this.moveStoreIds(storeIdMode, league.recordRenames);
+    }
+
+    /** Encrypts what an earlier release stored of each device. */
+    encryptDevices() {
+      return this.privateStorage
+        .encryptStoredRecords()
+        .catch((error) => console.error("The stored devices weren't encrypted", error));
+    }
+
     /**
      * Moves the store's records to the league's ID mode before any event reaches the store, so
      * no write names or registers a record under one mode and publishes it under the other. A
@@ -380,20 +392,9 @@ export function createSeasonStore(league) {
      */
     moveStoreIds(target, leagueRenames = []) {
       const rules = [...leagueRenames, ...STORE_RECORD_RENAMES];
-      this.ctx.blockConcurrencyWhile(() =>
-        this.identities
-          .migrateStoreIds({ storage: this.privateStorage, target, rules, release })
-          .catch((error) => console.error("The store's records kept their IDs", error)),
-      );
-    }
-
-    /** Encrypts what an earlier release stored of each device, before any event reaches them. */
-    encryptDevices() {
-      this.ctx.blockConcurrencyWhile(() =>
-        this.privateStorage
-          .encryptStoredRecords()
-          .catch((error) => console.error("The stored devices weren't encrypted", error)),
-      );
+      return this.identities
+        .migrateStoreIds({ storage: this.privateStorage, target, rules, release })
+        .catch((error) => console.error("The store's records kept their IDs", error));
     }
 
     async fetch(request) {
@@ -726,7 +727,7 @@ export function createSeasonStore(league) {
         const updatedSeasonAt = (await this.ctx.storage.get(SCHEDULE_KEY))?.dueAt ?? seasonDueAt;
         const reminderAt = await this.runReminders(
           () => this.reminders.findNextDeadline(),
-          Infinity,
+          this.now() + RETRY_MS.at(-1),
         );
         nextAt = Math.min(
           updatedSeasonAt,

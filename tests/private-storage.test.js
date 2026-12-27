@@ -92,12 +92,14 @@ test("records stored plain are encrypted once, and those already encrypted stay 
   assert.deepEqual(await storage.get("push:plain-199"), RECORD);
 });
 
-test("a private hash is one text's under one key, and not its plain hash", () => {
-  const hash = hashPrivately("192.0.2.1", STORE_ENV.STORE_KEY);
+test("a private hash is one text's under one key, and not its plain hash", async () => {
+  const secret = STORE_ENV.STORE_KEY;
+  const otherSecret = randomBytes(32).toString("base64url");
+  const hash = await hashPrivately("192.0.2.1", secret);
   assert.match(hash, /^[0-9a-f]{64}$/);
-  assert.equal(hashPrivately("192.0.2.1", STORE_ENV.STORE_KEY), hash);
-  assert.notEqual(hashPrivately("192.0.2.2", STORE_ENV.STORE_KEY), hash);
-  assert.notEqual(hashPrivately("192.0.2.1", randomBytes(32).toString("base64url")), hash);
+  assert.equal(await hashPrivately("192.0.2.1", secret), hash);
+  assert.notEqual(await hashPrivately("192.0.2.2", secret), hash);
+  assert.notEqual(await hashPrivately("192.0.2.1", otherSecret), hash);
   assert.notEqual(createHash("sha256").update("192.0.2.1").digest("hex"), hash);
-  assert.throws(() => hashPrivately("192.0.2.1", undefined), /STORE_KEY/);
+  await assert.rejects(hashPrivately("192.0.2.1", undefined), /STORE_KEY/);
 });

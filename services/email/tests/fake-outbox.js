@@ -14,20 +14,25 @@ export function createTestOutbox(submission) {
   let rejectedAlarms = false;
   const storage = {
     get: async (key) => structuredClone(values.get(key)),
-    put: async (key, value) => {
+    put: async (keyOrEntries, value) => {
       if (rejectedWrites) throw new Error("storage-full");
-      assert.ok(new TextEncoder().encode(JSON.stringify(value)).byteLength < 128 * 1024);
-      values.set(key, structuredClone(value));
+      const entries = typeof keyOrEntries === "string" ? { [keyOrEntries]: value } : keyOrEntries;
+      for (const [key, entry] of Object.entries(entries)) {
+        assert.ok(new TextEncoder().encode(JSON.stringify(entry)).byteLength < 128 * 1024);
+        values.set(key, structuredClone(entry));
+      }
     },
     delete: async (keys) => {
       if (Array.isArray(keys))
         assert.ok(keys.length <= STORAGE_BATCH_KEYS, "a delete takes at most a batch of keys");
       for (const key of Array.isArray(keys) ? keys : [keys]) values.delete(key);
     },
-    list: async ({ prefix }) =>
+    list: async ({ prefix, startAfter = "", limit = Infinity }) =>
       new Map(
         [...values]
-          .filter(([key]) => key.startsWith(prefix))
+          .filter(([key]) => key.startsWith(prefix) && key > startAfter)
+          .sort()
+          .slice(0, limit)
           .map(([key, value]) => [key, structuredClone(value)]),
       ),
     getAlarm: async () => alarm,

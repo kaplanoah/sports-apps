@@ -325,7 +325,7 @@ test("deployRelease reports each Worker it checked, each service that answered, 
 });
 
 /**
- * @param {{ refuse?: string, isNew?: boolean, answerWorker?: () => Response, refuseRollback?: boolean, migrationTag?: string, liveCommit?: string, secrets?: object[] }} [options]
+ * @param {{ refuse?: string, isNew?: boolean, answerWorker?: () => Response, refuseRollback?: boolean, migrationTag?: string, liveCommit?: string, secrets?: object[], olderBindings?: object[] | null }} [options]
  */
 function createFakeCloudflare({
   refuse,
@@ -335,6 +335,7 @@ function createFakeCloudflare({
   migrationTag,
   liveCommit,
   secrets = [{ name: "STORE_KEY", type: "secret_text" }],
+  olderBindings = [],
 } = {}) {
   const calls = [];
   const fetchImpl = async (url, init) => {
@@ -370,7 +371,13 @@ function createFakeCloudflare({
     if (url.endsWith("/secrets")) result = secrets;
     if (isDeployments && init.method === "GET") result = { deployments: LIVE_DEPLOYMENTS };
     if (url.endsWith("/versions/v-live"))
-      result = { id: "v-live", annotations: liveCommit ? { "workers/message": liveCommit } : {} };
+      result = {
+        id: "v-live",
+        annotations: liveCommit ? { "workers/message": liveCommit } : {},
+        resources: { bindings: [] },
+      };
+    if (url.endsWith("/versions/v-older"))
+      result = { id: "v-older", resources: { bindings: olderBindings } };
     return new Response(JSON.stringify({ success: true, result }));
   };
   return { fetchImpl, calls };
@@ -546,6 +553,8 @@ async function deployForStoreKey(cloudflareState, worker = "mlb") {
     commit: NEW_COMMIT,
     log: (line) => lines.push(line),
     pause: skipPause,
+    findChanges: () => null,
+    isEarlier: () => false,
     deferServiceCheck: () => {},
   });
   const upload = cloudflare.calls.find((call) => call.init.method === "PUT");
@@ -554,10 +563,14 @@ async function deployForStoreKey(cloudflareState, worker = "mlb") {
   return { key: metadata.bindings.find(({ name }) => name === "STORE_KEY"), lines };
 }
 
-test("a new or starter Worker whose store keeps private records gets its own random key once, never logged", async () => {
+test("a Worker that never had a key, whose store keeps private records, gets its own random key once, never logged", async () => {
   const made = [];
   for (const worker of ["mlb", "wnba", "email"])
-    for (const state of [{ isNew: true }, { secrets: [] }]) {
+    for (const state of [
+      { isNew: true },
+      { secrets: [] },
+      { secrets: [], liveCommit: LIVE_COMMIT },
+    ]) {
       const { key, lines } = await deployForStoreKey(state, worker);
       assert.equal(key.type, "secret_text");
       assert.equal(Buffer.from(key.text, "base64url").length, 32);
@@ -571,20 +584,24 @@ test("a new or starter Worker whose store keeps private records gets its own ran
 
 test("a live Worker that lost its key gets no other, and nothing is uploaded", async () => {
   const { deploy } = await loadDeployModule();
-  for (const channel of ["production", "beta"]) {
-    const cloudflare = createFakeCloudflare({ secrets: [], liveCommit: LIVE_COMMIT });
+  const hadKey = [{ name: "STORE_KEY", type: "secret_text" }];
+  for (const { liveCommit, olderBindings, problem } of [
+    { liveCommit: LIVE_COMMIT, olderBindings: hadKey, problem: /has lost its STORE_KEY/ },
+    { liveCommit: undefined, olderBindings: hadKey, problem: /has lost its STORE_KEY/ },
+    { liveCommit: LIVE_COMMIT, olderBindings: null, problem: /didn't list a version's bindings/ },
+  ]) {
+    const cloudflare = createFakeCloudflare({ secrets: [], liveCommit, olderBindings });
     const deploying = deploy({
       worker: "mlb",
-      channel,
       fetchImpl: cloudflare.fetchImpl,
       env: ENV,
       script: "",
-      findChanges: () => ["apps/mlb/worker/src/index.js"],
+      findChanges: () => null,
       isEarlier: () => false,
       log: () => {},
       pause: skipPause,
     });
-    await assert.rejects(deploying, /has lost its STORE_KEY/);
+    await assert.rejects(deploying, problem);
     assert.ok(!cloudflare.calls.some((call) => call.init.method === "PUT"));
   }
 });

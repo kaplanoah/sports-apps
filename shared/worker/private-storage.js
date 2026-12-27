@@ -1,7 +1,8 @@
 import { Buffer } from "node:buffer";
-import { createHmac, hkdfSync } from "node:crypto";
+import { hkdfSync } from "node:crypto";
 import { decryptText, encryptText } from "./encryption.js";
-import { putInBatches } from "./storage-batches.js";
+import { hashWithKey } from "./keyed-hash.js";
+import { STORAGE_BATCH_KEYS } from "./storage-batches.js";
 
 // Keeps each private record of a Durable Object's storage as { encrypted }, under the key the
 // Worker's STORE_KEY secret gives and tied to its storage key, while its readers and writers see
@@ -25,11 +26,11 @@ function readStoreKey(secret) {
  * @param {string} text
  * @param {string} secret The Worker's STORE_KEY.
  */
-export function hashPrivately(text, secret) {
+export async function hashPrivately(text, secret) {
   const storeKey = readStoreKey(secret);
   if (!storeKey) throw new Error("A private hash needs the STORE_KEY secret");
   const hashKey = hkdfSync("sha256", storeKey, "", "private hash", KEY_BYTES);
-  return createHmac("sha256", Buffer.from(hashKey)).update(text).digest("hex");
+  return hashWithKey(text, new Uint8Array(hashKey));
 }
 
 /**
@@ -86,11 +87,17 @@ export function createPrivateStorage(storage, secret, privatePrefixes) {
       source.transaction((/** @type {any} */ transaction) => work(wrapStorage(transaction))),
   });
 
+  // One batch at a time, so the store never holds every waiting report in memory.
   /** @param {string} prefix */
   async function encryptPlainRecords(prefix) {
-    const stored = [...(await storage.list({ prefix }))];
-    const plain = stored.filter(([, value]) => !isEncryptedRecord(value));
-    await putInBatches(wrapStorage(storage), plain);
+    let startAfter;
+    for (;;) {
+      const page = await storage.list({ prefix, startAfter, limit: STORAGE_BATCH_KEYS });
+      const plain = [...page].filter(([, value]) => !isEncryptedRecord(value));
+      if (plain.length) await storage.put(sealEntries(Object.fromEntries(plain)));
+      if (page.size < STORAGE_BATCH_KEYS) return;
+      startAfter = [...page.keys()].at(-1);
+    }
   }
 
   return {

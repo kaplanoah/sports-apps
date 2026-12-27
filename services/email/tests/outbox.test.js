@@ -41,6 +41,20 @@ test("a waiting report is kept encrypted, its sender only as the Worker's own ha
   assert.ok(sent.includes(SUBMISSION.message) && sent.includes(SUBMISSION.email));
 });
 
+test("a report an earlier release stored plain is encrypted as the outbox starts, and still sends", async () => {
+  const box = createOutbox();
+  await box.submit();
+  const chunk = `payload:mlb/${ID}:0`;
+  const text = JSON.stringify({ ...SUBMISSION, from: "a@example.com", to: "b@example.com" });
+  box.values.set(chunk, text);
+  const restarted = new EmailOutbox(box.ctx, box.env, box.options);
+  await box.ctx.blockConcurrencyWhile(async () => {});
+  assert.deepEqual(Object.keys(box.values.get(chunk)), ["encrypted"]);
+  box.clock.now = await box.ctx.storage.getAlarm();
+  await restarted.alarm();
+  assert.ok(box.calls[0].init.body.includes(SUBMISSION.message));
+});
+
 test("a failed durable write never creates an acceptance receipt", async () => {
   const box = createOutbox();
   box.rejectWrites();

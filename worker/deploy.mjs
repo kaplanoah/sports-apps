@@ -315,6 +315,21 @@ export function createDeploymentsClient({ base, name, callCloudflare }) {
       const recorded = version?.annotations?.["workers/message"];
       return isGitObjectId(recorded) ? recorded : null;
     },
+    /**
+     * The names of what a version's code reads from its environment, its secrets' included.
+     * @param {{ version_id: string, percentage: number }[]} versions
+     * @returns {Promise<string[]>}
+     */
+    async listBindingNames(versions) {
+      const version = await callCloudflare(
+        "earlier version",
+        `${base}/scripts/${name}/versions/${findMainVersion(versions).version_id}`,
+        { method: "GET" },
+      );
+      const bindings = version?.resources?.bindings;
+      if (!Array.isArray(bindings)) throw new Error("Cloudflare didn't list a version's bindings.");
+      return bindings.map((binding) => binding.name);
+    },
     /** @param {{ version_id: string, percentage: number }[]} versions */
     async putLive(versions) {
       await callCloudflare("rollback", deploymentsUrl, {
@@ -461,16 +476,22 @@ export async function deploy({
     return scripts.find((stored) => stored.id === name)?.migration_tag;
   }
 
-  // Another key would open nothing encrypted under the first, so only a Worker no commit was
-  // deployed to gets one, like Cloudflare's starter one.
-  async function isStoreKeyMissing(previousVersions, liveCommit) {
+  // Another key would open nothing encrypted under the first, so only a Worker that never had one
+  // gets one.
+  async function isStoreKeyMissing(previousVersions) {
     if (!hasPrivateRecords(worker, isPageless)) return false;
     if (!previousVersions) return true;
     if ((await readSecretNames({ base, name, callCloudflare })).includes(STORE_KEY)) return false;
-    if (!liveCommit) return true;
-    throw new Error(
-      `The ${worker} Worker has lost its ${STORE_KEY}, and a new one opens nothing it stored. Put a version that has it live again.`,
-    );
+    await refuseLostStoreKey();
+    return true;
+  }
+
+  async function refuseLostStoreKey() {
+    for (const versions of await deployments.listDeployments())
+      if ((await deployments.listBindingNames(versions)).includes(STORE_KEY))
+        throw new Error(
+          `The ${worker} Worker has lost its ${STORE_KEY}, and a new one opens nothing it stored. Put a version that has it live again.`,
+        );
   }
 
   function createStoreKeyBinding() {
@@ -647,9 +668,7 @@ export async function deploy({
     return null;
   }
   const migrations = storeClass && listPendingMigrations(await readMigrationTag(), storeClass);
-  const newSecrets = (await isStoreKeyMissing(previousVersions, liveCommit))
-    ? [createStoreKeyBinding()]
-    : [];
+  const newSecrets = (await isStoreKeyMissing(previousVersions)) ? [createStoreKeyBinding()] : [];
   await uploadWorker(migrations, newSecrets);
   await setWorkersDevRoute(previousVersions);
   const deployed = isPageless ? name : formatWorkerUrl(name, subdomain);

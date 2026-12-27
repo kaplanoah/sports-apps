@@ -162,7 +162,7 @@ async function createMovingStore(storeIdMode, { release, stored = {}, env = {} }
 
 test("a store moves its records to its league's ID mode, by its league's renames, before any event reaches it", async () => {
   const { context, store } = await createMovingStore("vendor");
-  assert.equal(context.blocked.length, 2);
+  assert.equal(context.blocked.length, 1);
   assert.equal(context.stored.get(nameIdentityModeKey("wnba")), "vendor");
   assert.deepEqual(context.stored.get("lineups/2026"), { starters: [] });
   const { migration } = await store.identities.readStatus();
@@ -175,23 +175,24 @@ test("a store moves its records to its league's ID mode, by its league's renames
   });
 });
 
-test("a store that moves its records moves what an encrypted device names too", async () => {
-  const key = "push:subscription:device";
-  const device = { endpoint: "https://push.example.com/device" };
-  const receipts = { reminderReceipts: { g_5f2a9c41d07e: NOW } };
-  const { context } = await createMovingStore("vendor", {
-    stored: { [key]: encryptRecord(key, { ...device, ...receipts }) },
-    env: STORE_ENV,
+for (const isEncrypted of [false, true])
+  test(`a store that moves its records moves what ${isEncrypted ? "an encrypted" : "a plain"} device names too`, async () => {
+    const key = "push:subscription:device";
+    const device = { endpoint: "https://push.example.com/device" };
+    const record = { ...device, reminderReceipts: { g_5f2a9c41d07e: NOW } };
+    const { context } = await createMovingStore("vendor", {
+      stored: { [key]: isEncrypted ? encryptRecord(key, record) : record },
+      env: STORE_ENV,
+    });
+    assert.equal(context.stored.get(nameIdentityModeKey("wnba")), "vendor");
+    const storage = createPrivateStorage(
+      context.ctx.storage,
+      STORE_ENV.STORE_KEY,
+      PUSH_PRIVATE_PREFIXES,
+    );
+    assert.ok(context.stored.get(key).encrypted);
+    assert.deepEqual(await storage.get(key), { ...device, reminderReceipts: {} });
   });
-  assert.equal(context.stored.get(nameIdentityModeKey("wnba")), "vendor");
-  const storage = createPrivateStorage(
-    context.ctx.storage,
-    STORE_ENV.STORE_KEY,
-    PUSH_PRIVATE_PREFIXES,
-  );
-  assert.ok(context.stored.get(key).encrypted);
-  assert.deepEqual(await storage.get(key), { ...device, reminderReceipts: {} });
-});
 
 test("a store encrypts the devices and signing key an earlier release stored, and leaves the rest", async () => {
   const records = {
@@ -240,7 +241,7 @@ test("a store that can't open its devices still updates its season, status, and 
   await Promise.all(store.jobRuns.values());
   assert.equal(runs, 1);
   assert.equal((await store.docs.read("live/status")).error, "");
-  assert.equal(await ctx.storage.getAlarm(), NOW + pollDelay);
+  assert.equal(await ctx.storage.getAlarm(), NOW + 10 * 60_000);
 });
 
 test("a store on a new release moves its records at once, past the refusal an earlier release saved", async () => {
