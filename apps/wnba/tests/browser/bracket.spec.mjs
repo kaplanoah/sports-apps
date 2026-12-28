@@ -2,7 +2,7 @@ import { readTeamLines } from "../../../../tests/browser/team-lines.mjs";
 import { TEAM_LINE_EXPECTATIONS } from "./team-line-expectations.mjs";
 import { TEAMS } from "../../page/js/teams.js";
 import { finishFirstRound, finishSemifinals, showFirstRoundFinished } from "./bracket-rounds.mjs";
-import { test, expect, openApp, formatRgb } from "./harness.mjs";
+import { test, expect, openApp, formatRgb, putGameLive, TONIGHT_GAME_ID } from "./harness.mjs";
 import {
   findSeasonPill,
   findSeasonTab,
@@ -273,8 +273,8 @@ test("a card has no header, and its note hangs just under it, in one plain color
 test("a live game's note shows its score and clock in orange", async ({ page }) => {
   const app = await openApp(page);
   await app.changeSeason((season) => {
-    const game = season.games.find((each) => each.id === "1042600132");
-    Object.assign(game, { state: "live", status: "Q2 5:10", period: 2, clock: "5:10" });
+    const game = season.games.find((each) => each.id === TONIGHT_GAME_ID);
+    putGameLive(game);
     game.away.score = 30;
     game.home.score = 28;
     return season;

@@ -23,7 +23,14 @@ import {
   pullDown,
   PULL_START,
 } from "../../../../tests/browser/touch.mjs";
-import { test, expect, openApp } from "./harness.mjs";
+import {
+  test,
+  expect,
+  openApp,
+  LIVE_GAME_STATUS,
+  putGameLive,
+  TONIGHT_GAME_ID,
+} from "./harness.mjs";
 import { findList } from "./season-games.mjs";
 import { SETTINGS } from "../../../../tests/browser/settings.mjs";
 
@@ -38,8 +45,8 @@ const isSameLoad = (page) => page.evaluate(() => "isSameLoad" in window);
 /** @param {Awaited<ReturnType<typeof openApp>>} app */
 const startGameWhileAway = (app) =>
   app.changeSeasonWhileAway((season) => {
-    const game = season.games.find((each) => each.id === "1042600132");
-    Object.assign(game, { state: "live", status: "Q2 5:10", period: 2, clock: "5:10" });
+    const game = season.games.find((each) => each.id === TONIGHT_GAME_ID);
+    putGameLive(game);
     return season;
   });
 
@@ -48,7 +55,7 @@ const SHORTEST_REFRESH_MS = 800;
 /** @param {import("@playwright/test").Page} page */
 async function openGames(page) {
   await page.getByRole("tab", { name: "Games" }).click();
-  const row = page.locator('[data-game="1042600132"]');
+  const row = page.locator(`[data-game="${TONIGHT_GAME_ID}"]`);
   await expect(row).toBeVisible();
   return row;
 }
@@ -64,7 +71,7 @@ test("pulling the page down on the Home Screen reads what it missed, without rel
 
   await pullDown(page, 200);
 
-  await expect(row.locator(".game-status .clock")).toHaveText("Q2 5:10");
+  await expect(row.locator(".game-status .clock")).toHaveText(LIVE_GAME_STATUS);
   expect(await isSameLoad(page)).toBe(true);
 });
 

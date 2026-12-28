@@ -16,7 +16,13 @@ import { readSearchGame } from "../page/js/search-terms.js";
 import { describeSeriesStanding, isFieldSet, isPlayoffsOver } from "../page/js/series.js";
 import { session } from "../page/js/session.js";
 import { addSeasonLeaders } from "./player-fixtures.js";
-import { AFTERNOON_NOW, readAfternoonSeason, readWholeSeason } from "./season-fixtures.js";
+import {
+  AFTERNOON_NOW,
+  putGameLive,
+  readAfternoonSeason,
+  readWholeSeason,
+  TONIGHT_GAME_ID,
+} from "./season-fixtures.js";
 import { describeStampProblem, renderStampLines } from "../page/js/stamp.js";
 import { renderStandings, renderStandingsLists } from "../page/js/standings-view.js";
 import { renderTeamSheet } from "../page/js/team-view.js";
@@ -102,7 +108,7 @@ const keepGames = (season, isKept) => ({
 });
 
 // Tonight's Dream and Mystics game, under way in the fourth.
-const LIVE_TONIGHT = replaceGame(SEASON, "1042600132", {
+const LIVE_TONIGHT = replaceGame(SEASON, TONIGHT_GAME_ID, {
   state: "live",
   status: "Q4 3:48",
   period: 4,
@@ -166,7 +172,7 @@ test("the Games list runs day by day from the season's first game to its last, e
       "2026-10-01",
     ]);
     assert.deepEqual(Object.keys(ids), [...Object.keys(ids)].sort());
-    assert.deepEqual(ids["2026-09-30"], ["1042600132", "1042600112"]);
+    assert.deepEqual(ids["2026-09-30"], [TONIGHT_GAME_ID, "1042600112"]);
     assert.deepEqual(ids["2026-09-29"], ["1042600122", "1042600102"]);
     assert.deepEqual(ids["2026-09-27"], ["1042600101", "1042600121", "1042600131", "1042600111"]);
     assert.equal(ids["2026-10-01"][0], "1042600123");
@@ -303,7 +309,7 @@ test("a game the league plays away from its home team's arena names the city in 
 
 test("on a day without games inside the season, the list says so at today's place and opens on it", () =>
   inEastern(() => {
-    const TODAYS = ["1042600132", "1042600112"];
+    const TODAYS = [TONIGHT_GAME_ID, "1042600112"];
     const dayOff = keepGames(SEASON, (game) => !TODAYS.includes(game.id));
     const { days, startDay } = listDays(dayOff);
     const keys = days.map(({ day }) => day);
@@ -482,7 +488,7 @@ test("a series with a game under way says its score, top team first, and where t
     const text = readText(renderBracket(LIVE_TONIGHT, NOW));
     assert.match(text, /4 seed Dream 1 5 seed Mystics 0 71-68 with 3:48 in Q4 /);
     assert.match(renderBracket(LIVE_TONIGHT, NOW).text, /class="card-note live"/);
-    const dreamAtHome = replaceGame(LIVE_TONIGHT, "1042600132", {
+    const dreamAtHome = replaceGame(LIVE_TONIGHT, TONIGHT_GAME_ID, {
       away: { team: "WAS", seed: 5, score: 68, seriesWins: 0, timeouts: 1 },
       home: { team: "ATL", seed: 4, score: 71, seriesWins: 1, timeouts: 2 },
     });
@@ -492,7 +498,7 @@ test("a series with a game under way says its score, top team first, and where t
 test("a live game's note says where the game is in overtime, at halftime, and after a quarter", () =>
   inEastern(() => {
     const readNote = (changes) =>
-      readText(renderBracket(replaceGame(LIVE_TONIGHT, "1042600132", changes), NOW));
+      readText(renderBracket(replaceGame(LIVE_TONIGHT, TONIGHT_GAME_ID, changes), NOW));
     assert.match(readNote({ period: 5, clock: "2:05" }), /Mystics 0 71-68 with 2:05 in OT /);
     assert.match(readNote({ period: 4, clock: "42.3" }), /Mystics 0 71-68 with 42.3 in Q4 /);
     assert.match(
@@ -504,7 +510,7 @@ test("a live game's note says where the game is in overtime, at halftime, and af
 
 test("a live game without its score yet still says where it is", () =>
   inEastern(() => {
-    const noScores = replaceGame(LIVE_TONIGHT, "1042600132", {
+    const noScores = replaceGame(LIVE_TONIGHT, TONIGHT_GAME_ID, {
       away: { team: "ATL", seed: 4, score: null, seriesWins: 1, timeouts: 2 },
       home: { team: "WAS", seed: 5, score: null, seriesWins: 0, timeouts: 1 },
     });
@@ -1350,7 +1356,7 @@ test("a game the Worker saw end says when, its time and day set apart as the nex
       normalizeSpaces(renderStampLines(ended, NOW)[0]),
       /final at <b>10:41<span class="ap">PM<\/span> yesterday<\/b>/,
     );
-    const endedToday = changeGame(SEASON, "1042600132", (game) => {
+    const endedToday = changeGame(SEASON, TONIGHT_GAME_ID, (game) => {
       Object.assign(game, { start: "2026-09-30T17:00:00Z", state: "final", status: "Final" });
       Object.assign(game, { end: "2026-09-30T19:10:00Z" });
       Object.assign(game.away, { score: 80 });
@@ -1364,7 +1370,7 @@ test("a game the Worker saw end says when, its time and day set apart as the nex
 
 test("a game that ended today is still the last game, without its day", () =>
   inEastern(() => {
-    const atAfternoon = changeGame(SEASON, "1042600132", (game) => {
+    const atAfternoon = changeGame(SEASON, TONIGHT_GAME_ID, (game) => {
       Object.assign(game, { start: "2026-09-30T17:00:00Z", state: "final", status: "Final" });
       Object.assign(game.away, { score: 80 });
       Object.assign(game.home, { score: 70 });
@@ -1390,8 +1396,8 @@ test("a final names its series as won, tied, or led", () =>
 
 test("while a game is on, the header gives its score and clock, and still the next tip-off", () =>
   inEastern(() => {
-    const live = changeGame(SEASON, "1042600132", (game) => {
-      Object.assign(game, { state: "live", status: "Q2 5:10", period: 2, clock: "5:10" });
+    const live = changeGame(SEASON, TONIGHT_GAME_ID, (game) => {
+      putGameLive(game);
       Object.assign(game.away, { score: 30 });
       Object.assign(game.home, { score: 27 });
     });
@@ -1399,15 +1405,15 @@ test("while a game is on, the header gives its score and clock, and still the ne
       "NOW Dream @ Mystics 30-27 with 5:10 in Q2",
       "Next tip-off 9:00 PM - Valkyries @ Wings",
     ]);
-    const atHalf = changeGame(live, "1042600132", (game) => {
+    const atHalf = changeGame(live, TONIGHT_GAME_ID, (game) => {
       Object.assign(game, { status: "Half", period: 2, clock: "0.0" });
     });
     assert.equal(readStampLines(atHalf, NOW)[0], "NOW Dream @ Mystics 30-27 at halftime");
-    const afterThird = changeGame(live, "1042600132", (game) => {
+    const afterThird = changeGame(live, TONIGHT_GAME_ID, (game) => {
       Object.assign(game, { status: "End of Q3", period: 3, clock: "0.0" });
     });
     assert.equal(readStampLines(afterThird, NOW)[0], "NOW Dream @ Mystics 30-27 after Q3");
-    const inOvertime = changeGame(live, "1042600132", (game) => {
+    const inOvertime = changeGame(live, TONIGHT_GAME_ID, (game) => {
       Object.assign(game, { status: "OT 1:12", period: 5, clock: "1:12" });
     });
     assert.equal(readStampLines(inOvertime, NOW)[0], "NOW Dream @ Mystics 30-27 with 1:12 in OT");
@@ -1424,7 +1430,7 @@ test("while a game is on, the header gives its score and clock, and still the ne
 
 test("on a night of three or more games, the header names the game under way that tipped off last, and how many the night has", () =>
   inEastern(() => {
-    const dreamAtMystics = SEASON.games.find((game) => game.id === "1042600132");
+    const dreamAtMystics = SEASON.games.find((game) => game.id === TONIGHT_GAME_ID);
     const tipOffs = [
       { away: "CHI", home: "SEA", start: "2026-09-30T23:30:00Z" },
       { away: "PHX", home: "LAS", start: "2026-10-01T00:30:00Z" },
@@ -1452,17 +1458,17 @@ test("on a night of three or more games, the header names the game under way tha
 
 test("a third game on the day makes a full slate, but not one its series no longer needs or the league put off", () =>
   inEastern(() => {
-    const live = ["1042600132", "1042600112"].reduce(
+    const live = [TONIGHT_GAME_ID, "1042600112"].reduce(
       (season, id) =>
         changeGame(season, id, (game) => {
-          Object.assign(game, { state: "live", status: "Q2 5:10", period: 2, clock: "5:10" });
+          putGameLive(game);
           Object.assign(game.away, { score: 30 });
           Object.assign(game.home, { score: 27 });
         }),
       SEASON,
     );
     const laterGame = {
-      ...structuredClone(live.games.find((game) => game.id === "1042600132")),
+      ...structuredClone(live.games.find((game) => game.id === TONIGHT_GAME_ID)),
       id: "later-tonight",
       start: "2026-10-01T02:00:00Z",
       state: "pre",
@@ -1492,7 +1498,7 @@ test("a third game on the day makes a full slate, but not one its series no long
 test("a full slate still to start says so after the next tip-off, and once today's is over after the last game", () =>
   inEastern(() => {
     const thirdGame = {
-      ...structuredClone(SEASON.games.find((game) => game.id === "1042600132")),
+      ...structuredClone(SEASON.games.find((game) => game.id === TONIGHT_GAME_ID)),
       id: "third-tonight",
       start: "2026-10-01T02:00:00Z",
       series: undefined,
@@ -1506,7 +1512,7 @@ test("a full slate still to start says so after the next tip-off, and once today
       "Next tip-off 7:00 PM - Dream @ Mystics, starts slate of 3",
     );
 
-    const betweenGames = changeGame(fullDay, "1042600132", (game) => {
+    const betweenGames = changeGame(fullDay, TONIGHT_GAME_ID, (game) => {
       Object.assign(game, { start: "2026-09-30T17:00:00Z", state: "final", status: "Final" });
       Object.assign(game.away, { score: 80 });
       Object.assign(game.home, { score: 70 });
@@ -1516,7 +1522,7 @@ test("a full slate still to start says so after the next tip-off, and once today
       "Next tip-off 9:00 PM - Valkyries @ Wings",
     ]);
 
-    const over = ["1042600132", "1042600112", "third-tonight"].reduce(
+    const over = [TONIGHT_GAME_ID, "1042600112", "third-tonight"].reduce(
       (season, id) =>
         changeGame(season, id, (game) => {
           Object.assign(game, { state: "final", status: "Final" });
@@ -1538,7 +1544,7 @@ test("a full slate still to start says so after the next tip-off, and once today
 
 test("a game whose time isn't set tips off on its day, and one its series no longer needs never does", () =>
   inEastern(() => {
-    const finals = ["1042600132", "1042600112", "1042600123"].reduce(
+    const finals = [TONIGHT_GAME_ID, "1042600112", "1042600123"].reduce(
       (season, id) =>
         changeGame(season, id, (game) => {
           Object.assign(game, { state: "final", status: "Final" });
@@ -1642,7 +1648,7 @@ test("between periods the league's word for the break shows in place of the cloc
     const running = readGameMarkup(LIVE_TONIGHT);
     assert.match(running, /<span class="clock tabular">Q4 3:48<\/span>/);
     assert.doesNotMatch(running, /class="break"/);
-    const atHalf = replaceGame(LIVE_TONIGHT, "1042600132", {
+    const atHalf = replaceGame(LIVE_TONIGHT, TONIGHT_GAME_ID, {
       status: "Half",
       period: 2,
       clock: "0.0",

@@ -6,6 +6,7 @@ import {
   keepHighlights,
   matchPath,
   formatRgb,
+  TONIGHT_GAME_ID,
 } from "./harness.mjs";
 import { holdRequests } from "../../../../tests/browser/hold-requests.mjs";
 import { listLowContrastText } from "../../../../tests/browser/contrast.mjs";
@@ -612,7 +613,7 @@ test.describe("on a phone, with less motion", () => {
  */
 async function openWashingtonSheet(page) {
   await page.getByRole("tab", { name: "Games" }).click();
-  await page.locator('#seasonGames [data-game="1042600132"] .game-open').click();
+  await page.locator(`#seasonGames [data-game="${TONIGHT_GAME_ID}"] .game-open`).click();
   return page.locator("#gameSheet");
 }
 
@@ -630,7 +631,7 @@ test("a game's sheet says where to watch it while it's yet to end, under its tim
   expect(logo.y).toBeGreaterThan(faceOff.y + faceOff.height);
 
   await app.changeSeason((season) => {
-    const game = season.games.find((each) => each.id === "1042600132");
+    const game = season.games.find((each) => each.id === TONIGHT_GAME_ID);
     Object.assign(game, { state: "final", status: "Final" });
     Object.assign(game.away, { score: 80 });
     Object.assign(game.home, { score: 77 });
@@ -646,7 +647,7 @@ test("a game yet to end whose channels aren't listed yet says to check back, und
 }) => {
   const app = await openApp(page);
   await app.changeSeason((season) => {
-    season.games.find((each) => each.id === "1042600132").networks = [];
+    season.games.find((each) => each.id === TONIGHT_GAME_ID).networks = [];
     return season;
   });
   const sheet = await openWashingtonSheet(page);
@@ -671,7 +672,7 @@ for (const [scheme, shown, hidden] of LOGO_LOOKS) {
     await page.emulateMedia({ colorScheme: scheme });
     const app = await openApp(page);
     await app.changeSeason((season) => {
-      season.games.find((each) => each.id === "1042600132").networks = ["NBC", "ESPN"];
+      season.games.find((each) => each.id === TONIGHT_GAME_ID).networks = ["NBC", "ESPN"];
       return season;
     });
     const sheet = await openWashingtonSheet(page);
@@ -698,7 +699,7 @@ test("in a sheet, a channel without a logo sits half a pixel above the logos' mi
 }) => {
   const app = await openApp(page);
   await app.changeSeason((season) => {
-    season.games.find((each) => each.id === "1042600132").networks = ["ABC", "ION"];
+    season.games.find((each) => each.id === TONIGHT_GAME_ID).networks = ["ABC", "ION"];
     return season;
   });
   const sheet = await openWashingtonSheet(page);
@@ -710,7 +711,7 @@ test("in a sheet, a channel without a logo sits half a pixel above the logos' mi
 test("in a sheet, a square badge is drawn taller than a long wordmark", async ({ page }) => {
   const app = await openApp(page);
   await app.changeSeason((season) => {
-    season.games.find((each) => each.id === "1042600132").networks = ["ABC", "ESPN"];
+    season.games.find((each) => each.id === TONIGHT_GAME_ID).networks = ["ABC", "ESPN"];
     return season;
   });
   const sheet = await openWashingtonSheet(page);

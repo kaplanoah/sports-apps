@@ -1,13 +1,17 @@
-import { test, expect, openApp } from "./harness.mjs";
+import {
+  test,
+  expect,
+  openApp,
+  LIVE_GAME_STATUS,
+  putGameLive,
+  TONIGHT_GAME_ID,
+} from "./harness.mjs";
 import { EASE_HALFWAY_MS, listAnimations } from "../../../../tests/browser/animations.mjs";
-
-// The Dream and Mystics' game, at 7:00 PM, before it starts.
-const GAME_ID = "1042600132";
 
 /** @param {any} season */
 function startGame(season) {
-  const game = season.games.find((each) => each.id === GAME_ID);
-  Object.assign(game, { state: "live", status: "Q2 5:10", period: 2, clock: "5:10" });
+  const game = season.games.find((each) => each.id === TONIGHT_GAME_ID);
+  putGameLive(game);
   Object.assign(game.away, { score: 30 });
   Object.assign(game.home, { score: 27 });
   return season;
@@ -19,13 +23,13 @@ test.describe("with reduced motion", () => {
   test("a game that starts changes in place, in the row it's in", async ({ page }) => {
     const app = await openApp(page);
     await page.getByRole("tab", { name: "Games" }).click();
-    const row = page.locator(`[data-game="${GAME_ID}"]`);
+    const row = page.locator(`[data-game="${TONIGHT_GAME_ID}"]`);
     await expect(row).toContainText("7:00");
     const shownRow = await row.elementHandle();
 
     await app.changeSeason(startGame);
 
-    await expect(row.locator(".game-status .clock")).toHaveText("Q2 5:10");
+    await expect(row.locator(".game-status .clock")).toHaveText(LIVE_GAME_STATUS);
     expect(await shownRow.evaluate((element) => element.isConnected)).toBe(true);
   });
 
@@ -48,7 +52,9 @@ test.describe("with reduced motion", () => {
 
     await app.changeSeason(startGame);
 
-    await expect(page.locator(`[data-game="${GAME_ID}"] .game-status`)).toHaveText("Q2 5:10");
+    await expect(page.locator(`[data-game="${TONIGHT_GAME_ID}"] .game-status`)).toHaveText(
+      LIVE_GAME_STATUS,
+    );
     expect(await readAnimations()).toEqual([]);
   });
 });
@@ -59,11 +65,13 @@ test("a game that starts eases its score to its new height and fades in its new 
   const readAnimations = await listAnimations(page);
   const app = await openApp(page);
   await page.getByRole("tab", { name: "Games" }).click();
-  await expect(page.locator(`[data-game="${GAME_ID}"]`)).toContainText("7:00");
+  await expect(page.locator(`[data-game="${TONIGHT_GAME_ID}"]`)).toContainText("7:00");
 
   await app.changeSeason(startGame);
 
-  await expect(page.locator(`[data-game="${GAME_ID}"] .game-status`)).toHaveText("Q2 5:10");
+  await expect(page.locator(`[data-game="${TONIGHT_GAME_ID}"] .game-status`)).toHaveText(
+    LIVE_GAME_STATUS,
+  );
   const animations = await readAnimations();
   const growth = animations.find(({ classes }) => classes.includes("score"));
   expect(parseFloat(String(growth.last.height))).toBeGreaterThan(
