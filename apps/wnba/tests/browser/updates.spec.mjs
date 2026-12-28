@@ -1,7 +1,7 @@
 import { holdClock } from "../../../../tests/browser/harness.mjs";
 import { readBackground } from "../../../../tests/browser/press-looks.mjs";
 import { listLowContrastTextInEachTheme } from "../../../../tests/browser/contrast.mjs";
-import { test, expect, openApp } from "./harness.mjs";
+import { test, expect, openApp, TONIGHT_GAME_ID } from "./harness.mjs";
 import {
   EASE_HALFWAY_MS,
   finishTimedAnimations,
@@ -37,7 +37,7 @@ test.use({ contextOptions: { reducedMotion: "reduce" } });
  * @param {any} season
  */
 function finishDreamAtMystics(season) {
-  const game = season.games.find((each) => each.id === "1042600132");
+  const game = season.games.find((each) => each.id === TONIGHT_GAME_ID);
   Object.assign(game, { state: "final", status: "Final", end: "2026-10-01T01:10:00Z" });
   Object.assign(game.away, { score: 88 });
   Object.assign(game.home, { score: 80 });
@@ -179,7 +179,7 @@ test.describe("on a phone", () => {
       finishDreamAtMystics(
         Object.assign(season, {
           games: season.games.map((game) =>
-            game.id === "1042600132" ? { ...game, finalAt: "2026-10-01T03:30:00Z" } : game,
+            game.id === TONIGHT_GAME_ID ? { ...game, finalAt: "2026-10-01T03:30:00Z" } : game,
           ),
         }),
       ),

@@ -2,7 +2,15 @@ import { showFirstRoundFinished } from "./bracket-rounds.mjs";
 import { writeUnreadableLastSeen } from "../../../../tests/browser/unreadable-last-seen.mjs";
 import { buildReleaseServer, servePageFiles } from "../../../../tests/browser/release-worker.mjs";
 import { NEXT_RELEASE, serveReleases } from "../../../../tests/browser/serve-releases.mjs";
-import { test, expect, openApp, matchPath } from "./harness.mjs";
+import {
+  test,
+  expect,
+  openApp,
+  matchPath,
+  LIVE_GAME_STATUS,
+  putGameLive,
+  TONIGHT_GAME_ID,
+} from "./harness.mjs";
 import { waitForCatchUp } from "../../../../tests/browser/at-rest.mjs";
 import { wakeAsStoreUpdates } from "../../../../tests/browser/wake-as-store-updates.mjs";
 import {
@@ -136,18 +144,18 @@ test("a page asleep half an hour reads what it missed when it wakes, without rel
 }) => {
   const app = await openApp(page);
   await page.getByRole("tab", { name: "Games" }).click();
-  const row = page.locator('[data-game="1042600132"]');
+  const row = page.locator(`[data-game="${TONIGHT_GAME_ID}"]`);
   await expect(row).toBeVisible();
   await app.changeSeasonWhileAway((season) => {
-    const game = season.games.find((each) => each.id === "1042600132");
-    Object.assign(game, { state: "live", status: "Q2 5:10", period: 2, clock: "5:10" });
+    const game = season.games.find((each) => each.id === TONIGHT_GAME_ID);
+    putGameLive(game);
     return season;
   });
   await markPage(page);
 
   await sleepUnannounced(page, 31);
 
-  await expect(row.locator(".game-status .clock")).toHaveText("Q2 5:10");
+  await expect(row.locator(".game-status .clock")).toHaveText(LIVE_GAME_STATUS);
   expect(await isSameLoad(page)).toBe(true);
 });
 
@@ -177,7 +185,7 @@ const showUnannounced = (page) =>
 test("a page shown again without saying so keeps the socket it opens", async ({ page }) => {
   const app = await openApp(page);
   await page.getByRole("tab", { name: "Games" }).click();
-  const row = page.locator('[data-game="1042600132"]');
+  const row = page.locator(`[data-game="${TONIGHT_GAME_ID}"]`);
   await expect(row).toBeVisible();
   await setHidden(page, true);
   await page.clock.runFor(30 * 1000);
@@ -185,12 +193,12 @@ test("a page shown again without saying so keeps the socket it opens", async ({ 
   await showUnannounced(page);
   await page.clock.runFor(30 * 1000);
   await app.changeSeason((season) => {
-    const game = season.games.find((each) => each.id === "1042600132");
-    Object.assign(game, { state: "live", status: "Q2 5:10", period: 2, clock: "5:10" });
+    const game = season.games.find((each) => each.id === TONIGHT_GAME_ID);
+    putGameLive(game);
     return season;
   });
 
-  await expect(row.locator(".game-status .clock")).toHaveText("Q2 5:10");
+  await expect(row.locator(".game-status .clock")).toHaveText(LIVE_GAME_STATUS);
 });
 
 /**
@@ -199,7 +207,7 @@ test("a page shown again without saying so keeps the socket it opens", async ({ 
  * @param {any} season
  */
 function moveGameStart(season) {
-  const game = season.games.find((/** @type {any} */ each) => each.id === "1042600132");
+  const game = season.games.find((/** @type {any} */ each) => each.id === TONIGHT_GAME_ID);
   game.start = "2026-09-30T22:10:00.000Z";
   return season;
 }
@@ -209,7 +217,7 @@ test("a page coming back as the store updates draws once, with the update, never
 }) => {
   const app = await openApp(page);
   await page.getByRole("tab", { name: "Games" }).click();
-  await expect(page.locator('[data-game="1042600132"]')).toBeVisible();
+  await expect(page.locator(`[data-game="${TONIGHT_GAME_ID}"]`)).toBeVisible();
   await waitForCatchUp(page);
 
   const { texts } = await wakeAsStoreUpdates(page, app, {
@@ -224,7 +232,7 @@ test("a page whose load failed, coming back as the store updates, never draws th
 }) => {
   const app = await openApp(page);
   await page.getByRole("tab", { name: "Games" }).click();
-  await expect(page.locator('[data-game="1042600132"]')).toBeVisible();
+  await expect(page.locator(`[data-game="${TONIGHT_GAME_ID}"]`)).toBeVisible();
   await waitForCatchUp(page);
   // Unrouting by the handler too leaves the store's own route, which has the same pattern.
   const failStore = (route) => route.fulfill({ status: 503, body: "" });
@@ -496,8 +504,8 @@ test("a page coming back to new scores sweeps the header's lines up to full stre
   await expect(stamp).not.toHaveClass(/caught-up/);
   await waitForCatchUp(page);
   await app.changeSeasonWhileAway((season) => {
-    const game = season.games.find((each) => each.id === "1042600132");
-    Object.assign(game, { state: "live", status: "Q2 5:10", period: 2, clock: "5:10" });
+    const game = season.games.find((each) => each.id === TONIGHT_GAME_ID);
+    putGameLive(game);
     return season;
   });
 

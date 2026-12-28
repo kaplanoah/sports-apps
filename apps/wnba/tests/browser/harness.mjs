@@ -4,8 +4,11 @@ import { readFileSync } from "node:fs";
 import {
   addNetworks,
   AFTERNOON_NOW,
+  LIVE_GAME_STATUS,
+  putGameLive,
   readAfternoonSeason,
   readWholeSeason,
+  TONIGHT_GAME_ID,
 } from "../season-fixtures.js";
 import { createBoxScoreServer } from "../../worker/src/box-score.js";
 import { createHighlightsServer } from "../../worker/src/highlights.js";
@@ -49,7 +52,16 @@ const PLAYOFF_FINALS = JSON.parse(
   readFileSync(new URL("../fixtures/2026-12-20-espn-playoff-finals.json", import.meta.url), "utf8"),
 );
 
-export { test, expect, matchPath, NOW, LOCKED_PAGE_PATH };
+export {
+  test,
+  expect,
+  matchPath,
+  NOW,
+  LOCKED_PAGE_PATH,
+  LIVE_GAME_STATUS,
+  putGameLive,
+  TONIGHT_GAME_ID,
+};
 
 /**
  * A hex color as the browser's computed style writes it.

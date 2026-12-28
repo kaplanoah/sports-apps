@@ -1,4 +1,4 @@
-import { test, expect, openApp } from "./harness.mjs";
+import { test, expect, openApp, TONIGHT_GAME_ID } from "./harness.mjs";
 import { openSeasonPart } from "../../../../tests/browser/season-tab.mjs";
 
 test.use({ contextOptions: { reducedMotion: "reduce" } });
@@ -6,7 +6,6 @@ test.use({ contextOptions: { reducedMotion: "reduce" } });
 const SMALL_PHONE = { width: 320, height: 640 };
 const PHONE = { width: 390, height: 844 };
 const WIDE = { width: 1280, height: 900 };
-const TONIGHT = "1042600132";
 
 /**
  * The Dream's season with tonight's game in Washington in the third quarter, and a third game in
@@ -14,7 +13,9 @@ const TONIGHT = "1042600132";
  * @param {any} season
  */
 function playTonight(season) {
-  const tonight = season.nearestGames.find((/** @type {any} */ game) => game.id === TONIGHT);
+  const tonight = season.nearestGames.find(
+    (/** @type {any} */ game) => game.id === TONIGHT_GAME_ID,
+  );
   const live = {
     ...tonight,
     state: "live",
@@ -31,7 +32,9 @@ function playTonight(season) {
     away: tonight.home,
     home: tonight.away,
   };
-  const others = season.nearestGames.filter((/** @type {any} */ game) => game.id !== TONIGHT);
+  const others = season.nearestGames.filter(
+    (/** @type {any} */ game) => game.id !== TONIGHT_GAME_ID,
+  );
   return { ...season, nearestGames: [...others, live, next] };
 }
 

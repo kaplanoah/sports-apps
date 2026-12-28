@@ -1,5 +1,5 @@
 import { holdClock } from "../../../../tests/browser/harness.mjs";
-import { test, expect, expectDayAtTop } from "./harness.mjs";
+import { test, expect, expectDayAtTop, putGameLive, TONIGHT_GAME_ID } from "./harness.mjs";
 import { readStripEdges, scrollStripBy } from "../../../../tests/browser/day-strip-edges.mjs";
 import { openSeasonPart } from "../../../../tests/browser/season-tab.mjs";
 import { readRole } from "../../../../tests/browser/type-roles.mjs";
@@ -20,16 +20,16 @@ test.use({ viewport: { width: 390, height: 844 }, hasTouch: true, isMobile: true
 async function returnAfterNightAway(page, { holdStore = false } = {}) {
   const app = await openSeasonGames(page);
   await app.changeSeason((season) => {
-    const game = season.games.find((each) => each.id === "1042600132");
+    const game = season.games.find((each) => each.id === TONIGHT_GAME_ID);
     Object.assign(game, { state: "live", status: "Q4 0:40", period: 4, clock: "0:40" });
     return season;
   });
-  await expect(page.locator('[data-game="1042600132"] .clock')).toHaveText("Q4 0:40");
+  await expect(page.locator(`[data-game="${TONIGHT_GAME_ID}"] .clock`)).toHaveText("Q4 0:40");
   await expectDayAtTop(page, "2026-09-30");
   await setHidden(page, true);
   await page.clock.fastForward("12:00:00");
   await app.changeSeasonWhileAway((season) => {
-    const game = season.games.find((each) => each.id === "1042600132");
+    const game = season.games.find((each) => each.id === TONIGHT_GAME_ID);
     Object.assign(game, { state: "final", status: "Final", period: 4, clock: "" });
     return season;
   });
@@ -279,12 +279,12 @@ test.describe("with reduced motion", () => {
     const { app, readStripLeft, swiped } = await swipeStripThenMoveList(page);
 
     await app.changeSeason((season) => {
-      const game = season.games.find((each) => each.id === "1042600132");
+      const game = season.games.find((each) => each.id === TONIGHT_GAME_ID);
       Object.assign(game, { state: "live", status: "Q1 8:00", period: 1, clock: "8:00" });
       return season;
     });
 
-    await expect(page.locator('[data-game="1042600132"] .clock')).toHaveText("Q1 8:00");
+    await expect(page.locator(`[data-game="${TONIGHT_GAME_ID}"] .clock`)).toHaveText("Q1 8:00");
     expect(await readStripLeft()).toBe(swiped);
   });
 
@@ -383,7 +383,9 @@ test.describe("with reduced motion", () => {
   }) => {
     await returnAfterNightAway(page);
 
-    await expect(page.locator('[data-game="1042600132"] .game-status')).toContainText("Final");
+    await expect(page.locator(`[data-game="${TONIGHT_GAME_ID}"] .game-status`)).toContainText(
+      "Final",
+    );
     await expectDayAtTop(page, "2026-10-01");
   });
 
@@ -399,7 +401,9 @@ test.describe("with reduced motion", () => {
     });
     release();
 
-    await expect(page.locator('[data-game="1042600132"] .game-status')).toContainText("Final");
+    await expect(page.locator(`[data-game="${TONIGHT_GAME_ID}"] .game-status`)).toContainText(
+      "Final",
+    );
     await page.clock.runFor(100);
     await expectDayAtTop(page, "2026-09-30");
   });
@@ -417,7 +421,9 @@ test.describe("with reduced motion", () => {
     await page.keyboard.press("Shift");
     release();
 
-    await expect(page.locator('[data-game="1042600132"] .game-status')).toContainText("Final");
+    await expect(page.locator(`[data-game="${TONIGHT_GAME_ID}"] .game-status`)).toContainText(
+      "Final",
+    );
     await page.clock.runFor(100);
     await expectDayAtTop(page, "2026-10-01");
   });
@@ -447,13 +453,13 @@ test.describe("with reduced motion", () => {
     await expectDayAtTop(page, "2026-09-30");
 
     await app.changeSeason((season) => {
-      const game = season.games.find((each) => each.id === "1042600132");
+      const game = season.games.find((each) => each.id === TONIGHT_GAME_ID);
       Object.assign(game, { state: "live", status: "Q1 8:00", period: 1, clock: "8:00" });
       season.games.push({ ...game, id: "added", start: "2026-09-20T23:30:00Z", state: "pre" });
       return season;
     });
 
-    await expect(page.locator('[data-game="1042600132"] .clock')).toHaveText("Q1 8:00");
+    await expect(page.locator(`[data-game="${TONIGHT_GAME_ID}"] .clock`)).toHaveText("Q1 8:00");
     await expectDayAtTop(page, "2026-09-30");
     await findCell(page, "2026-09-20").click();
     await expect(findDay(page, "2026-09-20").locator('[data-game="added"]')).toBeInViewport();
@@ -467,7 +473,7 @@ test.describe("with reduced motion", () => {
     await findDay(page, "2026-09-30").evaluate((day) => Reflect.set(day, "isKept", true));
 
     await app.changeSeason((season) => {
-      const game = season.games.find((each) => each.id === "1042600132");
+      const game = season.games.find((each) => each.id === TONIGHT_GAME_ID);
       season.games.push({ ...game, id: "added", start: "2026-09-28T23:30:00Z", state: "pre" });
       return season;
     });
@@ -709,8 +715,8 @@ test("a redraw that makes the list shorter as it adds a day leaves the day at th
   const heightBefore = await readListHeight();
 
   await app.changeSeason((season) => {
-    const game = season.games.find((each) => each.id === "1042600132");
-    Object.assign(game, { state: "live", status: "Q2 5:10", period: 2, clock: "5:10" });
+    const game = season.games.find((each) => each.id === TONIGHT_GAME_ID);
+    putGameLive(game);
     season.games.push({ ...game, id: "added", start: "2026-09-28T23:30:00Z", state: "pre" });
     return season;
   });

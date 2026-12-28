@@ -1,6 +1,16 @@
 import { readTeamLines } from "../../../../tests/browser/team-lines.mjs";
 import { TEAM_LINE_EXPECTATIONS } from "./team-line-expectations.mjs";
-import { test, expect, expectDayAtTop, openApp, readWholeSeasonSchedule, NOW } from "./harness.mjs";
+import {
+  test,
+  expect,
+  expectDayAtTop,
+  openApp,
+  readWholeSeasonSchedule,
+  NOW,
+  LIVE_GAME_STATUS,
+  putGameLive,
+  TONIGHT_GAME_ID,
+} from "./harness.mjs";
 import { readCapitals } from "../../../../tests/browser/capitals.mjs";
 import { readRole } from "../../../../tests/browser/type-roles.mjs";
 import { startValkyriesAtWings } from "./game-sheet-games.mjs";
@@ -36,14 +46,14 @@ test("a score the Worker saves shows up without a reload", async ({ page }) => {
   const app = await openApp(page);
   await page.getByRole("tab", { name: "Games" }).click();
   await app.changeSeason((season) => {
-    const game = season.games.find((each) => each.id === "1042600132");
-    Object.assign(game, { state: "live", status: "Q2 5:10", period: 2, clock: "5:10" });
+    const game = season.games.find((each) => each.id === TONIGHT_GAME_ID);
+    putGameLive(game);
     Object.assign(game.away, { score: 30 });
     Object.assign(game.home, { score: 27 });
     return season;
   });
-  const row = page.locator('[data-game="1042600132"]');
-  await expect(row.locator(".game-status .clock")).toHaveText("Q2 5:10");
+  const row = page.locator(`[data-game="${TONIGHT_GAME_ID}"]`);
+  await expect(row.locator(".game-status .clock")).toHaveText(LIVE_GAME_STATUS);
   await expect(row.locator(".game-headline .score")).toHaveText(/30\s*27/);
   await expect(page.locator("#stamp > span").first()).toHaveText(
     /^NOW\s*Dream @ Mystics 30-27 with 5:10 in Q2$/,
@@ -67,7 +77,7 @@ test("the header says ESPN stopped sending scores", async ({ page }) => {
 test("a team stays put as its game goes live, level with the score", async ({ page }) => {
   const app = await openApp(page);
   await page.getByRole("tab", { name: "Games" }).click();
-  const row = page.locator('[data-game="1042600132"]');
+  const row = page.locator(`[data-game="${TONIGHT_GAME_ID}"]`);
   const findCenter = async (locator) => {
     const box = await locator.boundingBox();
     return box.y + box.height / 2;
@@ -79,13 +89,13 @@ test("a team stays put as its game goes live, level with the score", async ({ pa
 
   const before = await readTeamCenters();
   await app.changeSeason((season) => {
-    const game = season.games.find((each) => each.id === "1042600132");
-    Object.assign(game, { state: "live", status: "Q2 5:10", period: 2, clock: "5:10" });
+    const game = season.games.find((each) => each.id === TONIGHT_GAME_ID);
+    putGameLive(game);
     Object.assign(game.away, { score: 30 });
     Object.assign(game.home, { score: 27 });
     return season;
   });
-  await expect(row.locator(".game-status .clock")).toHaveText("Q2 5:10");
+  await expect(row.locator(".game-status .clock")).toHaveText(LIVE_GAME_STATUS);
   expect(await readTeamCenters()).toEqual(before);
   expect(Math.abs(before[0] - (await findCenter(row.locator(".score"))))).toBeLessThan(1);
   await expect(row.locator(".bonus")).toHaveCount(0);
@@ -98,14 +108,9 @@ test("a regular-season game's score and status sit where a playoff game's do, th
   await page.getByRole("tab", { name: "Games" }).click();
   await app.changeSeason((season) => {
     startValkyriesAtWings(season);
-    const game = season.games.find((each) => each.id === "1042600132");
-    Object.assign(game, {
-      state: "live",
-      status: "Q2 5:10",
-      period: 2,
-      clock: "5:10",
-      round: null,
-    });
+    const game = season.games.find((each) => each.id === TONIGHT_GAME_ID);
+    putGameLive(game);
+    Object.assign(game, { round: null });
     Object.assign(game.away, { score: 30, seed: null });
     Object.assign(game.home, { score: 27, seed: null });
     return season;
@@ -121,7 +126,7 @@ test("a regular-season game's score and status sit where a playoff game's do, th
         (part) => findMiddle(part) - middle,
       );
     });
-  const regular = page.locator('[data-game="1042600132"]');
+  const regular = page.locator(`[data-game="${TONIGHT_GAME_ID}"]`);
   const playoff = page.locator('[data-game="1042600112"]');
   await expect(regular.locator(".game-label")).toHaveCount(0);
   await expect(playoff.locator(".game-label")).toHaveText(/^1st Rd/);
@@ -285,7 +290,7 @@ test("the strip takes in the days of a longer schedule that arrives after a redr
   await expect(cells.first()).toHaveAttribute("data-day", "2026-05-08");
 });
 
-const TODAYS_GAMES = ["1042600132", "1042600112"];
+const TODAYS_GAMES = [TONIGHT_GAME_ID, "1042600112"];
 /** @param {any[]} games */
 const leaveOutToday = (games) =>
   games.filter((/** @type {any} */ game) => !TODAYS_GAMES.includes(game.id));
@@ -360,10 +365,10 @@ test("a game's series label is a label, and it and If necessary read a step ligh
   const app = await openApp(page);
   await page.getByRole("tab", { name: "Games" }).click();
   await app.changeSeason((season) => {
-    season.games.find((each) => each.id === "1042600132").isIfNeeded = true;
+    season.games.find((each) => each.id === TONIGHT_GAME_ID).isIfNeeded = true;
     return season;
   });
-  const ifNeeded = page.locator('[data-game="1042600132"] .game-status');
+  const ifNeeded = page.locator(`[data-game="${TONIGHT_GAME_ID}"] .game-status`);
   await expect(ifNeeded).toHaveText("If necessary");
   const label = await readRole(page, "label");
   const lighter = String(label.weight - 100);
@@ -381,13 +386,13 @@ test("a break between periods reads in the status's capitals, in the live game's
   const app = await openApp(page);
   await page.getByRole("tab", { name: "Games" }).click();
   await app.changeSeason((season) => {
-    const game = season.games.find((each) => each.id === "1042600132");
+    const game = season.games.find((each) => each.id === TONIGHT_GAME_ID);
     Object.assign(game, { state: "live", status: "Half", period: 2, clock: "0.0" });
     Object.assign(game.away, { score: 48 });
     Object.assign(game.home, { score: 54 });
     return season;
   });
-  const word = page.locator('[data-game="1042600132"] .game-status .break');
+  const word = page.locator(`[data-game="${TONIGHT_GAME_ID}"] .game-status .break`);
   await expect(word).toHaveText("Half");
   const style = await word.evaluate((element) => {
     const orange = document.createElement("span");
@@ -452,7 +457,7 @@ test("redrawing the games each minute keeps keyboard focus on the game it was on
 }) => {
   await openApp(page);
   await page.getByRole("tab", { name: "Games" }).click();
-  const game = page.locator('[data-game="1042600132"] .game-open');
+  const game = page.locator(`[data-game="${TONIGHT_GAME_ID}"] .game-open`);
   await game.focus();
 
   await page.clock.runFor(60 * 1000);

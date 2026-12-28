@@ -11,6 +11,26 @@ const RECORDED = JSON.parse(
 /** When the afternoon's record was kept, as an ISO time. */
 export const AFTERNOON_NOW = RECORDED.now;
 
+/** The Dream and Mystics' game of the afternoon's record, before it starts. */
+export const TONIGHT_GAME_ID = "1042600132";
+
+const LIVE_GAME_CLOCK = "5:10";
+
+/** What the Games list reads for the live game. */
+export const LIVE_GAME_STATUS = `Q2 ${LIVE_GAME_CLOCK}`;
+
+/**
+ * Puts a game under way in the second quarter.
+ * @param {any} game
+ */
+export const putGameLive = (game) =>
+  Object.assign(game, {
+    state: "live",
+    status: LIVE_GAME_STATUS,
+    period: 2,
+    clock: LIVE_GAME_CLOCK,
+  });
+
 /** The afternoon's record, a copy of its own for each caller. */
 export const readAfternoonSeason = () => structuredClone(RECORDED.season);
 
