@@ -16,11 +16,11 @@ export const TONIGHT_GAME_ID = "1042600132";
 
 const LIVE_GAME_CLOCK = "5:10";
 
-/** What the Games list reads for a game in the second quarter with 5:10 left. */
+/** What the Games list reads for the live game. */
 export const LIVE_GAME_STATUS = `Q2 ${LIVE_GAME_CLOCK}`;
 
 /**
- * Puts a game under way in the second quarter, with 5:10 left.
+ * Puts a game under way in the second quarter.
  * @param {any} game
  */
 export const putGameLive = (game) =>
