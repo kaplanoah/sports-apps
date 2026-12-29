@@ -135,6 +135,10 @@ export function hasEveryClub(response) {
   );
 }
 
+// No records at all is how MLB answers before a season's first standings.
+export const isPartialStandings = (response) =>
+  response?.records?.length > 0 && !hasEveryClub(response);
+
 // League rank breaks ties on record because it already carries MLB's tiebreakers.
 export function projectField(response) {
   const rows = listStandingsRows(response);
