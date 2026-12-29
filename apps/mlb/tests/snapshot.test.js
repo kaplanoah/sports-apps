@@ -1035,6 +1035,9 @@ test("a set bracket still builds when a club is missing from the standings", () 
   assert.equal(snapshot.projected, false);
   assert.deepEqual(snapshot.teams.CIN, { league: "NL", seed: full.teams.CIN.seed });
   assert.deepEqual(snapshot.series, full.series);
+  assert.equal(snapshot.standings, null);
+  assert.equal(snapshot.isSeriesKnown, false);
+  assert.equal(snapshot.reminderCandidates, null);
 });
 
 test("standings missing a division are no standings, and project no field", () => {
@@ -1051,6 +1054,26 @@ test("standings missing a division are no standings, and project no field", () =
     assert.equal(snapshot.missing.includes("records"), missing);
   }
   assert.equal(MLBSnapshot.hasKnownField(buildSnapshot(EVENING)), true);
+});
+
+test("standings missing a club or listing one twice are no standings, even with every division", () => {
+  const listFirstDivisionClubs = (fixture) => fixture.responses.standings.records[0].teamRecords;
+  const removeClub = (fixture) => listFirstDivisionClubs(fixture).pop();
+  const repeatClub = (fixture) => {
+    const clubs = listFirstDivisionClubs(fixture);
+    clubs[clubs.length - 1] = structuredClone(clubs[0]);
+  };
+  for (const damage of [removeClub, repeatClub]) {
+    const fixture = structuredClone(EVENING);
+    damage(fixture);
+    const snapshot = buildSnapshot(fixture);
+    assert.equal(snapshot.standings, null);
+    assert.equal(MLBSnapshot.hasKnownField(snapshot), false);
+    assert.ok(snapshot.missing.includes("records"));
+  }
+  const whole = buildSnapshot(EVENING);
+  assert.equal(Object.values(whole.standings.divisions).flat().length, 30);
+  assert.deepEqual(whole.missing, []);
 });
 
 test("a set field read without the standings isn't known, since its records come from them", () => {

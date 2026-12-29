@@ -4,7 +4,7 @@
 import { compareStarts, hasClub, isNumber, listScheduleGames } from "./feed-games.js";
 import { LEAGUES } from "../../../page/js/bracket-rules.js";
 import { settleDivisionRaces } from "../../../page/js/standings-rules.js";
-import { MLB_DIVISION, readClubId } from "../../../page/js/mlb-ids.js";
+import { MLB_DIVISION, listClubs, readClubId } from "../../../page/js/mlb-ids.js";
 
 function listStandingsRows(response) {
   const rows = [];
@@ -126,12 +126,18 @@ export function buildStandings(response, games, scheduled) {
   return { divisions: settleDivisionRaces(divisions) };
 }
 
-// MLB sometimes answers with no divisions, or only some, and a field projected from that
-// would drop clubs that are still in it.
-export function hasEveryDivision(response) {
-  const divisions = new Set(listStandingsRows(response).map((row) => row.division));
-  return Object.values(MLB_DIVISION).every((division) => divisions.has(division));
+// MLB sometimes answers with no divisions, only some, or some of a division's clubs, and a field
+// projected from that would drop clubs that are still in it.
+export function hasEveryClub(response) {
+  const listed = listStandingsRows(response).map((row) => row.id);
+  return (
+    new Set(listed).size === listed.length && listClubs().every((club) => listed.includes(club))
+  );
 }
+
+// No records at all is how MLB answers before a season's first standings.
+export const isPartialStandings = (response) =>
+  response?.records?.length > 0 && !hasEveryClub(response);
 
 // League rank breaks ties on record because it already carries MLB's tiebreakers.
 export function projectField(response) {

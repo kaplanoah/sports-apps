@@ -48,7 +48,8 @@ import { buildSchedule } from "./feed-schedule.js";
 import {
   buildStandings,
   countScheduledGames,
-  hasEveryDivision,
+  hasEveryClub,
+  isPartialStandings,
   projectField,
   readRecords,
 } from "./feed-standings.js";
@@ -233,7 +234,7 @@ export function buildSnapshot(rawResponses, { season, now = Date.now() }) {
   const { records, clinches } = readRecords(responses.standings);
   const gamesBySeries = groupPostseason(postseasonGames, clinches);
   const official = readOfficialField(gamesBySeries, records);
-  const hasStandings = hasEveryDivision(responses.standings);
+  const hasStandings = hasEveryClub(responses.standings);
   const teams = official || (hasStandings ? projectField(responses.standings) : {});
   const { series, log } = buildSeries(teams, gamesBySeries, readEasternDay(now).date);
   const { needed, calledOffIds } = splitPostseasonGames(gamesBySeries, log);
@@ -305,12 +306,19 @@ export {
 } from "./feed-requests.js";
 export { listClubs, readClubId, readMlbTeamId } from "../../../page/js/mlb-ids.js";
 
+// A partial answer is refused so the feed keeper keeps the last whole one.
+/** @param {any} answer */
+function validateStandings(answer) {
+  if (isPartialStandings(answer)) throw new Error("Standings do not list every club once");
+  validateSportsData(BaseballStandings, buildStandings(answer, [], null));
+}
+
 /** @param {string} name @param {any} answer */
 export function validateFeedResponse(name, answer) {
   if (["schedule", "seasonGames", "postseason"].includes(name))
     for (const game of listScheduleGames(answer))
       validateSportsData(BaseballGame, normalizeGame(game));
-  if (name === "standings") validateSportsData(BaseballStandings, buildStandings(answer, [], null));
+  if (name === "standings") validateStandings(answer);
   if (name === "season")
     validateSportsData(BaseballSeasonDates, {
       regularSeasonEnd: readRegularSeasonEnd(answer),

@@ -11,7 +11,7 @@ import {
   isNumber,
   listScheduleGames,
 } from "./feed-games.js";
-import { hasEveryDivision } from "./feed-standings.js";
+import { isPartialStandings } from "./feed-standings.js";
 
 export const MLB_API = "https://statsapi.mlb.com";
 
@@ -311,10 +311,9 @@ function findInvalidFields(items, rules) {
     .map((rule) => rule.path);
 }
 
-// No divisions at all is how MLB answers before a season's first standings.
 function findMissingStandingsFields(standings) {
   if (!Array.isArray(standings?.records)) return ["records"];
-  if (standings.records.length && !hasEveryDivision(standings)) return ["records"];
+  if (isPartialStandings(standings)) return ["records"];
   const clubs = standings.records.flatMap((division) => division.teamRecords || []);
   return [
     ...findInvalidFields(standings.records, FIELD_RULES.division),
