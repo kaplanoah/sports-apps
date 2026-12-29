@@ -1035,6 +1035,9 @@ test("a set bracket still builds when a club is missing from the standings", () 
   assert.equal(snapshot.projected, false);
   assert.deepEqual(snapshot.teams.CIN, { league: "NL", seed: full.teams.CIN.seed });
   assert.deepEqual(snapshot.series, full.series);
+  assert.equal(snapshot.standings, null);
+  assert.equal(snapshot.isSeriesKnown, false);
+  assert.equal(snapshot.reminderCandidates, null);
 });
 
 test("standings missing a division are no standings, and project no field", () => {
