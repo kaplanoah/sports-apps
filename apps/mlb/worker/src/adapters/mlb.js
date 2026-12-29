@@ -305,12 +305,21 @@ export {
 } from "./feed-requests.js";
 export { listClubs, readClubId, readMlbTeamId } from "../../../page/js/mlb-ids.js";
 
+// No records at all is how MLB answers before a season's first standings. A partial answer is
+// refused so the feed keeper keeps the last whole one.
+/** @param {any} answer */
+function validateStandings(answer) {
+  if (answer?.records?.length && !hasEveryClub(answer))
+    throw new Error("Standings do not list every club once");
+  validateSportsData(BaseballStandings, buildStandings(answer, [], null));
+}
+
 /** @param {string} name @param {any} answer */
 export function validateFeedResponse(name, answer) {
   if (["schedule", "seasonGames", "postseason"].includes(name))
     for (const game of listScheduleGames(answer))
       validateSportsData(BaseballGame, normalizeGame(game));
-  if (name === "standings") validateSportsData(BaseballStandings, buildStandings(answer, [], null));
+  if (name === "standings") validateStandings(answer);
   if (name === "season")
     validateSportsData(BaseballSeasonDates, {
       regularSeasonEnd: readRegularSeasonEnd(answer),

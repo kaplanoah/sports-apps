@@ -118,6 +118,15 @@ test("recorded season dates and starters reject malformed fields before slow-fee
   );
 });
 
+test("a standings answer missing a club is refused so the last whole one is kept", () => {
+  const standings = structuredClone(RESPONSES.standings);
+  assert.equal(MLBSnapshot.validateFeedResponse("standings", standings), standings);
+  const noRecords = { records: [] };
+  assert.equal(MLBSnapshot.validateFeedResponse("standings", noRecords), noRecords);
+  standings.records[0].teamRecords.pop();
+  assert.throws(() => MLBSnapshot.validateFeedResponse("standings", standings), /every club once/);
+});
+
 test("the snapshot is built from MLB, with a timeout and a short edge cache", async () => {
   const { mlb, loadSnapshot } = createTestLoader();
   const snapshot = await loadSnapshot();

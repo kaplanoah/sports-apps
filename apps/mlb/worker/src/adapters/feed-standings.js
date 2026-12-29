@@ -127,7 +127,7 @@ export function buildStandings(response, games, scheduled) {
 }
 
 // MLB sometimes answers with no divisions, only some, or some of a division's clubs, and a field
-// projected from that would drop clubs that are still in it. Every club lists once.
+// projected from that would drop clubs that are still in it.
 export function hasEveryClub(response) {
   const listed = listStandingsRows(response).map((row) => row.id);
   return (

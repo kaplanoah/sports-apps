@@ -1057,10 +1057,10 @@ test("standings missing a division are no standings, and project no field", () =
 });
 
 test("standings missing a club or listing one twice are no standings, even with every division", () => {
-  const lastClub = (fixture) => fixture.responses.standings.records[0].teamRecords;
-  const removeClub = (fixture) => lastClub(fixture).pop();
+  const listFirstDivisionClubs = (fixture) => fixture.responses.standings.records[0].teamRecords;
+  const removeClub = (fixture) => listFirstDivisionClubs(fixture).pop();
   const repeatClub = (fixture) => {
-    const clubs = lastClub(fixture);
+    const clubs = listFirstDivisionClubs(fixture);
     clubs[clubs.length - 1] = structuredClone(clubs[0]);
   };
   for (const damage of [removeClub, repeatClub]) {
