@@ -1053,6 +1053,26 @@ test("standings missing a division are no standings, and project no field", () =
   assert.equal(MLBSnapshot.hasKnownField(buildSnapshot(EVENING)), true);
 });
 
+test("standings missing a club or listing one twice are no standings, even with every division", () => {
+  const lastClub = (fixture) => fixture.responses.standings.records[0].teamRecords;
+  const removeClub = (fixture) => lastClub(fixture).pop();
+  const repeatClub = (fixture) => {
+    const clubs = lastClub(fixture);
+    clubs[clubs.length - 1] = structuredClone(clubs[0]);
+  };
+  for (const damage of [removeClub, repeatClub]) {
+    const fixture = structuredClone(EVENING);
+    damage(fixture);
+    const snapshot = buildSnapshot(fixture);
+    assert.equal(snapshot.standings, null);
+    assert.equal(MLBSnapshot.hasKnownField(snapshot), false);
+    assert.ok(snapshot.missing.includes("records"));
+  }
+  const whole = buildSnapshot(EVENING);
+  assert.equal(Object.values(whole.standings.divisions).flat().length, 30);
+  assert.deepEqual(whole.missing, []);
+});
+
 test("a set field read without the standings isn't known, since its records come from them", () => {
   const snapshot = buildSnapshot(SEASON_2025);
   assert.equal(MLBSnapshot.hasKnownField(snapshot), true);

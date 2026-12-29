@@ -159,6 +159,21 @@ test("a read without the standings or the day's games leaves them in the record 
   assert.deepEqual(read("seasons/2026"), saved);
 });
 
+test("a read whose standings lack a club leaves every club's saved row in the record", async () => {
+  const { store, harness, read, context, clock } = createUpdatingStore();
+  await store.alarm();
+  const saved = read("seasons/2026");
+
+  const responses = structuredClone(EVENING.responses);
+  responses.standings.records[0].teamRecords.pop();
+  harness.snapshot = MLBSnapshot.buildSnapshot(responses, { season: 2026, now: NOW });
+  await fireNextAlarm(store, context, clock);
+
+  const clubCount = (record) => Object.values(record.standings.divisions).flat().length;
+  assert.equal(clubCount(saved), 30);
+  assert.equal(clubCount(read("seasons/2026")), 30);
+});
+
 test("the record's updates are what the readings rebuild, so rebuilding them again changes nothing", async () => {
   const { store, harness, read, context, clock } = createUpdatingStore();
   await store.alarm();

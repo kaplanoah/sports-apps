@@ -48,7 +48,7 @@ import { buildSchedule } from "./feed-schedule.js";
 import {
   buildStandings,
   countScheduledGames,
-  hasEveryDivision,
+  hasEveryClub,
   projectField,
   readRecords,
 } from "./feed-standings.js";
@@ -233,7 +233,7 @@ export function buildSnapshot(rawResponses, { season, now = Date.now() }) {
   const { records, clinches } = readRecords(responses.standings);
   const gamesBySeries = groupPostseason(postseasonGames, clinches);
   const official = readOfficialField(gamesBySeries, records);
-  const hasStandings = hasEveryDivision(responses.standings);
+  const hasStandings = hasEveryClub(responses.standings);
   const teams = official || (hasStandings ? projectField(responses.standings) : {});
   const { series, log } = buildSeries(teams, gamesBySeries, readEasternDay(now).date);
   const { needed, calledOffIds } = splitPostseasonGames(gamesBySeries, log);
