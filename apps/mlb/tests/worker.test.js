@@ -83,6 +83,45 @@ test("a malformed schedule game rejects its required read before it can replace 
   await assert.rejects(loadSnapshot, /Invalid sports data at inning/);
 });
 
+test("a final game missing a club's score is refused so the last whole answer, with its score, is kept, while a 0-0 or 0-3 final is accepted", async () => {
+  const findFinal = (/** @type {any} */ responses) =>
+    responses.schedule.dates
+      .flatMap((/** @type {any} */ day) => day.games)
+      .find((/** @type {any} */ game) => game.status.abstractGameState === "Final");
+  for (const [away, home] of [
+    [undefined, undefined],
+    [4, undefined],
+    [undefined, 3],
+  ]) {
+    const schedule = structuredClone(RESPONSES.schedule);
+    const game = findFinal({ schedule });
+    game.teams.away.score = away;
+    game.teams.home.score = home;
+    const { loadSnapshot } = createTestLoader({ answers: { schedule } });
+    await assert.rejects(loadSnapshot, /A final game lists no score for a club/);
+  }
+  for (const [away, home] of [
+    [0, 0],
+    [0, 3],
+  ]) {
+    const schedule = structuredClone(RESPONSES.schedule);
+    const game = findFinal({ schedule });
+    game.teams.away.score = away;
+    game.teams.home.score = home;
+    assert.equal(MLBSnapshot.validateFeedResponse("schedule", schedule), schedule);
+  }
+  const seasonGames = structuredClone(RESPONSES.seasonGames);
+  const finalSeasonGame = seasonGames.dates
+    .flatMap((/** @type {any} */ day) => day.games)
+    .find((/** @type {any} */ game) => game.status.abstractGameState === "Final");
+  delete finalSeasonGame.teams.away.score;
+  delete finalSeasonGame.teams.home.score;
+  assert.throws(
+    () => MLBSnapshot.validateFeedResponse("seasonGames", seasonGames),
+    /A final game lists no score for a club/,
+  );
+});
+
 test("a malformed live answer leaves the schedule's coherent game state and names the failed feed", async () => {
   const mlb = createFakeMlb();
   let liveReads = 0;

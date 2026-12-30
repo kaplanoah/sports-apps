@@ -26,6 +26,7 @@ import {
   hasBothClubs,
   hasClub,
   isLive,
+  isNumber,
   listScheduleGames,
   listScheduledGames,
 } from "./feed-games.js";
@@ -313,11 +314,21 @@ function validateStandings(answer) {
   validateSportsData(BaseballStandings, buildStandings(answer, [], null));
 }
 
+// A final without both runs would be saved as 0-0, over the score the record already holds.
+/** @param {ReturnType<typeof normalizeGame>} game */
+function validateFinalScore(game) {
+  if (game.state === "final" && !(isNumber(game.away.score) && isNumber(game.home.score)))
+    throw new Error("A final game lists no score for a club");
+}
+
 /** @param {string} name @param {any} answer */
 export function validateFeedResponse(name, answer) {
   if (["schedule", "seasonGames", "postseason"].includes(name))
-    for (const game of listScheduleGames(answer))
-      validateSportsData(BaseballGame, normalizeGame(game));
+    for (const listed of listScheduleGames(answer)) {
+      const game = normalizeGame(listed);
+      validateSportsData(BaseballGame, game);
+      validateFinalScore(game);
+    }
   if (name === "standings") validateStandings(answer);
   if (name === "season")
     validateSportsData(BaseballSeasonDates, {
