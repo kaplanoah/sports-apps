@@ -354,5 +354,5 @@ function validateLiveGame(answer) {
     awayScore: linescore.teams?.away?.runs,
     homeScore: linescore.teams?.home?.runs,
   });
-  refuseUnscoredFinal(state, linescore);
+  refuseUnscoredFinal(state, linescore, ["runs"]);
 }

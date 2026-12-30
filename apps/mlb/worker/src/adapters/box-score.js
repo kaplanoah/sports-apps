@@ -415,7 +415,7 @@ export function describeBoxScore(id, feed) {
   const plays = feed?.liveData?.plays;
   const teams = feed?.liveData?.boxscore?.teams ?? {};
   const hasStarted = state !== "pre";
-  refuseUnscoredFinal(state, linescore);
+  refuseUnscoredFinal(state, linescore, ["runs", "hits", "errors"]);
   return validateSportsData(BaseballBoxScore, {
     id,
     ...(feed?.gameData?.game?.season && { season: Number(feed.gameData.game.season) }),

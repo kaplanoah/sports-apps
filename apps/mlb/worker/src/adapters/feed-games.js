@@ -9,17 +9,16 @@ import { MLB_TEAM, readClubId } from "../../../page/js/mlb-ids.js";
 
 export const isNumber = (value) => typeof value === "number" && Number.isFinite(value);
 
-const LINE_SCORE_TOTALS = ["runs", "hits", "errors"];
-
 /**
- * A final's line score must list runs, hits, and errors for each club, or the read is refused,
+ * A final's line score must list each total a read saves for each club, or the read is refused,
  * since a missing total would otherwise be saved as 0.
  * @param {string} state
  * @param {any} linescore MLB's line score for the game
+ * @param {("runs" | "hits" | "errors")[]} totals the totals the read asked MLB for
  */
-export function refuseUnscoredFinal(state, linescore) {
+export function refuseUnscoredFinal(state, linescore, totals) {
   const isWhole = ["away", "home"].every((side) =>
-    LINE_SCORE_TOTALS.every((total) => isNumber(linescore?.teams?.[side]?.[total])),
+    totals.every((total) => isNumber(linescore?.teams?.[side]?.[total])),
   );
   if (state === "final" && !isWhole)
     throw new Error("A final game's line score lists no totals for a club");
