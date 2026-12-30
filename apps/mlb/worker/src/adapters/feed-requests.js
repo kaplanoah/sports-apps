@@ -176,10 +176,13 @@ const requireField = (path, isValid, appliesTo = () => true, onSome = false) => 
   appliesTo,
   onSome,
 });
-// A final's runs are the score the record keeps, so a final without them is refused.
+// A game the snapshot keeps is refused as a final without a score for each club, since the
+// record would save it as 0. A game type it drops can't break the read.
+const isKeptFinal = (/** @type {any} */ game) =>
+  isFinal(game) && LISTED_GAME_TYPES.has(game.gameType);
 const FINAL_SCORE_RULES = [
-  requireField("teams.away.score", isNumber, isFinal),
-  requireField("teams.home.score", isNumber, isFinal),
+  requireField("teams.away.score", isNumber, isKeptFinal),
+  requireField("teams.home.score", isNumber, isKeptFinal),
 ];
 const FIELD_RULES = {
   division: [requireField("division.id", isNumber), requireField("teamRecords", Array.isArray)],
@@ -338,8 +341,7 @@ function findMissingGameFields(schedule, rules) {
  * @param {any} schedule
  */
 export function findUnscoredFinals(schedule) {
-  const kept = listScheduleGames(schedule).filter((game) => LISTED_GAME_TYPES.has(game.gameType));
-  return findInvalidFields(kept, FINAL_SCORE_RULES);
+  return findInvalidFields(listScheduleGames(schedule), FINAL_SCORE_RULES);
 }
 
 function findMissingSeasonFields(season) {

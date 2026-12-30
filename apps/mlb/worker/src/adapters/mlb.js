@@ -26,7 +26,7 @@ import {
   hasBothClubs,
   hasClub,
   isLive,
-  hasBothRuns,
+  refuseUnscoredFinal,
   listScheduleGames,
   listScheduledGames,
 } from "./feed-games.js";
@@ -354,6 +354,5 @@ function validateLiveGame(answer) {
     awayScore: linescore.teams?.away?.runs,
     homeScore: linescore.teams?.home?.runs,
   });
-  if (state === "final" && !hasBothRuns(linescore))
-    throw new Error("A final game's live feed lists no runs for a club");
+  refuseUnscoredFinal(state, linescore);
 }

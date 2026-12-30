@@ -278,7 +278,12 @@ test("a pinch runner who comes up to bat later in the half scores as any batter 
       ),
     },
     liveData: {
-      linescore: { teams: { away: { runs: 2 }, home: { runs: 0 } } },
+      linescore: {
+        teams: {
+          away: { runs: 2, hits: 3, errors: 0 },
+          home: { runs: 0, hits: 1, errors: 0 },
+        },
+      },
       plays: {
         allPlays: [
           play({ batter: 1, event: "Walk", runners: [runner(1, null, "1B", "Walk")] }),
