@@ -35,6 +35,16 @@ const describeGame = (id) => describeBoxScore(id, GAMES.feeds[id]);
 /** @param {string} id */
 const readPlaysFeed = (id) => structuredClone(PLAYS.feeds[id]);
 
+test("a final's line score without runs for each club is refused, not described as 0-0", () => {
+  const feed = readPlaysFeed(GUARDIANS_AT_WHITE_SOX_FINAL);
+  assert.equal(describeBoxScore(GUARDIANS_AT_WHITE_SOX_FINAL, feed).state, "final");
+  delete feed.liveData.linescore.teams.away.runs;
+  assert.throws(
+    () => describeBoxScore(GUARDIANS_AT_WHITE_SOX_FINAL, feed),
+    /line score lists no runs/,
+  );
+});
+
 /** @param {{ isDown?: boolean }} [options] */
 function createMlbFetch({ isDown = false } = {}) {
   /** @type {string[]} */

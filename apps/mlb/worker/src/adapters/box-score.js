@@ -4,6 +4,7 @@ import {
 } from "../../../../../shared/worker/sports-schema.js";
 import { readBaseballRate } from "./pitchers.js";
 import { readGameState } from "./mlb.js";
+import { hasBothRuns } from "./feed-games.js";
 import { fetchMlbJson, LIVE_FEED_CACHE_SECONDS } from "../mlb.js";
 
 const FEED_FIELDS = [
@@ -414,6 +415,8 @@ export function describeBoxScore(id, feed) {
   const plays = feed?.liveData?.plays;
   const teams = feed?.liveData?.boxscore?.teams ?? {};
   const hasStarted = state !== "pre";
+  if (state === "final" && !hasBothRuns(linescore))
+    throw new Error("A final game's line score lists no runs for a club");
   return validateSportsData(BaseballBoxScore, {
     id,
     ...(feed?.gameData?.game?.season && { season: Number(feed.gameData.game.season) }),

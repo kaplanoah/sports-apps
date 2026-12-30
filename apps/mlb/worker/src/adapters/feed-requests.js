@@ -176,6 +176,11 @@ const requireField = (path, isValid, appliesTo = () => true, onSome = false) => 
   appliesTo,
   onSome,
 });
+// A final's runs are the score the record keeps, so a final without them is refused.
+const FINAL_SCORE_RULES = [
+  requireField("teams.away.score", isNumber, isFinal),
+  requireField("teams.home.score", isNumber, isFinal),
+];
 const FIELD_RULES = {
   division: [requireField("division.id", isNumber), requireField("teamRecords", Array.isArray)],
   club: [
@@ -215,8 +220,7 @@ const FIELD_RULES = {
     requireField("teams.home.team.name", isText),
     requireField("doubleHeader", isText),
     requireField("gameNumber", isNumber),
-    requireField("teams.away.score", isNumber, isFinal),
-    requireField("teams.home.score", isNumber, isFinal),
+    ...FINAL_SCORE_RULES,
     requireField("gameInfo.firstPitch", isTime, isFinal, true),
     requireField("gameInfo.gameDurationMinutes", isNumber, isFinal, true),
   ],
@@ -234,8 +238,7 @@ const FIELD_RULES = {
     requireField("teams.home.team.id", isNumber),
     requireField("doubleHeader", isText),
     requireField("gameNumber", isNumber),
-    requireField("teams.away.score", isNumber, isFinal),
-    requireField("teams.home.score", isNumber, isFinal),
+    ...FINAL_SCORE_RULES,
   ],
   scheduleGame: [
     requireField("linescore.currentInning", isNumber, hasStarted, true),
@@ -328,6 +331,15 @@ function findMissingGameFields(schedule, rules) {
     ...findInvalidFields(schedule.dates, FIELD_RULES.date),
     ...findInvalidFields(games, rules),
   ];
+}
+
+/**
+ * The games the snapshot keeps that are final without a score for each club.
+ * @param {any} schedule
+ */
+export function findUnscoredFinals(schedule) {
+  const kept = listScheduleGames(schedule).filter((game) => LISTED_GAME_TYPES.has(game.gameType));
+  return findInvalidFields(kept, FINAL_SCORE_RULES);
 }
 
 function findMissingSeasonFields(season) {
