@@ -28,8 +28,7 @@ function nameRequest(url) {
   return url.includes("gameType=") ? "seasonGames" : "schedule";
 }
 
-const LIVE_GAME_IDS = RESPONSES.schedule.dates
-  .flatMap((/** @type {any} */ day) => day.games)
+const LIVE_GAME_IDS = MLBSnapshot.listScheduleGames(RESPONSES.schedule)
   .filter((/** @type {any} */ game) => MLBSnapshot.readGameState(game.status) === "live")
   .map((/** @type {any} */ game) => String(game.gamePk));
 
@@ -37,9 +36,9 @@ const LIVE_GAME_IDS = RESPONSES.schedule.dates
 /** @param {string} url */
 function answerLiveGame(url) {
   const id = /\/game\/(\d+)\//.exec(url)?.[1];
-  const game = RESPONSES.schedule.dates
-    .flatMap((/** @type {any} */ day) => day.games)
-    .find((/** @type {any} */ each) => String(each.gamePk) === id);
+  const game = MLBSnapshot.listScheduleGames(RESPONSES.schedule).find(
+    (/** @type {any} */ each) => String(each.gamePk) === id,
+  );
   const teams = { away: { runs: game.teams.away.score }, home: { runs: game.teams.home.score } };
   return {
     gameData: { status: game.status },
@@ -81,6 +80,71 @@ test("a malformed schedule game rejects its required read before it can replace 
   schedule.dates[0].games[0].linescore = { currentInning: "invalid" };
   const { loadSnapshot } = createTestLoader({ answers: { schedule } });
   await assert.rejects(loadSnapshot, /Invalid sports data at inning/);
+});
+
+/** @param {any} schedule */
+const findFinal = (schedule) =>
+  MLBSnapshot.listScheduleGames(schedule).find(
+    (/** @type {any} */ game) => game.status.abstractGameState === "Final",
+  );
+
+test("a final the league lists without a score for each club is refused, so the record keeps the score it holds", async () => {
+  for (const [away, home] of [
+    [undefined, undefined],
+    [4, undefined],
+    [undefined, 3],
+  ]) {
+    const schedule = structuredClone(RESPONSES.schedule);
+    const game = findFinal(schedule);
+    game.teams.away.score = away;
+    game.teams.home.score = home;
+    const { loadSnapshot } = createTestLoader({ answers: { schedule } });
+    await assert.rejects(loadSnapshot, /A final game lists no score for a club/);
+  }
+  for (const name of ["seasonGames", "postseason"]) {
+    const answer = structuredClone(
+      name === "seasonGames" ? RESPONSES.seasonGames : PLAYOFFS.responses.postseason,
+    );
+    delete findFinal(answer).teams.home.score;
+    assert.throws(
+      () => MLBSnapshot.validateFeedResponse(name, answer),
+      /A final game lists no score for a club/,
+    );
+  }
+});
+
+test("a final's 0-0 or 0-3 score is kept, and a preseason final without one is let through", () => {
+  for (const [away, home] of [
+    [0, 0],
+    [0, 3],
+  ]) {
+    const schedule = structuredClone(RESPONSES.schedule);
+    const game = findFinal(schedule);
+    game.teams.away.score = away;
+    game.teams.home.score = home;
+    assert.equal(MLBSnapshot.validateFeedResponse("schedule", schedule), schedule);
+  }
+  const schedule = structuredClone(RESPONSES.schedule);
+  const game = findFinal(schedule);
+  game.gameType = "S";
+  delete game.teams.away.score;
+  delete game.teams.home.score;
+  assert.equal(MLBSnapshot.validateFeedResponse("schedule", schedule), schedule);
+});
+
+test("a final's live feed without runs for each club is refused, and one with only runs is kept", () => {
+  const live = answerLiveGame(`/game/${LIVE_GAME_IDS[0]}/feed`);
+  live.gameData.status = {
+    abstractGameState: "Final",
+    codedGameState: "F",
+    detailedState: "Final",
+  };
+  assert.equal(MLBSnapshot.validateFeedResponse("liveGame", live), live);
+  delete live.liveData.linescore.teams.home.runs;
+  assert.throws(
+    () => MLBSnapshot.validateFeedResponse("liveGame", live),
+    /line score lists no totals/,
+  );
 });
 
 test("a malformed live answer leaves the schedule's coherent game state and names the failed feed", async () => {

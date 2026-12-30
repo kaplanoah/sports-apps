@@ -26,6 +26,7 @@ import {
   hasBothClubs,
   hasClub,
   isLive,
+  refuseUnscoredFinal,
   listScheduleGames,
   listScheduledGames,
 } from "./feed-games.js";
@@ -39,6 +40,7 @@ import {
 } from "./feed-postseason.js";
 import {
   findMissingFields,
+  findUnscoredFinals,
   listMlbRequests,
   listPitcherRequest,
   nameLiveGameRequest,
@@ -313,11 +315,17 @@ function validateStandings(answer) {
   validateSportsData(BaseballStandings, buildStandings(answer, [], null));
 }
 
+// A final listed without its runs would be saved as 0-0 over the score the record holds.
+/** @param {any} answer */
+function validateScheduleAnswer(answer) {
+  for (const game of listScheduleGames(answer))
+    validateSportsData(BaseballGame, normalizeGame(game));
+  if (findUnscoredFinals(answer).length) throw new Error("A final game lists no score for a club");
+}
+
 /** @param {string} name @param {any} answer */
 export function validateFeedResponse(name, answer) {
-  if (["schedule", "seasonGames", "postseason"].includes(name))
-    for (const game of listScheduleGames(answer))
-      validateSportsData(BaseballGame, normalizeGame(game));
+  if (["schedule", "seasonGames", "postseason"].includes(name)) validateScheduleAnswer(answer);
   if (name === "standings") validateStandings(answer);
   if (name === "season")
     validateSportsData(BaseballSeasonDates, {
@@ -338,11 +346,13 @@ export function validateFeedResponse(name, answer) {
 function validateLiveGame(answer) {
   const linescore = answer.liveData?.linescore;
   if (!linescore) return;
+  const state = readGameState(answer.gameData?.status ?? {});
   validateSportsData(BaseballLiveState, {
-    state: readGameState(answer.gameData?.status ?? {}),
+    state,
     inning: linescore.currentInning,
     outs: linescore.outs,
     awayScore: linescore.teams?.away?.runs,
     homeScore: linescore.teams?.home?.runs,
   });
+  refuseUnscoredFinal(state, linescore, ["runs"]);
 }

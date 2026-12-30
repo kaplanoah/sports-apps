@@ -176,6 +176,14 @@ const requireField = (path, isValid, appliesTo = () => true, onSome = false) => 
   appliesTo,
   onSome,
 });
+// A game the snapshot keeps is refused as a final without a score for each club, since the
+// record would save it as 0. A game type it drops can't break the read.
+const isKeptFinal = (/** @type {any} */ game) =>
+  isFinal(game) && LISTED_GAME_TYPES.has(game.gameType);
+const FINAL_SCORE_RULES = [
+  requireField("teams.away.score", isNumber, isKeptFinal),
+  requireField("teams.home.score", isNumber, isKeptFinal),
+];
 const FIELD_RULES = {
   division: [requireField("division.id", isNumber), requireField("teamRecords", Array.isArray)],
   club: [
@@ -215,8 +223,7 @@ const FIELD_RULES = {
     requireField("teams.home.team.name", isText),
     requireField("doubleHeader", isText),
     requireField("gameNumber", isNumber),
-    requireField("teams.away.score", isNumber, isFinal),
-    requireField("teams.home.score", isNumber, isFinal),
+    ...FINAL_SCORE_RULES,
     requireField("gameInfo.firstPitch", isTime, isFinal, true),
     requireField("gameInfo.gameDurationMinutes", isNumber, isFinal, true),
   ],
@@ -234,8 +241,7 @@ const FIELD_RULES = {
     requireField("teams.home.team.id", isNumber),
     requireField("doubleHeader", isText),
     requireField("gameNumber", isNumber),
-    requireField("teams.away.score", isNumber, isFinal),
-    requireField("teams.home.score", isNumber, isFinal),
+    ...FINAL_SCORE_RULES,
   ],
   scheduleGame: [
     requireField("linescore.currentInning", isNumber, hasStarted, true),
@@ -328,6 +334,14 @@ function findMissingGameFields(schedule, rules) {
     ...findInvalidFields(schedule.dates, FIELD_RULES.date),
     ...findInvalidFields(games, rules),
   ];
+}
+
+/**
+ * The games the snapshot keeps that are final without a score for each club.
+ * @param {any} schedule
+ */
+export function findUnscoredFinals(schedule) {
+  return findInvalidFields(listScheduleGames(schedule), FINAL_SCORE_RULES);
 }
 
 function findMissingSeasonFields(season) {
