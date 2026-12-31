@@ -25,6 +25,7 @@ import {
   buildSlateWithAllStar,
   hasBothClubs,
   hasClub,
+  hasUndatedDay,
   isLive,
   refuseUnscoredFinal,
   listScheduleGames,
@@ -315,9 +316,11 @@ function validateStandings(answer) {
   validateSportsData(BaseballStandings, buildStandings(answer, [], null));
 }
 
-// A final listed without its runs would be saved as 0-0 over the score the record holds.
+// A final listed without its runs would be saved as 0-0 over the score the record holds, and a
+// day listed without its date can't be placed.
 /** @param {any} answer */
 function validateScheduleAnswer(answer) {
+  if (hasUndatedDay(answer)) throw new Error("A schedule lists a day without its date");
   for (const game of listScheduleGames(answer))
     validateSportsData(BaseballGame, normalizeGame(game));
   if (findUnscoredFinals(answer).length) throw new Error("A final game lists no score for a club");

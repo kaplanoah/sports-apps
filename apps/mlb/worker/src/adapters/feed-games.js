@@ -40,6 +40,13 @@ export const listScheduleGames = (schedule) =>
   (schedule?.dates ?? []).flatMap((day) => day.games ?? []);
 
 /**
+ * Whether MLB lists a day of a schedule without its date, which nothing can place the day's games by.
+ * @param {any} schedule
+ */
+export const hasUndatedDay = (schedule) =>
+  (schedule?.dates ?? []).some((day) => !/^\d{4}-\d{2}-\d{2}$/.test(day?.date));
+
+/**
  * The schedule with each game being played as its live feed has it: its status, its line score,
  * and its score.
  * @param {any} schedule

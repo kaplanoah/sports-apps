@@ -113,6 +113,26 @@ test("a final the league lists without a score for each club is refused, so the 
   }
 });
 
+test("a schedule that lists a day without its date is refused, and an empty or whole one is kept", () => {
+  for (const name of ["seasonGames", "schedule", "postseason"]) {
+    const answer = structuredClone(
+      {
+        seasonGames: RESPONSES.seasonGames,
+        schedule: RESPONSES.schedule,
+        postseason: PLAYOFFS.responses.postseason,
+      }[name],
+    );
+    assert.equal(MLBSnapshot.validateFeedResponse(name, answer), answer);
+    delete answer.dates.find((day) => day.games?.length).date;
+    assert.throws(
+      () => MLBSnapshot.validateFeedResponse(name, answer),
+      /A schedule lists a day without its date/,
+    );
+  }
+  const empty = { dates: [] };
+  assert.equal(MLBSnapshot.validateFeedResponse("seasonGames", empty), empty);
+});
+
 test("a final's 0-0 or 0-3 score is kept, and a preseason final without one is let through", () => {
   for (const [away, home] of [
     [0, 0],
