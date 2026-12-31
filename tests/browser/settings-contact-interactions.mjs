@@ -2,6 +2,7 @@ import { RECORD_MS } from "../../shared/page/diagnostics.js";
 import { holdClock } from "./harness.mjs";
 import { openContact, serveContact } from "./contact-views.mjs";
 import { SCREENSHOT } from "./contact.mjs";
+import { watchFileChoosers } from "./file-choosers.mjs";
 import { findRecords, readLog } from "./diagnostics-records.mjs";
 import { turnOnDiagnostics } from "./diagnostics-switch.mjs";
 import { openSettings } from "./settings.mjs";
@@ -378,6 +379,7 @@ export function testSettingsContactInteractions(test, expect, { openApp, setting
     page,
   }) => {
     await page.emulateMedia({ reducedMotion: "reduce" });
+    const nextFileChooser = watchFileChoosers(page);
     await serveContact(page);
     await openApp(page);
     const dialog = await openContact(page);
@@ -390,9 +392,8 @@ export function testSettingsContactInteractions(test, expect, { openApp, setting
       { x: box.width - 3, y: box.height - 3 },
       { x: box.width / 2, y: box.height / 2 },
     ]) {
-      const chooser = page.waitForEvent("filechooser");
       await attach.tap({ position });
-      await chooser;
+      await nextFileChooser();
       await dialog.locator('input[type="file"]').dispatchEvent("cancel", { bubbles: true });
       await page.clock.runFor(1000);
       await expect(dialog).toBeVisible();
@@ -409,6 +410,7 @@ export function testSettingsContactInteractions(test, expect, { openApp, setting
   }) => {
     test.slow();
     await page.emulateMedia({ reducedMotion: "reduce" });
+    const nextFileChooser = watchFileChoosers(page);
     await serveContact(page);
     await openApp(page);
     const dialog = await openContact(page);
@@ -448,15 +450,13 @@ export function testSettingsContactInteractions(test, expect, { openApp, setting
       [middle.x, box.y - 8],
       [middle.x, box.y + box.height + 8],
     ]) {
-      const chooser = page.waitForEvent("filechooser", { timeout: 5000 });
       await page.touchscreen.tap(x, y);
-      await chooser;
+      await nextFileChooser();
       await dialog.locator('input[type="file"]').dispatchEvent("cancel", { bubbles: true });
       await page.clock.runFor(1000);
     }
-    const chooser = page.waitForEvent("filechooser");
     await attach.tap();
-    await (await chooser).setFiles(SCREENSHOT);
+    await (await nextFileChooser()).setFiles(SCREENSHOT);
     await expect(attach).toHaveText("Change screenshot");
     await expectNeighborsKeepTheirTaps([
       dialog.locator("#contactMessage"),
@@ -469,14 +469,14 @@ export function testSettingsContactInteractions(test, expect, { openApp, setting
   }) => {
     test.slow();
     await page.emulateMedia({ reducedMotion: "reduce" });
+    const nextFileChooser = watchFileChoosers(page);
     await serveContact(page);
     await openApp(page);
     await turnOnDiagnostics(page);
     const dialog = await openContact(page);
     await dialog.getByRole("button", { name: "Bug report", exact: true }).tap();
-    const chooser = page.waitForEvent("filechooser");
     await dialog.locator('label[for="contactScreenshot"]').tap();
-    await (await chooser).setFiles(SCREENSHOT);
+    await (await nextFileChooser()).setFiles(SCREENSHOT);
     await page.clock.runFor(1000);
     for (const name of ["Back to Contact", "Back to Settings"]) {
       await dialog.getByRole("button", { name }).tap();
