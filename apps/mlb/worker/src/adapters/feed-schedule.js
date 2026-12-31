@@ -5,7 +5,7 @@ import { countSeriesWinsNeeded } from "../../../page/js/bracket-rules.js";
 import { sortInScheduleOrder } from "../../../page/js/schedule-order.js";
 import {
   LISTED_GAME_TYPES,
-  hasUndatedDay,
+  hasInvalidDate,
   isNumber,
   listPitchers,
   listStarters,
@@ -200,7 +200,7 @@ export function buildSchedule(
   responses,
   { games: playoffGames, gamesBySeries, series, calledOff },
 ) {
-  if (!hasDates(responses.seasonGames) || hasUndatedDay(responses.seasonGames)) return null;
+  if (!hasDates(responses.seasonGames) || hasInvalidDate(responses.seasonGames)) return null;
   const seasonListings = listSeasonListings(responses.seasonGames);
   const people = listScheduledPeople(responses, seasonListings);
   const seriesIds = listSeriesIds(gamesBySeries);

@@ -5,6 +5,7 @@ import { addDays, readEasternDay } from "#shared/days.js";
 import {
   LISTED_GAME_TYPES,
   hasStarted,
+  isDay,
   isFinal,
   isHalfInning,
   isLive,
@@ -158,7 +159,6 @@ const STANDINGS_FIELDS = [
 const isText = (value) => typeof value === "string" && value !== "";
 const isBoolean = (value) => typeof value === "boolean";
 const isNumericText = (value) => isText(value) && Number.isFinite(Number(value));
-const isDay = (value) => typeof value === "string" && /^\d{4}-\d{2}-\d{2}$/.test(value);
 const isTime = (value) => isText(value) && !Number.isNaN(Date.parse(value));
 const isPresent = (value) => value !== undefined && value !== null && value !== "";
 const hasPlayed = (record) => record.wins + record.losses > 0;
