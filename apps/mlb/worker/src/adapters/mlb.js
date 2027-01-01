@@ -303,7 +303,6 @@ export {
   MLB_API,
   findMissingFields,
   listMlbRequests,
-  listsUndatedDay,
   listPitcherRequest,
   nameLiveGameRequest,
   placeSeason,
