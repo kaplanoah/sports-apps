@@ -184,6 +184,7 @@ const FINAL_SCORE_RULES = [
   requireField("teams.away.score", isNumber, isKeptFinal),
   requireField("teams.home.score", isNumber, isKeptFinal),
 ];
+const DAY_DATE_RULE = requireField("date", isDay);
 const FIELD_RULES = {
   division: [requireField("division.id", isNumber), requireField("teamRecords", Array.isArray)],
   club: [
@@ -206,7 +207,7 @@ const FIELD_RULES = {
     ),
     requireField("clinchIndicator", isText, (record) => record.divisionChamp === true),
   ],
-  date: [requireField("date", isDay), requireField("games", Array.isArray)],
+  date: [DAY_DATE_RULE, requireField("games", Array.isArray)],
   season: [requireField("regularSeasonEndDate", isDay)],
   game: [
     requireField("gamePk", isNumber),
@@ -334,6 +335,14 @@ function findMissingGameFields(schedule, rules) {
     ...findInvalidFields(schedule.dates, FIELD_RULES.date),
     ...findInvalidFields(games, rules),
   ];
+}
+
+/**
+ * Whether MLB lists a day of a schedule without a valid date.
+ * @param {any} schedule
+ */
+export function listsUndatedDay(schedule) {
+  return findInvalidFields(schedule?.dates ?? [], [DAY_DATE_RULE]).length > 0;
 }
 
 /**
