@@ -338,11 +338,11 @@ function findMissingGameFields(schedule, rules) {
 }
 
 /**
- * The days of a schedule that MLB lists without a valid date.
+ * Whether MLB lists a day of a schedule without a valid date.
  * @param {any} schedule
  */
-export function findUndatedDays(schedule) {
-  return findInvalidFields(schedule?.dates ?? [], [DAY_DATE_RULE]);
+export function listsUndatedDay(schedule) {
+  return findInvalidFields(schedule?.dates ?? [], [DAY_DATE_RULE]).length > 0;
 }
 
 /**
