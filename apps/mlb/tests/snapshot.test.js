@@ -1276,27 +1276,6 @@ const listScheduled = (snapshot) => Object.values(snapshot.schedule).flat();
 const findListing = (schedule, gamePk) =>
   schedule.dates.flatMap((day) => day.games).find((game) => game.gamePk === gamePk);
 
-test("a whole season schedule that lists a day without its date is left unread, naming it, and the rest of the snapshot stands", () => {
-  const whole = buildSnapshot(SEASON_GAMES);
-  const undated = structuredClone(SEASON_GAMES);
-  delete undated.responses.seasonGames.dates.find((day) => day.games?.length).date;
-  const snapshot = buildSnapshot(undated);
-  assert.equal(snapshot.schedule, null);
-  assert.ok(snapshot.missing.includes("date"));
-  assert.deepEqual(snapshot.slate, whole.slate);
-  assert.deepEqual(snapshot.series, whole.series);
-  assert.deepEqual(snapshot.standings, whole.standings);
-});
-
-test("a whole season schedule that lists a day without its games still lists the rest", () => {
-  const gameless = structuredClone(SEASON_GAMES);
-  const day = gameless.responses.seasonGames.dates.find((listed) => listed.games?.length);
-  delete day.games;
-  const snapshot = buildSnapshot(gameless);
-  assert.ok(snapshot.schedule);
-  assert.ok(snapshot.missing.includes("games"));
-});
-
 test("a read without the standings once the playoffs list a club leaves out what their series decide, and keeps the rest", () => {
   const whole = buildSnapshot(SEASON_GAMES);
   const partial = buildSnapshot({

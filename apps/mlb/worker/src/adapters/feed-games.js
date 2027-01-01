@@ -8,7 +8,6 @@ import { sortInScheduleOrder } from "../../../page/js/schedule-order.js";
 import { MLB_TEAM, readClubId } from "../../../page/js/mlb-ids.js";
 
 export const isNumber = (value) => typeof value === "number" && Number.isFinite(value);
-export const isDay = (value) => typeof value === "string" && /^\d{4}-\d{2}-\d{2}$/.test(value);
 
 /**
  * A final's line score must list each total a read saves for each club, or the read is refused,
@@ -39,13 +38,6 @@ const REGULATION_INNINGS = 9;
 
 export const listScheduleGames = (schedule) =>
   (schedule?.dates ?? []).flatMap((day) => day.games ?? []);
-
-/**
- * Whether MLB lists a day of a schedule without a valid date, which nothing can place its games by.
- * @param {any} schedule
- */
-export const hasInvalidDate = (schedule) =>
-  (schedule?.dates ?? []).some((day) => !isDay(day?.date));
 
 /**
  * The schedule with each game being played as its live feed has it: its status, its line score,

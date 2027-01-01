@@ -5,7 +5,6 @@ import { countSeriesWinsNeeded } from "../../../page/js/bracket-rules.js";
 import { sortInScheduleOrder } from "../../../page/js/schedule-order.js";
 import {
   LISTED_GAME_TYPES,
-  hasInvalidDate,
   isNumber,
   listPitchers,
   listStarters,
@@ -188,8 +187,7 @@ const hasDates = (response) => (response?.dates ?? []).length > 0;
 // and the postseason count over it. MLB drops a playoff game a series no longer needs from those
 // as soon as the series ends, while the whole schedule can still list it, so a playoff game is
 // listed only while they list it. A whole schedule MLB answers with no games saves nothing, and a
-// postseason MLB answers with none drops no game. One that lists a day without its date is left
-// unread, so what the store saved stays, and findMissingFields names it.
+// postseason MLB answers with none drops no game.
 /**
  * @param {any} responses
  * @param {{ games: { id: string }[], gamesBySeries: Record<string, any[]>, series: Record<string, { winsA: number, winsB: number }>, calledOff: Set<string> }} postseason
@@ -200,7 +198,7 @@ export function buildSchedule(
   responses,
   { games: playoffGames, gamesBySeries, series, calledOff },
 ) {
-  if (!hasDates(responses.seasonGames) || hasInvalidDate(responses.seasonGames)) return null;
+  if (!hasDates(responses.seasonGames)) return null;
   const seasonListings = listSeasonListings(responses.seasonGames);
   const people = listScheduledPeople(responses, seasonListings);
   const seriesIds = listSeriesIds(gamesBySeries);

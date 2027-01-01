@@ -25,7 +25,6 @@ import {
   buildSlateWithAllStar,
   hasBothClubs,
   hasClub,
-  hasInvalidDate,
   isLive,
   refuseUnscoredFinal,
   listScheduleGames,
@@ -41,6 +40,7 @@ import {
 } from "./feed-postseason.js";
 import {
   findMissingFields,
+  findUndatedDays,
   findUnscoredFinals,
   listMlbRequests,
   listPitcherRequest,
@@ -320,7 +320,7 @@ function validateStandings(answer) {
 // day listed without its date can't be placed.
 /** @param {any} answer */
 function validateScheduleAnswer(answer) {
-  if (hasInvalidDate(answer)) throw new Error("A schedule lists a day without its date");
+  if (findUndatedDays(answer).length) throw new Error("A schedule lists a day without its date");
   for (const game of listScheduleGames(answer))
     validateSportsData(BaseballGame, normalizeGame(game));
   if (findUnscoredFinals(answer).length) throw new Error("A final game lists no score for a club");
